@@ -13,6 +13,7 @@
 
 #ifdef CT2_WITH_MKL
 #  include <mkl.h>
+#  include "cpu/backend.h"
 #endif
 
 namespace ctranslate2 {
@@ -163,10 +164,18 @@ namespace ctranslate2 {
   Allocator& get_allocator<Device::CPU>() {
     constexpr size_t alignment = 64;
 #ifdef CT2_WITH_MKL
-    static cpu::MklAllocator base_allocator(alignment);
-#else
-    static cpu::AlignedAllocator base_allocator(alignment);
+    static cpu::MklAllocator mkl_base_allocator(alignment);
 #endif
+    static cpu::AlignedAllocator aligned_base_allocator(alignment);
+
+#ifdef CT2_WITH_MKL
+    Allocator& base_allocator = cpu::mayiuse_mkl()
+      ? static_cast<Allocator&>(mkl_base_allocator)
+      : static_cast<Allocator&>(aligned_base_allocator);
+#else
+    Allocator& base_allocator = aligned_base_allocator;
+#endif
+
     static const int cache_mb = read_int_from_env("CT2_CPU_ALLOCATOR_CACHE_MB", 0);
     if (cache_mb <= 0)
       return base_allocator;
