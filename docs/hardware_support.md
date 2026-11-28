@@ -58,6 +58,8 @@ without allocating a full FP32 matrix copy. This avoids residual overflow and
 accumulated rounding errors at the cost of larger activation and cache buffers.
 Newly converted FP16 T5Gemma2 models retain their normalization scales in FP32.
 Other model and device paths keep their existing compute types.
+See [T5Gemma2 precision](mps_t5gemma_precision.md) for measured latency,
+memory use, regression coverage and the FP32 activation tradeoff.
 
 The MPS backend cannot be enabled together with CUDA or HIP in the same build.
 FlashAttention, AWQ INT4, INT16 GEMM, distributed collectives, and
