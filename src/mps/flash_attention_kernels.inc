@@ -209,8 +209,11 @@ bool flash_prefill(DataType dtype, const void* queries, const void* keys,
           SIZE_MAX / uint64_t(capacity) / depth / sizeof(uint16_t))
     return false;
   auto device = (__bridge id<MTLDevice>)get_device();
-  if (![device supportsFamily:MTLGPUFamilyApple7])
-    return false;
+  static const bool force_portable = [] {
+    const char* value = std::getenv("CT2_MPS_FORCE_PORTABLE_PREFILL");
+    return value && value[0] && value[0] != '0';
+  }();
+  const bool portable = force_portable || ![device supportsFamily:MTLGPUFamilyApple7];
   const size_t qbytes =
       size_t(batch) * queries_length * heads * depth * sizeof(uint16_t);
   const size_t kvbytes = size_t(batch) * capacity * kv_heads *
@@ -227,8 +230,9 @@ bool flash_prefill(DataType dtype, const void* queries, const void* keys,
   const char* kernel = depth <= 64    ? "flash_prefill_64"
                        : depth <= 128 ? "flash_prefill_128"
                                       : "flash_prefill_256";
-  const std::string selected_kernel =
-      cache_bits ? std::string("flash_prefill_quantized_") +
+  const std::string selected_kernel = portable
+      ? (cache_bits ? "flash_prefill_portable_quantized" : "flash_prefill_portable")
+      : cache_bits ? std::string("flash_prefill_quantized_") +
                        std::to_string(depth <= 64    ? 64
                                       : depth <= 128 ? 128
                                                      : 256)
@@ -274,7 +278,8 @@ bool flash_prefill(DataType dtype, const void* queries, const void* keys,
   for (NSUInteger i = 0; i < 5; ++i)
     [encoder setBuffer:buffers[i] offset:offsets[i] atIndex:i];
   [encoder setBytes:&args length:sizeof(args) atIndex:5];
-  [encoder dispatchThreadgroups:MTLSizeMake((queries_length + 31) / 32,
+  const dim_t query_tile = portable ? 4 : 32;
+  [encoder dispatchThreadgroups:MTLSizeMake((queries_length + query_tile - 1) / query_tile,
                                             batch * heads, 1)
           threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
   [encoder memoryBarrierWithScope:MTLBarrierScopeBuffers];
