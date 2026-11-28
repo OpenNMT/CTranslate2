@@ -439,6 +439,12 @@ jobs:
             artifact_pattern: python-wheels-Linux-auto64
             wheel_pattern: "*cp312*manylinux*x86_64.whl"
 
+          # Run the tests with the latest Transformers 4.x release.
+          - os: ubuntu-22.04
+            artifact_pattern: python-wheels-Linux-auto64
+            wheel_pattern: "*cp312*manylinux*x86_64.whl"
+            transformers: "4.57.6"
+
           - os: ubuntu-22.04-arm
             artifact_pattern: python-wheels-Linux-aarch64
             wheel_pattern: "*cp312*manylinux*_aarch64.whl"
@@ -471,6 +477,8 @@ jobs:
 
       - name: Prepare test environment
         shell: bash
+        env:
+          TRANSFORMERS_VERSION: ${{ matrix.transformers }}
         run: |
           ./python/tools/prepare_test_environment.sh
 
@@ -618,6 +626,7 @@ jobs:
     needs:
       - build-and-test-cpp-x86_64
       - build-and-test-cpp-x86_64-address_sanitizer
+      - build-and-test-cpp-x86_64-thread_sanitizer
       - build-and-test-cpp-arm64
       - build-python-wheels
       - test-python-wheels
@@ -647,6 +656,7 @@ jobs:
     needs:
       - build-and-test-cpp-x86_64
       - build-and-test-cpp-x86_64-address_sanitizer
+      - build-and-test-cpp-x86_64-thread_sanitizer
       - build-and-test-cpp-arm64
       - build-python-wheels
       - test-python-wheels

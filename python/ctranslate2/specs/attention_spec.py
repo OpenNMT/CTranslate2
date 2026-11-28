@@ -42,6 +42,8 @@ class MultiHeadAttentionSpec(model_spec.LayerSpec):
         self.attn_logit_softcapping = model_spec.OPTIONAL
         self.absolute_window = model_spec.OPTIONAL
         self.sliding_window = model_spec.OPTIONAL
+        self.rotary_scaling_type = model_spec.OPTIONAL
+        self.rotary_scaling_factor = model_spec.OPTIONAL
 
         if has_norm:
             self.layer_norm = common_spec.LayerNormSpec(rms_norm=rms_norm)
