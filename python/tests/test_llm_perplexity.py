@@ -1,5 +1,6 @@
 import importlib.util
 import subprocess
+import sys
 
 from pathlib import Path
 
@@ -47,3 +48,15 @@ def test_benchmark_metadata_finds_repository_outside_working_directory(
     result = benchmark.metadata()
     assert result["commit"] == expected
     assert isinstance(result["dirty"], bool)
+
+
+def test_benchmark_import_and_metadata_without_resource(monkeypatch):
+    repository = Path(__file__).resolve().parents[2]
+    monkeypatch.setitem(sys.modules, "resource", None)
+    spec = importlib.util.spec_from_file_location(
+        "llm_benchmark", repository / "tools/benchmark/llm/benchmark.py"
+    )
+    benchmark = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(benchmark)
+    assert benchmark.metadata()["architecture"]
+    assert benchmark.peak_process_rss_bytes() is None

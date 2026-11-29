@@ -6,12 +6,21 @@ import hashlib
 import json
 import os
 import platform
-import resource
 import statistics
 import subprocess
 import time
 
 from pathlib import Path
+
+
+def peak_process_rss_bytes():
+    try:
+        import resource
+    except ImportError:
+        # Windows has no resource module; report unavailable, not zero usage.
+        return None
+    rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return rss if platform.system() == "Darwin" else rss * 1024
 
 
 def make_prompts(tokenizer, lengths):
@@ -168,6 +177,7 @@ def main():
             "Callbacks add Python overhead; use identical settings for comparisons.",
             "First request is cold; later first-per-shape requests can compile pipelines.",
             "RSS is process resident memory, not total peak unified/GPU memory.",
+            "Peak process RSS is null where the resource module is unavailable.",
             "KV bytes are an estimate from model geometry, not allocator telemetry.",
         ],
     }
@@ -277,10 +287,7 @@ def main():
             )
             run["text"] = tokenizer.decode(run["output_ids"])
             report["runs"].append(run)
-            rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-            report["peak_process_rss_bytes"] = (
-                rss if platform.system() == "Darwin" else rss * 1024
-            )
+            report["peak_process_rss_bytes"] = peak_process_rss_bytes()
             args.output.write_text(json.dumps(report, indent=2) + "\n")
             print(
                 json.dumps(
