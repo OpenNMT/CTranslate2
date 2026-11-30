@@ -2,13 +2,13 @@
 
 #include <limits>
 
-#if defined(__AVX512F__)
+#if defined(CT2_USE_AVX512) || defined(__AVX512F__)
 #  define TARGET_ISA CpuIsa::AVX512
 #  include "cpu/vec_avx512.h"
-#elif defined(__AVX2__)
+#elif defined(CT2_USE_AVX2) || defined(__AVX2__)
 #  define TARGET_ISA CpuIsa::AVX2
 #  include "cpu/vec_avx.h"
-#elif defined(__AVX__)
+#elif defined(CT2_USE_AVX) || defined(__AVX__)
 #  define TARGET_ISA CpuIsa::AVX
 #  include "cpu/vec_avx.h"
 #elif (defined(__ARM_NEON) && !defined(CT2_WITH_CPU_DISPATCH)) || defined(USE_NEON)
@@ -144,66 +144,69 @@ namespace ctranslate2 {
                                             scalar_reduce_func);
     }
 
-    struct relu_func {
-      vec_type<float, TARGET_ISA> operator()(vec_type<float, TARGET_ISA> v) const {
-        using VecType = Vec<float, TARGET_ISA>;
-        return VecType::max(v, VecType::load(0.f));
-      }
-    };
+    // AVX and AVX2 use the same vector type but different implementations.
+    namespace {
+      struct relu_func {
+        vec_type<float, TARGET_ISA> operator()(vec_type<float, TARGET_ISA> v) const {
+          using VecType = Vec<float, TARGET_ISA>;
+          return VecType::max(v, VecType::load(0.f));
+        }
+      };
 
-    struct gelu_func {
-      vec_type<float, TARGET_ISA> operator()(vec_type<float, TARGET_ISA> v) const {
-        using VecType = Vec<float, TARGET_ISA>;
-        auto u = VecType::mul(VecType::load(0.7071067811865475f), v);
-        u = VecType::add(VecType::load(1.f), VecType::erf(u));
-        u = VecType::mul(v, u);
-        u = VecType::mul(VecType::load(0.5f), u);
-        return u;
-      }
-    };
+      struct gelu_func {
+        vec_type<float, TARGET_ISA> operator()(vec_type<float, TARGET_ISA> v) const {
+          using VecType = Vec<float, TARGET_ISA>;
+          auto u = VecType::mul(VecType::load(0.7071067811865475f), v);
+          u = VecType::add(VecType::load(1.f), VecType::erf(u));
+          u = VecType::mul(v, u);
+          u = VecType::mul(VecType::load(0.5f), u);
+          return u;
+        }
+      };
 
-    struct gelu_tanh_func {
-      vec_type<float, TARGET_ISA> operator()(vec_type<float, TARGET_ISA> v) const {
-        using VecType = Vec<float, TARGET_ISA>;
-        auto u = VecType::mul(VecType::mul(v, v), v);
-        u = VecType::mul_add(VecType::load(0.044715f), u, v);
-        u = VecType::mul(VecType::load(0.7978845608028654f), u);
-        u = VecType::tanh(u);
-        u = VecType::add(VecType::load(1.f), u);
-        u = VecType::mul(v, u);
-        u = VecType::mul(VecType::load(0.5f), u);
-        return u;
-      }
-    };
+      struct gelu_tanh_func {
+        vec_type<float, TARGET_ISA> operator()(vec_type<float, TARGET_ISA> v) const {
+          using VecType = Vec<float, TARGET_ISA>;
+          auto u = VecType::mul(VecType::mul(v, v), v);
+          u = VecType::mul_add(VecType::load(0.044715f), u, v);
+          u = VecType::mul(VecType::load(0.7978845608028654f), u);
+          u = VecType::tanh(u);
+          u = VecType::add(VecType::load(1.f), u);
+          u = VecType::mul(v, u);
+          u = VecType::mul(VecType::load(0.5f), u);
+          return u;
+        }
+      };
 
-    struct gelu_sigmoid_func {
-      vec_type<float, TARGET_ISA> operator()(vec_type<float, TARGET_ISA> v) const {
-        using VecType = Vec<float, TARGET_ISA>;
-        return VecType::div(v, VecType::add(VecType::load(1.f),
-                                            VecType::exp(VecType::mul(VecType::load(-1.702f), v))));
-      }
-    };
+      struct gelu_sigmoid_func {
+        vec_type<float, TARGET_ISA> operator()(vec_type<float, TARGET_ISA> v) const {
+          using VecType = Vec<float, TARGET_ISA>;
+          return VecType::div(v, VecType::add(VecType::load(1.f),
+                                              VecType::exp(VecType::mul(VecType::load(-1.702f), v))));
+        }
+      };
 
-    struct sigmoid_func {
-      vec_type<float, TARGET_ISA> operator()(vec_type<float, TARGET_ISA> v) const {
-        using VecType = Vec<float, TARGET_ISA>;
-        return VecType::div(VecType::load(1.f), VecType::add(VecType::load(1.f), VecType::exp(VecType::neg(v))));
-      }
-    };
+      struct sigmoid_func {
+        vec_type<float, TARGET_ISA> operator()(vec_type<float, TARGET_ISA> v) const {
+          using VecType = Vec<float, TARGET_ISA>;
+          return VecType::div(VecType::load(1.f), VecType::add(VecType::load(1.f), VecType::exp(VecType::neg(v))));
+        }
+      };
 
-    struct swish_func {
-      vec_type<float, TARGET_ISA> operator()(vec_type<float, TARGET_ISA> v) const {
-        using VecType = Vec<float, TARGET_ISA>;
-        return VecType::div(v, VecType::add(VecType::load(1.f), VecType::exp(VecType::neg(v))));
-      }
-    };
+      struct swish_func {
+        vec_type<float, TARGET_ISA> operator()(vec_type<float, TARGET_ISA> v) const {
+          using VecType = Vec<float, TARGET_ISA>;
+          return VecType::div(v, VecType::add(VecType::load(1.f), VecType::exp(VecType::neg(v))));
+        }
+      };
 
-    struct tanh_func {
-      vec_type<float, TARGET_ISA> operator()(vec_type<float, TARGET_ISA> v) const {
-        using VecType = Vec<float, TARGET_ISA>;
-        return VecType::tanh(v);
-      }
-    };
+      struct tanh_func {
+        vec_type<float, TARGET_ISA> operator()(vec_type<float, TARGET_ISA> v) const {
+          using VecType = Vec<float, TARGET_ISA>;
+          return VecType::tanh(v);
+        }
+      };
+    }
 
 
     template <CpuIsa ISA, typename T>

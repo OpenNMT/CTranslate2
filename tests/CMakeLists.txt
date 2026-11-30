@@ -59,6 +59,15 @@ if(WITH_RUY)
   target_link_libraries(ctranslate2_test PRIVATE ruy)
 endif()
 
+if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC" AND NOT BUILD_SHARED_LIBS
+   AND CT2_BUILD_ARCH STREQUAL "x86_64" AND ENABLE_CPU_DISPATCH)
+  add_executable(static_cpu_dispatch_test static_cpu_dispatch_test.cc)
+  target_include_directories(static_cpu_dispatch_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+  target_link_libraries(static_cpu_dispatch_test PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,${PROJECT_NAME}>")
+  # Run on a pre-AVX CPU (or emulator) to catch instructions unsupported by the generic path.
+  add_test(NAME static_cpu_dispatch COMMAND static_cpu_dispatch_test)
+endif()
+
 add_executable(benchmark_ops
   benchmark_ops.cc
   )

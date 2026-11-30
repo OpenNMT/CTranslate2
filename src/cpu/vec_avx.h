@@ -1,12 +1,5 @@
 #pragma once
 
-// __FMA__ is not defined in MSVC, however it is implied with AVX2.
-#if defined(_MSC_VER) && defined(__AVX2__)
-#  ifndef __FMA__
-#  define __FMA__
-#  endif
-#endif
-
 #include <immintrin.h>
 #include <avx_mathfun.h>
 
@@ -24,7 +17,7 @@ namespace ctranslate2 {
   namespace cpu {
 
     template <typename Func>
-    float reduce_m256(__m256 v, const Func& func) {
+    static float reduce_m256(__m256 v, const Func& func) {
       // Code adapted from https://github.com/pytorch/pytorch/blob/v1.12.0/aten/src/ATen/cpu/vec/functional_base.h#L41-L54
 
       // 128-bit shuffle
@@ -174,7 +167,7 @@ namespace ctranslate2 {
       }
 
       static inline value_type mul_add(value_type a, value_type b, value_type c) {
-#ifdef __FMA__
+#if defined(__FMA__) || (defined(_MSC_VER) && (defined(__AVX2__) || defined(CT2_USE_AVX2)))
         return _mm256_fmadd_ps(a, b, c);
 #else
         return _mm256_add_ps(_mm256_mul_ps(a, b), c);
