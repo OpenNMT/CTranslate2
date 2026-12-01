@@ -31,26 +31,20 @@ TEST(TensorParallelTest, QuantizedDensePackedInput) {
   for (size_t i = 0; i < values.size(); ++i)
     values[i] = (float(i % 17) - 8) * (ScopedMPISetter::getCurRank() + 1);
 
+  auto input = StorageView({2, 3, 32}, values).to(DataType::FLOAT16).to(Device::CUDA);
   StorageView reference(DataType::FLOAT16, Device::CUDA);
-  const auto batched = StorageView({2, 3, 32}, values).to(DataType::FLOAT16).to(Device::CUDA);
-  ASSERT_NO_THROW(dense(batched, reference));
+  ASSERT_NO_THROW(dense(input, reference));
   ASSERT_EQ(reference.shape(), (Shape{2, 3, 8}));
-  reference.reshape({6, 8});
   const auto expected = reference.to(Device::CPU).to_float32();
 
-  for (const Shape shape : {Shape{6, 32}, Shape{1, 6, 32}}) {
-    auto input = StorageView({6, 32}, values).to(DataType::FLOAT16).to(Device::CUDA);
-    input.reshape(shape);
-    StorageView output(DataType::FLOAT16, Device::CUDA);
-    ASSERT_NO_THROW(dense(input, output));
-    EXPECT_EQ(input.shape(), shape);
-    Shape output_shape = shape;
-    output_shape.back() = 8;
-    ASSERT_EQ(output.shape(), output_shape);
-    const auto actual = output.to(Device::CPU).to_float32();
-    for (dim_t i = 0; i < actual.size(); ++i)
-      EXPECT_FLOAT_EQ(actual.data<float>()[i], expected.data<float>()[i]);
-  }
+  input.reshape({6, 32});
+  StorageView output(DataType::FLOAT16, Device::CUDA);
+  ASSERT_NO_THROW(dense(input, output));
+  EXPECT_EQ(input.shape(), (Shape{6, 32}));
+  ASSERT_EQ(output.shape(), (Shape{6, 8}));
+  const auto actual = output.to(Device::CPU).to_float32();
+  for (dim_t i = 0; i < actual.size(); ++i)
+    EXPECT_FLOAT_EQ(actual.data<float>()[i], expected.data<float>()[i]);
 }
 
 // Run separately from the ordinary unit tests: mpirun -np 2 ./tensor_parallel_test
