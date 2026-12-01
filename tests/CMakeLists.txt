@@ -54,6 +54,14 @@ target_link_libraries(ctranslate2_test PRIVATE
   ${PROJECT_NAME}
   gtest_main
   )
+
+if(WITH_CUDA AND WITH_TENSOR_PARALLEL)
+  # This test requires two MPI ranks and two visible GPUs.
+  # Run with: mpirun -np 2 ./tensor_parallel_test
+  add_executable(tensor_parallel_test tensor_parallel_test.cc)
+  target_link_libraries(tensor_parallel_test PRIVATE ${PROJECT_NAME} gtest)
+endif()
+
 if(WITH_RUY)
   # Tests include cpu/backend.h, which exposes the Ruy context declaration.
   target_link_libraries(ctranslate2_test PRIVATE ruy)
