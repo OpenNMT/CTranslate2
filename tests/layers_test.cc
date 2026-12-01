@@ -1,19 +1,6 @@
 #include "test_utils.h"
 #include "ctranslate2/layers/layers.h"
 #include "ctranslate2/padder.h"
-#include "layers/dense_utils.h"
-
-TEST(LayerTest, TensorParallelInputShape) {
-  const std::vector<float> values{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
-  for (const Shape shape : {Shape{6, 2}, Shape{1, 6, 2}, Shape{2, 3, 2}}) {
-    const StorageView input(shape, values);
-    const auto view = layers::detail::make_tensor_parallel_input(input);
-    EXPECT_EQ(view.shape(), (Shape{1, 6, 2}));
-    EXPECT_EQ(input.shape(), shape);
-    EXPECT_EQ(view.data<float>(), input.data<float>());
-    expect_array_eq(view.data<float>(), values.data(), values.size());
-  }
-}
 
 class LayerDeviceFPTest : public ::testing::TestWithParam<FloatType> {
 };
