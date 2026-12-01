@@ -372,13 +372,13 @@ namespace ctranslate2 {
         if (affected_by_tp) {
           StorageView input_reshaped(input.shape(), input.dtype(), input.device());
           Shape shape = input.shape();
-          dim_t batch_size = shape[0];
+          dim_t batch_size = shape.size() == 2 ? 1 : shape[0];
           dim_t depth = shape[shape.size() - 1];
           dim_t length = shape[shape.size() - 2];
           StorageView input_gather_all({1, depth * ScopedMPISetter::getNRanks(), batch_size * length}, input.dtype(), input.device());
           ops::Transpose transpose_op({0, 2, 1});
           // Transpose input B x L x D -> B x D x L
-          if (batch_size > 1) {
+          if (shape.size() == 2 || batch_size > 1) {
             input_reshaped.shallow_copy(const_cast<StorageView&>(input));
             input_reshaped.reshape({1, batch_size * length, depth});
             pinput = &input_reshaped;
@@ -394,8 +394,8 @@ namespace ctranslate2 {
           dim_t index = _weight.dim(-1) * ScopedMPISetter::getCurRank();
           dim_t size = _weight.dim(-1);
           ops::Slide(-1, index, size)(qinput_tmp, qinput);
-          if (batch_size > 1)
-            qinput.reshape({batch_size, length, depth});
+          if (shape.size() == 2 || batch_size > 1)
+            qinput.reshape(shape);
         }
         else {
           _quantize_op(input, qinput, qinput_scale);
