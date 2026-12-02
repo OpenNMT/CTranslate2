@@ -997,6 +997,8 @@ class TestWhisper:
                 output_dir, device="cuda", flash_attention=True, compute_type="float16"
             )
         except ValueError as e:
+            if "FlashAttention" in str(e) and "ROCm" in str(e):
+                pytest.skip("Flash attention is not available on this ROCm build")
             if "only supports Ampere" not in str(e):
                 raise
             pytest.skip(
