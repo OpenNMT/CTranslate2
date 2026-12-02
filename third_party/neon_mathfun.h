@@ -153,7 +153,7 @@ v4sf exp_ps(v4sf x) {
   fx = vmlaq_f32(vdupq_n_f32(0.5f), x, vdupq_n_f32(c_cephes_LOG2EF));
 
   /* perform a floorf */
-#if defined(__aarch64__)
+#if defined(__ARM_FEATURE_DIRECTED_ROUNDING)
   fx = vrndmq_f32(fx);
 #else
   tmp = vcvtq_f32_s32(vcvtq_s32_f32(fx));
