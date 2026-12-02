@@ -153,6 +153,9 @@ v4sf exp_ps(v4sf x) {
   fx = vmlaq_f32(vdupq_n_f32(0.5f), x, vdupq_n_f32(c_cephes_LOG2EF));
 
   /* perform a floorf */
+#if defined(__aarch64__)
+  fx = vrndmq_f32(fx);
+#else
   tmp = vcvtq_f32_s32(vcvtq_s32_f32(fx));
 
   /* if greater, substract 1 */
@@ -161,6 +164,7 @@ v4sf exp_ps(v4sf x) {
 
 
   fx = vsubq_f32(tmp, vreinterpretq_f32_u32(mask));
+#endif
 
   tmp = vmulq_f32(fx, vdupq_n_f32(c_cephes_exp_C1));
   v4sf z = vmulq_f32(fx, vdupq_n_f32(c_cephes_exp_C2));
