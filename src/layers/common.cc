@@ -367,35 +367,28 @@ namespace ctranslate2 {
 
         StorageView qinput(_weight.dtype(), device);
         StorageView qinput_scale(_qscale->dtype(), device);
-        const StorageView* pinput = &input;
-
         if (affected_by_tp) {
           StorageView input_reshaped(input.shape(), input.dtype(), input.device());
           Shape shape = input.shape();
-          dim_t batch_size = shape.size() == 2 ? 1 : shape[0];
           dim_t depth = shape[shape.size() - 1];
-          dim_t length = shape[shape.size() - 2];
-          StorageView input_gather_all({1, depth * ScopedMPISetter::getNRanks(), batch_size * length}, input.dtype(), input.device());
+          dim_t rows = input.size() / depth;
+          StorageView input_gather_all({1, depth * ScopedMPISetter::getNRanks(), rows}, input.dtype(), input.device());
           ops::Transpose transpose_op({0, 2, 1});
-          // Transpose input B x L x D -> B x D x L
-          if (shape.size() == 2 || batch_size > 1) {
-            input_reshaped.shallow_copy(const_cast<StorageView&>(input));
-            input_reshaped.reshape({1, batch_size * length, depth});
-            pinput = &input_reshaped;
-          }
+          // Flatten leading dimensions before gathering across ranks.
+          input_reshaped.shallow_copy(const_cast<StorageView&>(input));
+          input_reshaped.reshape({1, rows, depth});
           StorageView input_t(input.dtype(), input.device());
-          transpose_op(*pinput, input_t);
+          transpose_op(input_reshaped, input_t);
           ops::GatherAll gather_ops;
           gather_ops(input_t, input_gather_all);
-          input_t.resize({1, batch_size * length, depth * ScopedMPISetter::getNRanks()});
+          input_t.resize({1, rows, depth * ScopedMPISetter::getNRanks()});
           transpose_op(input_gather_all, input_t);
           StorageView qinput_tmp(_weight.dtype(), device);
           _quantize_op(input_t, qinput_tmp, qinput_scale);
           dim_t index = _weight.dim(-1) * ScopedMPISetter::getCurRank();
           dim_t size = _weight.dim(-1);
           ops::Slide(-1, index, size)(qinput_tmp, qinput);
-          if (shape.size() == 2 || batch_size > 1)
-            qinput.reshape(shape);
+          qinput.reshape(shape);
         }
         else {
           _quantize_op(input, qinput, qinput_scale);
