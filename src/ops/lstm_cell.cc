@@ -5,16 +5,6 @@
 namespace ctranslate2 {
   namespace ops {
 
-    // Parameters:
-    //   x: input at this time step [batch, input_size]
-    //   h_prev: previous hidden state [batch, hidden_size]
-    //   c_prev: previous cell state [batch, hidden_size]
-    //   w_ih: input-to-hidden weights [4 * hidden_size, input_size]
-    //   w_hh: hidden-to-hidden weights [4 * hidden_size, hidden_size]
-    //   b_ih: input-to-hidden bias [4 * hidden_size]
-    //   b_hh: hidden-to-hidden bias [4 * hidden_size]
-    //   h: output: new hidden state [batch, hidden_size]
-    //   c: output: new cell state [batch, hidden_size]
     void LSTMCell::operator()(const StorageView& x,
                               const StorageView& h_prev,
                               const StorageView& c_prev,
@@ -25,7 +15,6 @@ namespace ctranslate2 {
                               StorageView& h,
                               StorageView& c) const {
 
-      // TODO: check parameters (dtype, shapes, aliasing).
       if (x.device() != h_prev.device() || x.device() != c_prev.device()
           || x.device() != w_ih.device() || x.device() != w_hh.device()
           || x.device() != b_ih.device() || x.device() != b_hh.device()

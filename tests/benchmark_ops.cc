@@ -193,6 +193,23 @@ void benchmark_pad1d(Device device) {
   BENCHMARK(pad_op(x, y), 100000);
 }
 
+void benchmark_lstm_cell(Device device) {
+  const dim_t batch = 1;
+  const dim_t input = 128;
+  const dim_t hidden = 128;
+  StorageView x({batch, input}, 0.1f, device);
+  StorageView h_prev({batch, hidden}, 0.1f, device);
+  StorageView c_prev({batch, hidden}, 0.1f, device);
+  StorageView w_ih({4 * hidden, input}, 0.01f, device);
+  StorageView w_hh({4 * hidden, hidden}, 0.01f, device);
+  StorageView b_ih({4 * hidden}, 0.f, device);
+  StorageView b_hh({4 * hidden}, 0.f, device);
+  StorageView h(device);
+  StorageView c(device);
+  const ops::LSTMCell lstm_op;
+  BENCHMARK(lstm_op(x, h_prev, c_prev, w_ih, w_hh, b_ih, b_hh, h, c), 10000);
+}
+
 int main(int argc, char* argv[]) {
   if (argc < 3) {
     std::cerr << "usage: " << argv[0] << " op device [dtype]" << std::endl;
@@ -247,6 +264,8 @@ int main(int argc, char* argv[]) {
     benchmark_gated_delta_net(device);
   else if (op == "pad1d")
     benchmark_pad1d(device);
+  else if (op == "lstm_cell")
+    benchmark_lstm_cell(device);
 
   return 0;
 }
