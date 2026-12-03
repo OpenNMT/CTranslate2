@@ -194,20 +194,25 @@ void benchmark_pad1d(Device device) {
 }
 
 void benchmark_lstm_cell(Device device) {
-  const dim_t batch = 1;
-  const dim_t input = 128;
-  const dim_t hidden = 128;
-  StorageView x({batch, input}, 0.1f, device);
-  StorageView h_prev({batch, hidden}, 0.1f, device);
-  StorageView c_prev({batch, hidden}, 0.1f, device);
-  StorageView w_ih({4 * hidden, input}, 0.01f, device);
-  StorageView w_hh({4 * hidden, hidden}, 0.01f, device);
-  StorageView b_ih({4 * hidden}, 0.f, device);
-  StorageView b_hh({4 * hidden}, 0.f, device);
-  StorageView h(device);
-  StorageView c(device);
-  const ops::LSTMCell lstm_op;
-  BENCHMARK(lstm_op(x, h_prev, c_prev, w_ih, w_hh, b_ih, b_hh, h, c), 10000);
+  const dim_t batches[] = {1, 8};
+  const dim_t hiddens[] = {128, 512, 1024};
+  for (dim_t batch : batches) {
+    for (dim_t hidden : hiddens) {
+      const dim_t input = hidden;
+      StorageView x({batch, input}, 0.1f, device);
+      StorageView h_prev({batch, hidden}, 0.1f, device);
+      StorageView c_prev({batch, hidden}, 0.1f, device);
+      StorageView w_ih({4 * hidden, input}, 0.01f, device);
+      StorageView w_hh({4 * hidden, hidden}, 0.01f, device);
+      StorageView b_ih({4 * hidden}, 0.f, device);
+      StorageView b_hh({4 * hidden}, 0.f, device);
+      StorageView h(device);
+      StorageView c(device);
+      const ops::LSTMCell lstm_op;
+      std::cerr << "shape batch=" << batch << " hidden=" << hidden << std::endl;
+      BENCHMARK(lstm_op(x, h_prev, c_prev, w_ih, w_hh, b_ih, b_hh, h, c), 2000);
+    }
+  }
 }
 
 int main(int argc, char* argv[]) {
