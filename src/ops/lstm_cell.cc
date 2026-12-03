@@ -2,6 +2,8 @@
 
 #include <stdexcept>
 
+#include "device_dispatch.h"
+
 namespace ctranslate2 {
   namespace ops {
 
@@ -36,8 +38,9 @@ namespace ctranslate2 {
       if (input_size != w_ih.dim(1))
         throw std::invalid_argument("LSTMCell requires x and w_ih to use the same input size");
 
-      // CPU only for now.
-      compute<Device::CPU, float>(x, h_prev, c_prev, w_ih, w_hh, b_ih, b_hh, h, c);
+      const ScopedDeviceSetter setter(x.device(), x.device_index());
+      DEVICE_DISPATCH(x.device(),
+                      (compute<D, float>(x, h_prev, c_prev, w_ih, w_hh, b_ih, b_hh, h, c)));
     }
 
   }
