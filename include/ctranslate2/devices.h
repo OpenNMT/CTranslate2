@@ -81,7 +81,6 @@ namespace ctranslate2 {
 #ifdef CT2_WITH_TENSOR_PARALLEL
     static uint64_t getHostHash(const char *string);
     static void getHostName(char *hostname, int maxlen);
-    static std::vector<ncclComm_t*> _nccl_comms;
 #endif
   };
 }
