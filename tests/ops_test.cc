@@ -2724,6 +2724,47 @@ TEST(OpTest, SnakeParallelChannelBoundaries) {
   expect_snake_reference(x, alpha, y);
 }
 
+static void expect_pad1d(Device device, const StorageView& x, dim_t left, dim_t right,
+                         const StorageView& expected) {
+  StorageView y(DataType::FLOAT32, device);
+  ops::Pad1D(left, right)(x.to(device), y);
+  expect_storage_eq(y, expected);
+}
+
+TEST_P(OpDeviceTest, Pad1DReflect) {
+  const Device device = GetParam();
+  StorageView x({2, 4}, std::vector<float>{1, 2, 3, 4, 5, 6, 7, 8});
+  StorageView expected({2, 7}, std::vector<float>{3, 2, 1, 2, 3, 4, 3,
+                                                  7, 6, 5, 6, 7, 8, 7});
+  expect_pad1d(device, x, 2, 1, expected);
+}
+
+TEST_P(OpDeviceTest, Pad1DReflectChannels) {
+  const Device device = GetParam();
+  StorageView x({1, 2, 3}, std::vector<float>{1, 2, 3, 4, 5, 6});
+  StorageView expected({1, 2, 7}, std::vector<float>{3, 2, 1, 2, 3, 2, 1,
+                                                     6, 5, 4, 5, 6, 5, 4});
+  expect_pad1d(device, x, 2, 2, expected);
+}
+
+TEST_P(OpDeviceTest, Pad1DReflectSileroShape) {
+  const Device device = GetParam();
+  StorageView x({1, 576}, DataType::FLOAT32);
+  for (dim_t i = 0; i < x.size(); ++i)
+    x.data<float>()[i] = float(i);
+  StorageView y(DataType::FLOAT32, device);
+  ops::Pad1D(128, 128)(x.to(device), y);
+  ASSERT_EQ(y.shape(), (Shape{1, 832}));
+  const StorageView host = y.to(Device::CPU);
+  const float* out = host.data<float>();
+  EXPECT_EQ(out[0], 128.f);
+  EXPECT_EQ(out[127], 1.f);
+  EXPECT_EQ(out[128], 0.f);
+  EXPECT_EQ(out[703], 575.f);
+  EXPECT_EQ(out[704], 574.f);
+  EXPECT_EQ(out[831], 447.f);
+}
+
 TEST(OpTest, SnakeEmptyTime) {
   StorageView x({1, 2, 0}, DataType::FLOAT32);
   StorageView alpha({2}, std::vector<float>{1, 2});
@@ -2754,6 +2795,104 @@ TEST(OpTest, SnakeRejectsAliasingIncludingClearedOutput) {
   StorageView view({1, 1, 3}, y.data<float>() + 2);
   y.clear();
   EXPECT_THROW(ops::Snake()(view, alpha, y), std::invalid_argument);
+}
+
+TEST_P(OpDeviceTest, Pad1DReflectMatchesCpu) {
+  const Device device = GetParam();
+  // Many rows, so that the work is split across threads/blocks.
+  StorageView x({4, 3, 576}, DataType::FLOAT32);
+  for (dim_t i = 0; i < x.size(); ++i)
+    x.data<float>()[i] = float(i % 97 - 48) / 7;
+  StorageView expected, actual(DataType::FLOAT32, device);
+  ops::Pad1D(128, 100)(x, expected);
+  ASSERT_EQ(expected.shape(), (Shape{4, 3, 804}));
+  ops::Pad1D(128, 100)(x.to(device), actual);
+  expect_storage_eq(actual, expected);
+}
+
+TEST_P(OpDeviceTest, LSTMCell) {
+  const Device device = GetParam();
+  if (device == Device::MPS)
+    GTEST_SKIP() << "LSTMCell is not implemented for MPS.";
+  // batch=1, input_size=2, hidden_size=2. Expected values computed with the
+  // reference formulas (gate order i, f, g, o).
+  StorageView x({1, 2}, std::vector<float>{1.f, -0.5f});
+  StorageView h_prev({1, 2}, std::vector<float>{0.2f, -0.1f});
+  StorageView c_prev({1, 2}, std::vector<float>{0.3f, 0.4f});
+  StorageView w_ih({8, 2}, std::vector<float>{0.1f, 0.05f, 0.2f, 0.15f, 0.3f, 0.25f, 0.4f, 0.35f,
+                                              0.5f, 0.45f, 0.6f, 0.55f, 0.7f, 0.65f, 0.8f, 0.75f});
+  StorageView w_hh({8, 2}, std::vector<float>{-0.06f, -0.03f, -0.04f, -0.01f, -0.02f, 0.01f, 0.f, 0.03f,
+                                              0.02f, 0.05f, 0.04f, 0.07f, 0.06f, 0.09f, 0.08f, 0.11f});
+  StorageView b_ih({8}, std::vector<float>{0.f, 0.01f, 0.02f, 0.03f, 0.04f, 0.05f, 0.06f, 0.07f});
+  StorageView b_hh({8}, std::vector<float>{0.f, -0.02f, -0.04f, -0.06f, -0.08f, -0.1f, -0.12f, -0.14f});
+  StorageView h(DataType::FLOAT32, device), c(DataType::FLOAT32, device);
+  ops::LSTMCell()(x.to(device), h_prev.to(device), c_prev.to(device), w_ih.to(device),
+                  w_hh.to(device), b_ih.to(device), b_hh.to(device), h, c);
+
+  StorageView expected_h({1, 2}, std::vector<float>{0.15792993f, 0.20386474f});
+  StorageView expected_c({1, 2}, std::vector<float>{0.27992989f, 0.36100203f});
+  expect_storage_eq(h, expected_h, 1e-5f);
+  expect_storage_eq(c, expected_c, 1e-5f);
+}
+
+TEST_P(OpDeviceTest, LSTMCellMatchesReference) {
+  const Device device = GetParam();
+  if (device == Device::MPS)
+    GTEST_SKIP() << "LSTMCell is not implemented for MPS.";
+  auto fill = [](StorageView& v, int seed) {
+    for (dim_t i = 0; i < v.size(); ++i)
+      v.data<float>()[i] = float((i * 7 + seed * 13) % 41 - 20) / 100;
+  };
+  // Batches 1-2 use the fused GPU kernel, 3 and 40 the GEMM path.
+  for (dim_t batch : {1, 2, 3, 40}) {
+    const dim_t input = 33, hidden = 70;
+    StorageView x({batch, input}), h_prev({batch, hidden}), c_prev({batch, hidden});
+    StorageView w_ih({4 * hidden, input}), w_hh({4 * hidden, hidden});
+    StorageView b_ih({4 * hidden}), b_hh({4 * hidden});
+    fill(x, 1); fill(h_prev, 2); fill(c_prev, 3);
+    fill(w_ih, 4); fill(w_hh, 5); fill(b_ih, 6); fill(b_hh, 7);
+
+    // Straightforward double-precision reference (gate order i, f, g, o).
+    StorageView expected_h({batch, hidden}), expected_c({batch, hidden});
+    auto sigmoid = [](double v) { return 1.0 / (1.0 + std::exp(-v)); };
+    for (dim_t b = 0; b < batch; ++b) {
+      for (dim_t j = 0; j < hidden; ++j) {
+        double gate[4];
+        for (int g = 0; g < 4; ++g) {
+          const dim_t row = g * hidden + j;
+          double acc = double(b_ih.data<float>()[row]) + b_hh.data<float>()[row];
+          for (dim_t k = 0; k < input; ++k)
+            acc += double(x.data<float>()[b * input + k]) * w_ih.data<float>()[row * input + k];
+          for (dim_t k = 0; k < hidden; ++k)
+            acc += double(h_prev.data<float>()[b * hidden + k]) * w_hh.data<float>()[row * hidden + k];
+          gate[g] = acc;
+        }
+        const double c_new = sigmoid(gate[1]) * c_prev.data<float>()[b * hidden + j]
+          + sigmoid(gate[0]) * std::tanh(gate[2]);
+        expected_c.data<float>()[b * hidden + j] = float(c_new);
+        expected_h.data<float>()[b * hidden + j] = float(sigmoid(gate[3]) * std::tanh(c_new));
+      }
+    }
+
+    StorageView h(DataType::FLOAT32, device), c(DataType::FLOAT32, device);
+    ops::LSTMCell()(x.to(device), h_prev.to(device), c_prev.to(device),
+                    w_ih.to(device), w_hh.to(device), b_ih.to(device), b_hh.to(device), h, c);
+    expect_storage_eq(h, expected_h, 1e-5f);
+    expect_storage_eq(c, expected_c, 1e-5f);
+
+    // In-place: outputs alias h_prev and c_prev.
+    auto dh = h_prev.to(device), dc = c_prev.to(device);
+    ops::LSTMCell()(x.to(device), dh, dc,
+                    w_ih.to(device), w_hh.to(device), b_ih.to(device), b_hh.to(device), dh, dc);
+    expect_storage_eq(dh, expected_h, 1e-5f);
+    expect_storage_eq(dc, expected_c, 1e-5f);
+  }
+}
+
+TEST(OpTest, Pad1DRejectsNonFloat32) {
+  StorageView x({2, 4}, std::vector<int32_t>{1, 2, 3, 4, 5, 6, 7, 8});
+  StorageView y;
+  EXPECT_THROW(ops::Pad1D(1, 1)(x, y), std::invalid_argument);
 }
 
 TEST_P(OpDeviceTest, SnakeMatchesCpuAcrossBatchesAlphaLayoutsAndEmptyTime) {
