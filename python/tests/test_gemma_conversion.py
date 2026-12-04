@@ -36,6 +36,7 @@ def gemma_case(request, tmp_path_factory):
     )
     if family == 3:
         options["layer_types"] = ["sliding_attention", "full_attention"]
+        # Use non-default bases so ignored settings cannot pass unnoticed.
         # Transformers 5 uses per-attention-type RoPE parameters; 4.x stores
         # the global scaling and the two base frequencies in separate fields.
         if (
@@ -46,18 +47,18 @@ def gemma_case(request, tmp_path_factory):
                 "full_attention": {
                     "rope_type": "linear",
                     "factor": 8.0,
-                    "rope_theta": 1_000_000.0,
+                    "rope_theta": 65_536.0,
                 },
                 "sliding_attention": {
                     "rope_type": "default",
-                    "rope_theta": 10_000.0,
+                    "rope_theta": 2_048.0,
                 },
             }
         else:
             options.update(
                 rope_scaling={"rope_type": "linear", "factor": 8.0},
-                rope_theta=1_000_000.0,
-                rope_local_base_freq=10_000.0,
+                rope_theta=65_536.0,
+                rope_local_base_freq=2_048.0,
             )
     config_class = (
         transformers.Gemma2Config if family == 2 else transformers.Gemma3TextConfig
@@ -95,9 +96,9 @@ def test_gemma_exports_attention_and_logit_settings(gemma_case):
         assert layer.self_attention.queries_scale == pytest.approx(16**-0.5)
     if family == 3:
         local, full = [layer.self_attention for layer in spec.decoder.layer]
-        assert local.rotary_base == 10_000
+        assert local.rotary_base == 2_048
         assert local.sliding_window == 32
-        assert full.rotary_base == 1_000_000
+        assert full.rotary_base == 65_536
         assert full.sliding_window == 0
         assert full.rotary_scaling_type == RotaryScalingType.Linear
         assert full.rotary_scaling_factor == 8
@@ -134,9 +135,12 @@ def test_gemma_scores_and_cached_decode_match_transformers(
     # Disable EOS in both references for eight deterministic decode steps.
     prefix = ids[:4]
     expected_ids = []
+    expected_logits = []
+    non_eos_ids = [i for i in range(len(tokens)) if i != 1]
     with torch.no_grad():
         for _ in range(8):
             logits = model(torch.tensor([prefix + expected_ids])).logits[0, -1].float()
+            expected_logits.append(logits[non_eos_ids].numpy())
             logits[1] = -float("inf")
             expected_ids.append(int(logits.argmax()))
     result = generator.generate_batch(
@@ -145,5 +149,19 @@ def test_gemma_scores_and_cached_decode_match_transformers(
         min_length=8,
         sampling_topk=1,
         include_prompt_in_result=False,
+        return_logits_vocab=True,
     )[0]
     assert result.sequences_ids[0] == expected_ids
+    # Token IDs alone can stay unchanged when cached RoPE positions are wrong.
+    actual_logits = np.stack(
+        [
+            np.asarray(step.to_device(ctranslate2.Device.cpu))
+            for step in result.logits[0]
+        ]
+    )
+    np.testing.assert_allclose(
+        actual_logits[:, non_eos_ids],
+        expected_logits,
+        rtol=0,
+        atol=tolerance,
+    )
