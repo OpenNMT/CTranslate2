@@ -175,12 +175,22 @@ class StandardConversionTest(ConversionFixture):
             load.assert_not_called()
             self.assertFalse(self.output.exists())
 
+    def test_reject_decoder_only_int4(self):
+        with self.assertRaisesRegex(ValueError, "decoder-only"):
+            TransformersConverter(self.source).convert(
+                str(self.output), quantization="int4_float16"
+            )
+        self.assertFalse(self.output.exists())
+
     def test_all_standard_quantizations(self):
         expert = "backbone/layers_0/mlp/experts_0/up_proj/weight"
         original = np.array([[1, -1], [0.5, 0.25]], np.float32) * np.float32(1.0001)
         converter = TransformersConverter(self.source)
         for quantization in ACCEPTED_MODEL_TYPES:
             with self.subTest(quantization=quantization):
+                if quantization == "int4_float16":
+                    # The global list also includes decoder-only native INT4.
+                    continue
                 converter.convert(
                     str(self.output), quantization=quantization, force=True
                 )
