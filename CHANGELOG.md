@@ -11,6 +11,7 @@
 * Share overlap helpers across ops and Drama layers (#2180) by [@jordimas](https://github.com/jordimas)
 * Add the Generator task to the release gates (#2178) by [@jordimas](https://github.com/jordimas)
 * Skip the Whisper `flash_attention` test on ROCm builds (#2184) by [@chsu-amd](https://github.com/chsu-amd)
+* Add Gemma 2/3 converter regression coverage (#2188) by [@eaglstun](https://github.com/eaglstun)
 
 ## [v4.9.1](https://github.com/OpenNMT/CTranslate2/releases/tag/v4.9.1) (2026-11-22)
 
