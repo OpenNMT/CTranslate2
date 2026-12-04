@@ -6,6 +6,7 @@ The core CTranslate2 implementation is framework agnostic. The logic that is spe
 
 The Python module includes a [conversion API](python/ctranslate2.converters.rst) and conversion scripts for multiple frameworks:
 
+* Eole (`python -m ctranslate2.converters.eole_ct2`)
 * [Fairseq](guides/fairseq.md)
 * [Marian](guides/marian.md)
 * [OpenNMT-py](guides/opennmt_py.md)
