@@ -23,6 +23,8 @@ CTranslate2 supports selected models from Hugging Face's [Transformers](https://
 * GPT-NeoX
 * OPT
 * Pegasus
+* Phi-3
+* Phi-4
 * Qwen 2.5
 * Qwen 3
 * T5
@@ -538,6 +540,33 @@ results = generator.generate_batch([start_tokens], max_length=30)
 
 output = tokenizer.decode(results[0].sequences_ids[0])
 print(output)
+```
+
+## Phi-3 and Phi-4
+
+[Phi-3 and Phi-4](https://huggingface.co/microsoft/Phi-4-mini-instruct) are Microsoft's family of small language models. They use the `Phi3ForCausalLM` architecture.
+
+To convert a model:
+
+```bash
+ct2-transformers-converter --model microsoft/Phi-4-mini-instruct --quantization int8 --output_dir phi-4-mini-instruct-ct2
+```
+
+Usage sample:
+
+```python
+import ctranslate2
+import transformers
+
+generator = ctranslate2.Generator("phi-4-mini-instruct-ct2")
+tokenizer = transformers.AutoTokenizer.from_pretrained("microsoft/Phi-4-mini-instruct")
+
+messages = [{"role": "user", "content": "Translate to Catalan: Good morning, how are you?"}]
+prompt = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+tokens = tokenizer.convert_ids_to_tokens(tokenizer.encode(prompt, add_special_tokens=False))
+
+results = generator.generate_batch([tokens], max_length=256, sampling_topk=1, end_token="<|end|>", include_prompt_in_result=False)
+print(tokenizer.decode(results[0].sequences_ids[0]))
 ```
 
 ## Qwen 3
