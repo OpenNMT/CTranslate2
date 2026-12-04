@@ -410,3 +410,35 @@ odd dimensions, growth and K/V gathering. The CPU-only build passes. Whisper
 and Marian retain their saved token/hypothesis results. These passes qualify
 the FP16 path and primitive behavior; the quantized real-model gates described
 above remain failures.
+
+
+## Beam cache reordering tests and benchmark
+
+The download-free native fixture `CacheBeamReorderTest` exercises
+`Decoder::update_state` with duplicated and reordered parent beams. It poisons
+unused cache capacity, appends distinct rows to the resulting beams, and checks
+live K/V history and attention against an independent host reference. Cases
+cover FP16, BF16, packed INT4/INT5/INT8, short histories, and appends at and across
+the 512-position growth boundary. Padding contents are not part of the expected
+result; future implementations can avoid copying unused capacity.
+
+```bash
+cmake --build build-mps --target ctranslate2_test benchmark_mps -j 8
+build-mps/tests/ctranslate2_test tests/data --gtest_filter='*CacheBeamReorderTest*'
+CT2_MPS_BENCH_SAMPLES=50 build-mps/tests/benchmark_mps kv-beam-reorder
+```
+
+The opt-in benchmark uses FP16 caches with five beams, 20 heads, and head depth
+64. Each sample reorders both K and V through the existing in-place `Gather`
+path, including temporary allocation. It compares live histories of 16, 64,
+and 128 positions with tightly sized storage and capacities of 512, 1024, and
+2048. The tightly sized case is a reference layout, not an implementation of
+capacity-preserving live-prefix reordering.
+
+Output reports median/min/max of seven trial averages, each with five warm-up
+samples and the requested number of measured samples. Synchronization occurs
+before and after each measured batch; timings include host submission and GPU
+completion, amortized over samples. Payload bytes count K and V once, not both
+read and write traffic, and do not measure peak memory. Run a Release build on
+an otherwise idle GPU and retain the hardware, source revision, sample count,
+and full range when comparing results. There is no timing assertion in CI.
