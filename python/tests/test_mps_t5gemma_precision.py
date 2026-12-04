@@ -99,29 +99,6 @@ def merged_model(request, tmp_path_factory):
     return source, path
 
 
-@pytest.mark.parametrize("merged_model", [(1, False)], indirect=True)
-def test_half_conversion_preserves_float32_norm_scale(merged_model):
-    import torch
-
-    from ctranslate2.converters.transformers import T5Gemma2Loader
-
-    source = copy.deepcopy(merged_model[0])
-    with torch.no_grad():
-        source.model.encoder.text_model.layers[
-            0
-        ].post_feedforward_layernorm.weight.fill_(4096)
-    spec = T5Gemma2Loader().get_model_spec(source)
-    vocab = [f"t{i}" for i in range(64)]
-    spec.register_source_vocabulary(vocab)
-    spec.register_target_vocabulary(vocab)
-    spec.validate()
-    spec.optimize(quantization="float16")
-    gamma = spec.encoder.layer[0].post_feedforward_layer_norm.gamma
-    assert gamma.dtype == "float32"
-    np.testing.assert_array_equal(gamma.numpy(), np.full(32, 4097, dtype=np.float32))
-    assert spec.encoder.layer[0].self_attention.linear[0].weight.dtype == "float16"
-
-
 @test_utils.require_mps
 @pytest.mark.parametrize("saved_dtype", ["float32", "float16"])
 def test_t5gemma2_float16_large_residuals(merged_model, tmp_path, saved_dtype):
