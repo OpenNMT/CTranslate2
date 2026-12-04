@@ -1,3 +1,18 @@
+## [v4.9.2](https://github.com/OpenNMT/CTranslate2/releases/tag/v4.9.2) (2026-12-04)
+
+### Fixes and improvements
+
+* Fix T5Gemma conversion scales and output projections (#2174) by [@TBO22](https://github.com/TBO22)
+* Keep the model's `rope_theta` when RoPE scaling is set (#2173) by [@kyo-zzz](https://github.com/kyo-zzz)
+* Fix INT8 tensor-parallel inference on packed inputs (#2185) by [@jordimas](https://github.com/jordimas)
+* Avoid synchronizing the CUDA stream after tensor-parallel collectives (#2177) by [@hellomiku831](https://github.com/hellomiku831)
+* Fix NCCL cleanup during tensor-parallel shutdown (#2187) by [@jordimas](https://github.com/jordimas)
+* Use the native vector floor in the AArch64 NEON `exp` (#2186) by [@jordimas](https://github.com/jordimas)
+* Share overlap helpers across ops and Drama layers (#2180) by [@jordimas](https://github.com/jordimas)
+* Add the Generator task to the release gates (#2178) by [@jordimas](https://github.com/jordimas)
+* Skip the Whisper `flash_attention` test on ROCm builds (#2184) by [@chsu-amd](https://github.com/chsu-amd)
+* Add Gemma 2/3 converter regression coverage (#2188) by [@eaglstun](https://github.com/eaglstun)
+
 ## [v4.9.1](https://github.com/OpenNMT/CTranslate2/releases/tag/v4.9.1) (2026-11-22)
 
 ### New features
