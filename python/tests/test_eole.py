@@ -1,40 +1,37 @@
-import subprocess
-import sys
-
 import pytest
+import test_utils
 
 import ctranslate2
 
 _MODEL_NAME = "HuggingFaceTB/SmolLM2-135M"
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="Not supported on Windows")
-def test_eole_decoder_only_conversion(tmp_dir):
+@test_utils.skip_on_windows
+def test_eole_decoder_only_conversion(tmp_dir, monkeypatch):
     """Converts a small Llama-style model through Eole and generates text."""
     pytest.importorskip("eole")
     transformers = pytest.importorskip("transformers")
 
-    eole_dir = str(tmp_dir.join("eole_model"))
-    subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            "import sys; from eole.bin.main import main; sys.exit(main())",
-            "convert",
-            "HF",
-            "--model_dir",
-            _MODEL_NAME,
-            "--output",
-            eole_dir,
-            "--dtype",
-            "fp32",
-            "--tokenizer",
-            "hf",
-        ],
-        check=True,
-    )
+    from eole.bin.main import main as eole_main
 
     from ctranslate2.converters.eole_ct2 import EoleConverter
+
+    eole_dir = str(tmp_dir.join("eole_model"))
+    argv = [
+        "eole",
+        "convert",
+        "HF",
+        "--model_dir",
+        _MODEL_NAME,
+        "--output",
+        eole_dir,
+        "--dtype",
+        "fp32",
+        "--tokenizer",
+        "hf",
+    ]
+    monkeypatch.setattr("sys.argv", argv)
+    eole_main()
 
     output_dir = str(tmp_dir.join("ctranslate2_model"))
     EoleConverter(eole_dir).convert(output_dir)
