@@ -4,7 +4,7 @@
   <meta charset="utf-8" /><meta name="generator" content="Docutils 0.17.1: http://docutils.sourceforge.net/" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Transformers &mdash; CTranslate2 4.9.1 documentation</title>
+  <title>Transformers &mdash; CTranslate2 4.9.2 documentation</title>
       <link rel="stylesheet" href="../_static/pygments.css" type="text/css" />
       <link rel="stylesheet" href="../_static/css/theme.css" type="text/css" />
       <link rel="stylesheet" href="../_static/custom.css" type="text/css" />
@@ -95,6 +95,7 @@
 <li class="toctree-l2"><a class="reference internal" href="#gpt-j">GPT-J</a></li>
 <li class="toctree-l2"><a class="reference internal" href="#gpt-neox">GPT-NeoX</a></li>
 <li class="toctree-l2"><a class="reference internal" href="#opt">OPT</a></li>
+<li class="toctree-l2"><a class="reference internal" href="#phi-3-and-phi-4">Phi-3 and Phi-4</a></li>
 <li class="toctree-l2"><a class="reference internal" href="#qwen-3">Qwen 3</a></li>
 <li class="toctree-l2"><a class="reference internal" href="#t5">T5</a></li>
 <li class="toctree-l2"><a class="reference internal" href="#t5gemma">T5Gemma</a></li>
@@ -163,6 +164,8 @@
 <li><p>GPT-NeoX</p></li>
 <li><p>OPT</p></li>
 <li><p>Pegasus</p></li>
+<li><p>Phi-3</p></li>
+<li><p>Phi-4</p></li>
 <li><p>Qwen 2.5</p></li>
 <li><p>Qwen 3</p></li>
 <li><p>T5</p></li>
@@ -176,6 +179,23 @@
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>pip<span class="w"> </span>install<span class="w"> </span>transformers<span class="o">[</span>torch<span class="o">]</span>
 ct2-transformers-converter<span class="w"> </span>--model<span class="w"> </span>facebook/m2m100_418M<span class="w"> </span>--output_dir<span class="w"> </span>ct2_model
 </pre></div>
+</div>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>Upgrading CTranslate2 does not update previously converted model files. Reconvert
+the following models with the indicated converter version:</p>
+<ul class="simple">
+<li><p><strong>Gemma 2 and Gemma 3:</strong> If converted before CTranslate2 4.9.1, reconvert with
+4.9.1 or later to apply the query-scaling and output-logit fixes. Gemma 3 also
+receives the RoPE fix.</p></li>
+<li><p><strong>T5Gemma and T5Gemma2:</strong> Reconvert with the first release containing the
+<a class="reference external" href="https://github.com/OpenNMT/CTranslate2/pull/2174">RMSNorm conversion fix</a>.
+T5Gemma also receives the output-logit fix introduced in 4.9.1. T5Gemma2
+receives additional fixes for the decoder embedding scale and wrapped output
+projections. These fixes apply to every execution device.</p></li>
+</ul>
+<p>The RMSNorm fix computes the unit offset in FP32 before export. Explicit FP16 or
+BF16 export can round the corrected weights again.</p>
 </div>
 <section id="special-tokens-in-translation">
 <h2>Special tokens in translation<a class="headerlink" href="#special-tokens-in-translation" title="Permalink to this heading"></a></h2>
@@ -608,6 +628,29 @@ ct2-transformers-converter<span class="w"> </span>--model<span class="w"> </span
 
 <span class="n">output</span> <span class="o">=</span> <span class="n">tokenizer</span><span class="o">.</span><span class="n">decode</span><span class="p">(</span><span class="n">results</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">sequences_ids</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span>
 <span class="nb">print</span><span class="p">(</span><span class="n">output</span><span class="p">)</span>
+</pre></div>
+</div>
+</section>
+<section id="phi-3-and-phi-4">
+<h2>Phi-3 and Phi-4<a class="headerlink" href="#phi-3-and-phi-4" title="Permalink to this heading"></a></h2>
+<p><a class="reference external" href="https://huggingface.co/microsoft/Phi-4-mini-instruct">Phi-3 and Phi-4</a> are Microsoft’s family of small language models. They use the <code class="docutils literal notranslate"><span class="pre">Phi3ForCausalLM</span></code> architecture.</p>
+<p>To convert a model:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>ct2-transformers-converter<span class="w"> </span>--model<span class="w"> </span>microsoft/Phi-4-mini-instruct<span class="w"> </span>--quantization<span class="w"> </span>int8<span class="w"> </span>--output_dir<span class="w"> </span>phi-4-mini-instruct-ct2
+</pre></div>
+</div>
+<p>Usage sample:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">ctranslate2</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">transformers</span>
+
+<span class="n">generator</span> <span class="o">=</span> <span class="n">ctranslate2</span><span class="o">.</span><span class="n">Generator</span><span class="p">(</span><span class="s2">"phi-4-mini-instruct-ct2"</span><span class="p">)</span>
+<span class="n">tokenizer</span> <span class="o">=</span> <span class="n">transformers</span><span class="o">.</span><span class="n">AutoTokenizer</span><span class="o">.</span><span class="n">from_pretrained</span><span class="p">(</span><span class="s2">"microsoft/Phi-4-mini-instruct"</span><span class="p">)</span>
+
+<span class="n">messages</span> <span class="o">=</span> <span class="p">[{</span><span class="s2">"role"</span><span class="p">:</span> <span class="s2">"user"</span><span class="p">,</span> <span class="s2">"content"</span><span class="p">:</span> <span class="s2">"Translate to Catalan: Good morning, how are you?"</span><span class="p">}]</span>
+<span class="n">prompt</span> <span class="o">=</span> <span class="n">tokenizer</span><span class="o">.</span><span class="n">apply_chat_template</span><span class="p">(</span><span class="n">messages</span><span class="p">,</span> <span class="n">tokenize</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">add_generation_prompt</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+<span class="n">tokens</span> <span class="o">=</span> <span class="n">tokenizer</span><span class="o">.</span><span class="n">convert_ids_to_tokens</span><span class="p">(</span><span class="n">tokenizer</span><span class="o">.</span><span class="n">encode</span><span class="p">(</span><span class="n">prompt</span><span class="p">,</span> <span class="n">add_special_tokens</span><span class="o">=</span><span class="kc">False</span><span class="p">))</span>
+
+<span class="n">results</span> <span class="o">=</span> <span class="n">generator</span><span class="o">.</span><span class="n">generate_batch</span><span class="p">([</span><span class="n">tokens</span><span class="p">],</span> <span class="n">max_length</span><span class="o">=</span><span class="mi">256</span><span class="p">,</span> <span class="n">sampling_topk</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">end_token</span><span class="o">=</span><span class="s2">"&lt;|end|&gt;"</span><span class="p">,</span> <span class="n">include_prompt_in_result</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">tokenizer</span><span class="o">.</span><span class="n">decode</span><span class="p">(</span><span class="n">results</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">sequences_ids</span><span class="p">[</span><span class="mi">0</span><span class="p">]))</span>
 </pre></div>
 </div>
 </section>
