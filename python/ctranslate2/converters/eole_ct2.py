@@ -172,7 +172,10 @@ class EoleConverter(Converter):
         config.model = model_config
         src_vocabs, tgt_vocabs = get_vocabs(vocabs_dict)
 
-        if config.model.decoder.decoder_type == "transformer_lm":
+        if (
+            getattr(config.model, "architecture", None) == "transformer_lm"
+            or config.model.decoder.decoder_type == "transformer_lm"
+        ):
             spec = _get_model_spec_lm(
                 config.model,
                 model.state_dict(),
