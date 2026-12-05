@@ -546,8 +546,7 @@ namespace ctranslate2 {
       if (!_beta)
         return false;
 
-      return ops::LayerNorm(-1, _epsilon).try_fused_bias_residual(*_beta,
-                                                                  _gamma,
+      return ops::LayerNorm(-1, _epsilon).try_fused_bias_residual(*_beta, _gamma,
                                                                   input,
                                                                   bias,
                                                                   residual,

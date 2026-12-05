@@ -14,8 +14,8 @@
 #endif
 
 #include "cpu/backend.h"
-#include "models/t5gemma_fp32_activations.h"
 #include "env.h"
+#include "models/t5gemma_fp32_activations.h"
 
 
 namespace ctranslate2 {

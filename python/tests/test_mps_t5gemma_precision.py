@@ -151,7 +151,15 @@ def test_t5gemma2_float16_large_residuals(merged_model, tmp_path, saved_dtype):
         str(tmp_path), device="mps", compute_type="float16", intra_threads=2
     )
     for _ in range(2):
-        result = translator.translate_batch(
+        logits = []
+
+        def capture_logits(step):
+            # Read on the producing worker, independently of cross-thread
+            # result synchronization (covered by the masking fix).
+            logits.append(_host(step.logits).reshape(-1))
+            return False
+
+        translator.translate_batch(
             [[f"t{i}" for i in ids]],
             target_prefix=[["t10", "t11"]],
             beam_size=1,
@@ -159,7 +167,8 @@ def test_t5gemma2_float16_large_residuals(merged_model, tmp_path, saved_dtype):
             min_decoding_length=3,
             end_token=[],
             return_logits_vocab=True,
-        )[0]
-        actual = np.stack([_host(x).reshape(-1) for x in result.logits[0]])
+            callback=capture_logits,
+        )
+        actual = np.stack(logits)
         assert np.isfinite(actual).all()
         np.testing.assert_allclose(actual, expected, atol=0.003, rtol=0)
