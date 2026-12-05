@@ -329,6 +329,45 @@ INSTANTIATE_TEST_SUITE_P(CUDA, LayerDeviceFPTest,
                          fp_test_name);
 #endif
 #ifdef CT2_WITH_MPS
+class T5GemmaPrecisionModel : public models::Model {
+public:
+  T5GemmaPrecisionModel(DataType saved_dtype, Device device, bool merged) {
+    register_variable("norm/gamma", StorageView({4}, 1.5f).to(saved_dtype));
+    register_variable("decoder/layer_0/post_feedforward_layer_norm/gamma",
+                      StorageView({4}, 1.f).to(saved_dtype));
+    register_variable(merged ? "decoder/layer_0/self_attention/memory_kv/weight"
+                              : "decoder/layer_0/self_attention/linear_0/weight",
+                      StorageView({4, 4}, .5f).to(saved_dtype));
+    set_compute_type(device == Device::MPS ? ComputeType::FLOAT16 : ComputeType::FLOAT32,
+                     device, 0);
+    set_device(device);
+  }
+protected:
+  std::unique_ptr<Model> clone() const override { return nullptr; }
+};
+
+TEST(MPSLayerTest, T5GemmaPromotesNormsAtLoadOnlyForMPSHalfCompute) {
+  for (DataType saved_dtype : {DataType::FLOAT16, DataType::FLOAT32})
+    for (Device device : {Device::CPU, Device::MPS})
+      for (bool merged : {false, true}) {
+        SCOPED_TRACE(::testing::Message() << int(saved_dtype) << ' '
+                                          << int(device) << ' ' << merged);
+        T5GemmaPrecisionModel model(saved_dtype, device, merged);
+        const DataType norm_dtype = device == Device::CPU || merged
+          ? DataType::FLOAT32 : DataType::FLOAT16;
+        layers::LayerNorm norm(model, "norm");
+        EXPECT_EQ(model.get_variable("norm/gamma").dtype(), norm_dtype);
+        EXPECT_EQ(norm.output_type(), norm_dtype);
+        expect_storage_eq(model.get_variable("norm/gamma").to_float32(),
+                          StorageView({4}, 1.5f));
+        const auto& weight = model.get_variable(merged
+          ? "decoder/layer_0/self_attention/memory_kv/weight"
+          : "decoder/layer_0/self_attention/linear_0/weight");
+        EXPECT_EQ(weight.dtype(), device == Device::MPS
+                  ? DataType::FLOAT16 : DataType::FLOAT32);
+      }
+}
+
 class QuantizedDenseModel : public models::Model {
 public:
   QuantizedDenseModel() {

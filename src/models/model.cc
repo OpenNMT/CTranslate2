@@ -15,6 +15,7 @@
 
 #include "cpu/backend.h"
 #include "env.h"
+#include "models/t5gemma_fp32_activations.h"
 
 
 namespace ctranslate2 {
@@ -205,6 +206,7 @@ namespace ctranslate2 {
         DataType weight_dtype = DataType::FLOAT32;
         DataType float_dtype = DataType::FLOAT32;
         std::tie(weight_dtype, float_dtype) = compute_type_to_data_type(_effective_compute_type);
+        const bool float32_activations = use_float32_activations(*this, device);
         if (_use_flash_attention && (float_dtype != DataType::FLOAT16 && float_dtype != DataType::BFLOAT16))
           throw std::runtime_error("FlashAttention only support fp16 and bf16 data type");
 
@@ -237,10 +239,13 @@ namespace ctranslate2 {
             if (is_conv) {
               variable.reshape({variable.dim(0), variable.dim(1) / kernel_size, kernel_size});
             }
-          } else if (is_convertible(variable, name)
-                     && is_float_type(variable.dtype())
-                     && variable.dtype() != float_dtype)
-            variable = variable.to(float_dtype);
+          } else if (is_convertible(variable, name) && is_float_type(variable.dtype())) {
+            // FP32-activation models also run their norms in FP32.
+            const DataType dtype = float32_activations && ends_with(name, "/gamma")
+              ? DataType::FLOAT32 : float_dtype;
+            if (variable.dtype() != dtype)
+              variable = variable.to(dtype);
+          }
         }
       }
     }
