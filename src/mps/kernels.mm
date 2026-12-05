@@ -16,6 +16,7 @@
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "mps/kernels.h"
@@ -6029,7 +6030,22 @@ IM2COL_KERNEL(im2col_conv1d_bf16, ushort)
       record_compute_dispatch(kernel_name("top_p_mask", dtype).c_str());
     }
 
-    static std::atomic<uint64_t> g_random_counter{0};
+    static std::pair<uint64_t, uint64_t> next_random_seed_and_counter(uint64_t count) {
+      static std::mutex random_mutex;
+      static uint64_t counter = 0;
+      static uint64_t local_generation = 0;
+
+      std::lock_guard<std::mutex> lock(random_mutex);
+      const uint64_t current_generation = get_random_seed_generation();
+      if (local_generation != current_generation) {
+        counter = 0;
+        local_generation = current_generation;
+      }
+      const uint64_t seed = static_cast<uint64_t>(get_random_seed());
+      const uint64_t start = counter;
+      counter += count;
+      return {seed, start};
+    }
 
     void multinomial(DataType dtype,
                      const void* probabilities,
@@ -6041,11 +6057,11 @@ IM2COL_KERNEL(im2col_conv1d_bf16, ushort)
       if (batch_size <= 0 || depth <= 0 || sample_size <= 0)
         return;
       const uint64_t total = static_cast<uint64_t>(batch_size * sample_size);
-      const uint64_t counter = g_random_counter.fetch_add(total);
+      const auto [seed, counter] = next_random_seed_and_counter(total);
       const RandomArgs args{total,
                             static_cast<uint64_t>(depth),
                             static_cast<uint64_t>(sample_size),
-                            static_cast<uint64_t>(get_random_seed()),
+                            seed,
                             counter};
       run_1d(kernel_name("multinomial", dtype),
              total,
@@ -6065,11 +6081,11 @@ IM2COL_KERNEL(im2col_conv1d_bf16, ushort)
       if (size <= 0)
         return;
       const uint64_t total = static_cast<uint64_t>(size);
-      const uint64_t counter = g_random_counter.fetch_add(total);
+      const auto [seed, counter] = next_random_seed_and_counter(total);
       const RandomArgs args{total,
                             0,
                             0,
-                            static_cast<uint64_t>(get_random_seed()),
+                            seed,
                             counter};
       const size_t bytes = static_cast<size_t>(size) * dtype_size(dtype);
       run_1d(kernel_name("gumbel_noise", dtype),

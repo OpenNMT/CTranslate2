@@ -8,6 +8,7 @@
 #include "ctranslate2/layers/attention.h"
 #include "ctranslate2/ops/ops.h"
 #include "ctranslate2/primitives.h"
+#include "ctranslate2/random.h"
 #ifdef CT2_WITH_MPS
 #  include <atomic>
 #  include <chrono>
@@ -1190,6 +1191,62 @@ TEST_P(OpDeviceFPTest, Multinomial) {
     frequency /= num_draws;
 
   expect_storage_eq(StorageView(input.shape(), frequencies), input, 0.05);
+}
+
+TEST_P(OpDeviceTest, MultinomialDeterministicWithSetRandomSeed) {
+  const Device device = GetParam();
+  const StorageView input({32, 16}, 1.f / 16.f, device);
+  StorageView out1(DataType::INT32, device);
+  StorageView out1_next(DataType::INT32, device);
+  StorageView out2(DataType::INT32, device);
+  StorageView out3(DataType::INT32, device);
+
+  set_random_seed(42);
+  ops::Multinomial(1)(input, out1);
+  ops::Multinomial(1)(input, out1_next);
+
+  set_random_seed(42);
+  ops::Multinomial(1)(input, out2);
+
+  set_random_seed(43);
+  ops::Multinomial(1)(input, out3);
+
+  const auto v1 = out1.to_vector<int32_t>();
+  const auto v1_next = out1_next.to_vector<int32_t>();
+  const auto v2 = out2.to_vector<int32_t>();
+  const auto v3 = out3.to_vector<int32_t>();
+
+  EXPECT_EQ(v1, v2);
+  EXPECT_NE(v1, v1_next);
+  EXPECT_NE(v1, v3);
+}
+
+TEST_P(OpDeviceTest, GumbelMaxDeterministicWithSetRandomSeed) {
+  const Device device = GetParam();
+  const StorageView input({16, 16}, 0.f, device);
+  StorageView out1(DataType::INT32, device);
+  StorageView out1_next(DataType::INT32, device);
+  StorageView out2(DataType::INT32, device);
+  StorageView out3(DataType::INT32, device);
+
+  set_random_seed(42);
+  ops::GumbelMax(4)(input, out1);
+  ops::GumbelMax(4)(input, out1_next);
+
+  set_random_seed(42);
+  ops::GumbelMax(4)(input, out2);
+
+  set_random_seed(43);
+  ops::GumbelMax(4)(input, out3);
+
+  const auto v1 = out1.to_vector<int32_t>();
+  const auto v1_next = out1_next.to_vector<int32_t>();
+  const auto v2 = out2.to_vector<int32_t>();
+  const auto v3 = out3.to_vector<int32_t>();
+
+  EXPECT_EQ(v1, v2);
+  EXPECT_NE(v1, v1_next);
+  EXPECT_NE(v1, v3);
 }
 
 TEST_P(OpDeviceFPTest, ReLU) {
