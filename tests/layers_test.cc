@@ -356,6 +356,7 @@ TEST(MPSLayerTest, T5GemmaPromotesNormsAtLoadOnlyForMPSHalfCompute) {
         const DataType norm_dtype = device == Device::CPU || merged
           ? DataType::FLOAT32 : DataType::FLOAT16;
         layers::LayerNorm norm(model, "norm");
+        EXPECT_EQ(model.get_variable("norm/gamma").dtype(), norm_dtype);
         EXPECT_EQ(norm.output_type(), norm_dtype);
         expect_storage_eq(model.get_variable("norm/gamma").to_float32(),
                           StorageView({4}, 1.5f));
