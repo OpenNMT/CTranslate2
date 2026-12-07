@@ -23,6 +23,8 @@ CTranslate2 supports selected models from Hugging Face's [Transformers](https://
 * GPT-NeoX
 * OPT
 * Pegasus
+* Phi-3
+* Phi-4
 * Qwen 2.5
 * Qwen 3
 * T5
@@ -37,6 +39,23 @@ The converter takes as argument the pretrained model name or the path to a model
 ```bash
 pip install transformers[torch]
 ct2-transformers-converter --model facebook/m2m100_418M --output_dir ct2_model
+```
+
+```{note}
+Upgrading CTranslate2 does not update previously converted model files. Reconvert
+the following models with the indicated converter version:
+
+* **Gemma 2 and Gemma 3:** If converted before CTranslate2 4.9.1, reconvert with
+  4.9.1 or later to apply the query-scaling and output-logit fixes. Gemma 3 also
+  receives the RoPE fix.
+* **T5Gemma and T5Gemma2:** Reconvert with the first release containing the
+  [RMSNorm conversion fix](https://github.com/OpenNMT/CTranslate2/pull/2174).
+  T5Gemma also receives the output-logit fix introduced in 4.9.1. T5Gemma2
+  receives additional fixes for the decoder embedding scale and wrapped output
+  projections. These fixes apply to every execution device.
+
+The RMSNorm fix computes the unit offset in FP32 before export. Explicit FP16 or
+BF16 export can round the corrected weights again.
 ```
 
 ## Special tokens in translation
@@ -521,6 +540,33 @@ results = generator.generate_batch([start_tokens], max_length=30)
 
 output = tokenizer.decode(results[0].sequences_ids[0])
 print(output)
+```
+
+## Phi-3 and Phi-4
+
+[Phi-3 and Phi-4](https://huggingface.co/microsoft/Phi-4-mini-instruct) are Microsoft's family of small language models. They use the `Phi3ForCausalLM` architecture.
+
+To convert a model:
+
+```bash
+ct2-transformers-converter --model microsoft/Phi-4-mini-instruct --quantization int8 --output_dir phi-4-mini-instruct-ct2
+```
+
+Usage sample:
+
+```python
+import ctranslate2
+import transformers
+
+generator = ctranslate2.Generator("phi-4-mini-instruct-ct2")
+tokenizer = transformers.AutoTokenizer.from_pretrained("microsoft/Phi-4-mini-instruct")
+
+messages = [{"role": "user", "content": "Translate to Catalan: Good morning, how are you?"}]
+prompt = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+tokens = tokenizer.convert_ids_to_tokens(tokenizer.encode(prompt, add_special_tokens=False))
+
+results = generator.generate_batch([tokens], max_length=256, sampling_topk=1, end_token="<|end|>", include_prompt_in_result=False)
+print(tokenizer.decode(results[0].sequences_ids[0]))
 ```
 
 ## Qwen 3

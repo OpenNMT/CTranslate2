@@ -8,6 +8,7 @@
 #include "ctranslate2/layers/attention.h"
 #include "ctranslate2/ops/ops.h"
 #include "ctranslate2/primitives.h"
+#include "ctranslate2/random.h"
 #ifdef CT2_WITH_MPS
 #  include <atomic>
 #  include <chrono>
@@ -1192,6 +1193,62 @@ TEST_P(OpDeviceFPTest, Multinomial) {
   expect_storage_eq(StorageView(input.shape(), frequencies), input, 0.05);
 }
 
+TEST_P(OpDeviceTest, MultinomialDeterministicWithSetRandomSeed) {
+  const Device device = GetParam();
+  const StorageView input({32, 16}, 1.f / 16.f, device);
+  StorageView out1(DataType::INT32, device);
+  StorageView out1_next(DataType::INT32, device);
+  StorageView out2(DataType::INT32, device);
+  StorageView out3(DataType::INT32, device);
+
+  set_random_seed(42);
+  ops::Multinomial(1)(input, out1);
+  ops::Multinomial(1)(input, out1_next);
+
+  set_random_seed(42);
+  ops::Multinomial(1)(input, out2);
+
+  set_random_seed(43);
+  ops::Multinomial(1)(input, out3);
+
+  const auto v1 = out1.to_vector<int32_t>();
+  const auto v1_next = out1_next.to_vector<int32_t>();
+  const auto v2 = out2.to_vector<int32_t>();
+  const auto v3 = out3.to_vector<int32_t>();
+
+  EXPECT_EQ(v1, v2);
+  EXPECT_NE(v1, v1_next);
+  EXPECT_NE(v1, v3);
+}
+
+TEST_P(OpDeviceTest, GumbelMaxDeterministicWithSetRandomSeed) {
+  const Device device = GetParam();
+  const StorageView input({16, 16}, 0.f, device);
+  StorageView out1(DataType::INT32, device);
+  StorageView out1_next(DataType::INT32, device);
+  StorageView out2(DataType::INT32, device);
+  StorageView out3(DataType::INT32, device);
+
+  set_random_seed(42);
+  ops::GumbelMax(4)(input, out1);
+  ops::GumbelMax(4)(input, out1_next);
+
+  set_random_seed(42);
+  ops::GumbelMax(4)(input, out2);
+
+  set_random_seed(43);
+  ops::GumbelMax(4)(input, out3);
+
+  const auto v1 = out1.to_vector<int32_t>();
+  const auto v1_next = out1_next.to_vector<int32_t>();
+  const auto v2 = out2.to_vector<int32_t>();
+  const auto v3 = out3.to_vector<int32_t>();
+
+  EXPECT_EQ(v1, v2);
+  EXPECT_NE(v1, v1_next);
+  EXPECT_NE(v1, v3);
+}
+
 TEST_P(OpDeviceFPTest, ReLU) {
   const Device device = GetParam().device;
   const DataType dtype = GetParam().dtype;
@@ -1224,6 +1281,51 @@ TEST_P(OpDeviceFPTest, GELUTanh) {
   const ops::GELU gelu_op(ops::GELU::Approximation::Tanh);
   gelu_op(input.to(dtype), output);
   expect_storage_eq(output.to_float32(), expected, error);
+}
+
+TEST_P(OpDeviceFPTest, GELUTanhLargeFiniteInputs) {
+  const Device device = GetParam().device;
+  const DataType dtype = GetParam().dtype;
+  const std::vector<float> values{-65504, -100, -20, -10, -5,  -1,   0,
+                                  1,      5,    10,  20,  100, 65504};
+  std::vector<float> expected;
+  for (double x : values)
+    expected.push_back(
+        0.5 * x *
+        (1 + std::tanh(0.7978845608028654 * (x + 0.044715 * x * x * x))));
+  const auto reference =
+      StorageView({dim_t(values.size())}, expected).to(dtype).to_float32();
+  StorageView input =
+      StorageView({dim_t(values.size())}, values, device).to(dtype);
+  StorageView output(dtype, device);
+  const ops::GELU gelu(ops::GELU::Approximation::Tanh);
+  gelu(input, output);
+  const auto check = [&](const StorageView& actual) {
+    const auto result = actual.to_float32().to_vector<float>();
+    for (size_t i = 0; i < values.size(); ++i) {
+      ASSERT_TRUE(std::isfinite(result[i])) << "input=" << values[i];
+      EXPECT_NEAR(result[i], reference.at<float>(i),
+                  GetParam().error + 2e-7f * std::abs(values[i]))
+          << "input=" << values[i];
+    }
+  };
+  check(output);
+  // GPT-2 also reaches tanh-GELU through fused bias and GEMM epilogues.
+  const ops::ActivationType activation = ops::ActivationType::GELUTanh;
+  const dim_t width = values.size();
+  const StorageView bias = StorageView({width}, 0.f, device).to(dtype);
+  const ops::BiasAdd bias_add(&activation);
+  bias_add(input, bias, output);
+  check(output);
+  std::vector<float> identity(width * width, 0.f);
+  for (dim_t i = 0; i < width; ++i)
+    identity[i * width + i] = 1.f;
+  const StorageView weight = StorageView({width, width}, identity, device).to(dtype);
+  input.reshape({1, width});
+  ops::Gemm(1.f, 0.f, false, false, false, false, &activation)(input, weight, output);
+  check(output);
+  gelu(input, input);
+  check(input);
 }
 
 TEST_P(OpDeviceFPTest, GELUSigmoid) {
@@ -1271,6 +1373,25 @@ TEST_P(OpDeviceFPTest, Tanh) {
                        device);
   ops::Tanh()(x.to(dtype), y);
   expect_storage_eq(y.to_float32(), expected, error);
+}
+
+TEST_P(OpDeviceFPTest, TanhLargeFiniteInputs) {
+  const Device device = GetParam().device;
+  const DataType dtype = GetParam().dtype;
+  const std::vector<float> values{-65504, -100, -20, -10, -5,  -1,   0,
+                                  1,      5,    10,  20,  100, 65504};
+  std::vector<float> expected;
+  for (float x : values)
+    expected.push_back(std::tanh(x));
+  const auto reference =
+      StorageView({dim_t(values.size())}, expected).to(dtype).to_float32();
+  StorageView input =
+      StorageView({dim_t(values.size())}, values, device).to(dtype);
+  StorageView output(dtype, device);
+  ops::Tanh()(input, output);
+  expect_storage_eq(output.to_float32(), reference, GetParam().error);
+  ops::Tanh()(input, input);
+  expect_storage_eq(input.to_float32(), reference, GetParam().error);
 }
 
 TEST_P(OpDeviceFPTest, Log) {
@@ -3683,7 +3804,7 @@ INSTANTIATE_TEST_SUITE_P(CPU, OpDeviceTest, ::testing::Values(Device::CPU));
 INSTANTIATE_TEST_SUITE_P(CPU, OpDeviceFPTest,
                          ::testing::Values(FloatType{Device::CPU, DataType::FLOAT32, 1e-5}),
                          fp_test_name);
-#ifdef CT2_WITH_CUDA
+#if defined(CT2_WITH_CUDA) || defined(CT2_USE_HIP)
 INSTANTIATE_TEST_SUITE_P(CUDA, OpDeviceTest, ::testing::Values(Device::CUDA));
 INSTANTIATE_TEST_SUITE_P(CUDA, OpDeviceFPTest,
                          ::testing::Values(FloatType{Device::CUDA, DataType::FLOAT32, 1e-5},
