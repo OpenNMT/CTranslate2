@@ -175,6 +175,8 @@ jobs:
             backend: openblas
           - os: macos-15
             backend: ruy
+          - os: windows-11-arm
+            backend: openblas-windows
     steps:
       - uses: actions/checkout@v5
         with:
@@ -212,14 +214,54 @@ jobs:
             .
           make -j $(nproc) install
 
-      - name: Download test data
+      - name: Build with OpenBLAS (Windows)
+        if: matrix.backend == 'openblas-windows'
+        shell: bash
         run: |
-          wget https://opennmt-models.s3.amazonaws.com/transliteration-aren-all.tar.gz
+          curl -L -o openblas.tar.gz https://github.com/OpenMathLib/OpenBLAS/releases/download/v0.3.28/OpenBLAS-0.3.28.tar.gz
+          tar xzf openblas.tar.gz
+          cmake -G Ninja -S OpenBLAS-0.3.28 -B OpenBLAS-0.3.28/build \
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+            -DTARGET=ARMV8 \
+            -DBINARY=64 \
+            -DNOFORTRAN=ON \
+            -DBUILD_WITHOUT_LAPACK=ON \
+            -DONLY_CBLAS=ON \
+            -DCMAKE_C_COMPILER=clang-cl \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_SHARED_LIBS=ON \
+            -DCMAKE_INSTALL_PREFIX="$PWD/openblas-install"
+          cmake --build OpenBLAS-0.3.28/build --target install --parallel
+          cmake \
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+            -DCMAKE_INSTALL_PREFIX=$PWD/install \
+            -DWITH_MKL=OFF \
+            -DWITH_OPENBLAS=ON \
+            -DWITH_RUY=OFF \
+            -DOPENMP_RUNTIME=COMP \
+            -DOPENBLAS_INCLUDE_DIR="$PWD/openblas-install/include/openblas" \
+            -DOPENBLAS_LIBRARY="$PWD/openblas-install/lib/openblas.lib" \
+            -DBUILD_TESTS=ON \
+            .
+          cmake --build . --config Release --parallel
+
+      - name: Download test data
+        shell: bash
+        run: |
+          curl -L -O https://opennmt-models.s3.amazonaws.com/transliteration-aren-all.tar.gz
           tar xf transliteration-aren-all.tar.gz -C tests/data/models/
 
       - name: Test
+        if: runner.os != 'Windows'
         run: |
           tests/ctranslate2_test tests/data
+
+      - name: Test (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          export PATH="$PWD/openblas-install/bin:$PWD/Release:$PWD/bin/Release:$PATH"
+          tests/Release/ctranslate2_test.exe tests/data
 
   build-and-test-mps:
     runs-on: macos-15
@@ -331,6 +373,8 @@ jobs:
           arch: arm64
         - os: macos-15-intel
           arch: x86_64
+        - os: windows-11-arm
+          arch: ARM64
 
     steps:
       - uses: actions/checkout@v5
@@ -338,7 +382,7 @@ jobs:
           submodules: recursive
 
       - name: Cache MKL and oneDNN (Windows)
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && matrix.arch != 'ARM64'
         uses: actions/cache@v5
         with:
           path: |
@@ -357,7 +401,7 @@ jobs:
           CIBW_ENVIRONMENT_MACOS: "CTRANSLATE2_ROOT='/usr/local' MACOSX_DEPLOYMENT_TARGET=11.00"
           CIBW_BEFORE_ALL_LINUX: python/tools/prepare_build_environment_linux.sh
           CIBW_BEFORE_ALL_MACOS: python/tools/prepare_build_environment_macos.sh
-          CIBW_BEFORE_ALL_WINDOWS: bash python/tools/prepare_build_environment_windows.sh
+          CIBW_BEFORE_ALL_WINDOWS: bash python/tools/${{ matrix.arch == 'ARM64' && 'prepare_build_environment_windows_arm64.sh' || 'prepare_build_environment_windows.sh' }}
           CIBW_BEFORE_BUILD: pip install -r python/install_requirements.txt
           # Windows DLLs are already bundled by the preparation script.
           CIBW_REPAIR_WHEEL_COMMAND_WINDOWS: ""
@@ -451,6 +495,10 @@ jobs:
           - os: macos-15
             artifact_pattern: python-wheels-macOS-arm64
             wheel_pattern: "*cp312*macosx*arm64.whl"
+
+          - os: windows-11-arm
+            artifact_pattern: python-wheels-Windows-ARM64
+            wheel_pattern: "*cp312*win_arm64.whl"
 
           - os: ubuntu-24.04
             artifact_pattern: rocm-python-wheels-Linux
