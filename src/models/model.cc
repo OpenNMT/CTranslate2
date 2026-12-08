@@ -13,6 +13,7 @@
 #  include "cuda/utils.h"
 #endif
 
+#include "cpu/allocator.h"
 #include "cpu/backend.h"
 #include "env.h"
 
@@ -576,6 +577,7 @@ namespace ctranslate2 {
                                              ComputeType compute_type,
                                              bool use_flash_attention,
                                              bool tensor_parallel) {
+      const cpu::ScopedDisableCacheOnFree disable_cache_on_free;
       {
         // Log the system configuration the first time a model is loaded.
         static std::once_flag log_once;
@@ -817,6 +819,7 @@ namespace ctranslate2 {
     }
 
     std::shared_ptr<const Model> Model::copy_to(Device device, int device_index) const {
+      const cpu::ScopedDisableCacheOnFree disable_cache_on_free;
       auto model = clone();
 
       // We should consider and keep aliased variables in the new model.
