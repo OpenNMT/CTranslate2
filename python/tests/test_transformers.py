@@ -943,9 +943,7 @@ class TestWhisper:
 
         for invalid_num_frames in ([2200, 3100], [2200, 3001], [3100, 3100]):
             with pytest.raises(ValueError, match="Invalid num_frames value"):
-                model.align(
-                    encoder_output, [50257], [[220], [220]], invalid_num_frames
-                )
+                model.align(encoder_output, [50257], [[220], [220]], invalid_num_frames)
 
         mel_features = ctranslate2.StorageView.from_array(
             np.zeros((2, 80, 3000), np.float32)
