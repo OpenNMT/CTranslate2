@@ -3,6 +3,7 @@ import inspect
 import io
 import logging
 import os
+import platform
 import shutil
 import subprocess
 import sys
@@ -39,6 +40,17 @@ def _get_model_path_with_vmap(tmp_dir, tokens):
 
 def _get_transliterator():
     return ctranslate2.Translator(_get_model_path())
+
+
+def _skip_if_no_cpu_int8():
+    # Windows ARM64 wheels are built with OpenBLAS only, which has no INT8 GEMM.
+    # Only skip there so that INT8 support is still asserted on the other wheels.
+    if (
+        sys.platform == "win32"
+        and platform.machine() == "ARM64"
+        and "int8" not in ctranslate2.get_supported_compute_types("cpu")
+    ):
+        pytest.skip("int8 compute type is not supported on Windows ARM64")
 
 
 def test_invalid_model_path():
@@ -79,6 +91,7 @@ def test_contains_model(tmp_dir):
 def test_get_supported_compute_types():
     compute_types = ctranslate2.get_supported_compute_types("cpu")
     assert "float32" in compute_types
+    _skip_if_no_cpu_int8()
     assert "int8" in compute_types
     assert "int8_float32" in compute_types
 
@@ -98,6 +111,8 @@ def test_compute_type():
         ctranslate2.Translator(model_path, compute_type="float64")
     with pytest.raises(TypeError, match="incompatible constructor arguments"):
         ctranslate2.Translator(model_path, compute_type=["int8", "int16"])
+
+    _skip_if_no_cpu_int8()
 
     translator = ctranslate2.Translator(model_path, compute_type="int8")
     assert translator.compute_type == "int8_float32"
@@ -924,6 +939,7 @@ def test_shutdown_does_not_deadlock():
     # Run the whole lifecycle in a subprocess so a hang fails via `timeout` instead
     # of blocking the test runner. int8 selects the Ruy backend; the large batch (in
     # the child) ensures Ruy spawns the thread pool whose join deadlocks when unpatched.
+    _skip_if_no_cpu_int8()
     model_path = _get_model_path()
     try:
         subprocess.run(
@@ -1006,6 +1022,7 @@ def test_model_load_does_not_leak_threads():
     # the calling thread, which never reaches ReplicaWorker::finalize(). Loading on
     # short-lived threads should not leave threads behind. MKL is pinned to one
     # thread so that only threads owned by CTranslate2 are counted.
+    _skip_if_no_cpu_int8()
     model_path = _get_model_path()
     env = dict(os.environ, MKL_NUM_THREADS="1")
     try:
