@@ -230,13 +230,28 @@ bool flash_prefill(DataType dtype, const void* queries, const void* keys,
   const char* kernel = depth <= 64    ? "flash_prefill_64"
                        : depth <= 128 ? "flash_prefill_128"
                                       : "flash_prefill_256";
+  // Bidirectional FP16 depth-64 prefill (Whisper encoder self-attention) uses a
+  // register-resident tile kernel on the same grid. It uses vector loads and
+  // stores, so it requires 8-byte aligned tensors.
+  static const bool disable_encoder_64 = [] {
+    const char* value = std::getenv("CT2_MPS_DISABLE_ENCODER_PREFILL");
+    return value && value[0] && value[0] != '0';
+  }();
+  const bool encoder_64 =
+      !disable_encoder_64 && !portable && !cache_bits &&
+      dtype == DataType::FLOAT16 && depth == 64 &&
+      !lengths && !window && !causal &&
+      ((reinterpret_cast<uintptr_t>(queries) | reinterpret_cast<uintptr_t>(keys) |
+        reinterpret_cast<uintptr_t>(values) | reinterpret_cast<uintptr_t>(output)) &
+       7) == 0;
   const std::string selected_kernel = portable
       ? (cache_bits ? "flash_prefill_portable_quantized" : "flash_prefill_portable")
       : cache_bits ? std::string("flash_prefill_quantized_") +
                        std::to_string(depth <= 64    ? 64
                                       : depth <= 128 ? 128
                                                      : 256)
-                 : kernel;
+      : encoder_64 ? "flash_prefill_encoder_64"
+                   : kernel;
   auto state = pipeline(selected_kernel);
   if (state.threadExecutionWidth != 32 ||
       state.maxTotalThreadsPerThreadgroup < 128)
