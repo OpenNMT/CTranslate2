@@ -927,6 +927,32 @@ class TestWhisper:
 
     @test_utils.only_on_linux
     @test_utils.on_available_devices
+    def test_transformers_whisper_align_invalid_num_frames(self, tmp_dir, device):
+        model_name = "openai/whisper-tiny.en"
+        converter = ctranslate2.converters.TransformersConverter(model_name)
+        output_dir = str(tmp_dir.join("ctranslate2_model"))
+        output_dir = converter.convert(output_dir)
+
+        model = ctranslate2.models.Whisper(output_dir, device=device)
+
+        encoder_output = ctranslate2.StorageView.from_array(
+            np.zeros((2, 1500, 384), np.float32)
+        )
+        results = model.align(encoder_output, [50257], [[220], [220]], [2200, 3000])
+        assert len(results) == 2
+
+        for invalid_num_frames in ([2200, 3100], [2200, 3001], [3100, 3100]):
+            with pytest.raises(ValueError, match="Invalid num_frames value"):
+                model.align(encoder_output, [50257], [[220], [220]], invalid_num_frames)
+
+        mel_features = ctranslate2.StorageView.from_array(
+            np.zeros((2, 80, 3000), np.float32)
+        )
+        with pytest.raises(ValueError, match="Invalid num_frames value"):
+            model.align(mel_features, [50257], [[220], [220]], [2200, 3001])
+
+    @test_utils.only_on_linux
+    @test_utils.on_available_devices
     def test_transformers_whisper_encode(self, tmp_dir, device):
         import transformers
 

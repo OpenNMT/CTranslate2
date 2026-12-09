@@ -437,6 +437,20 @@ namespace ctranslate2 {
       if (num_frames.size() != size_t(batch_size))
         throw std::invalid_argument("Invalid batch size for argument num_frames");
 
+      if (features.rank() == 3
+          && (_encoder->is_encoded(features) || size_t(features.dim(1)) == _n_mels)) {
+        const size_t max_num_frames = _encoder->is_encoded(features)
+          ? size_t(features.dim(1)) * 2
+          : size_t(features.dim(2));
+        for (const size_t frames : num_frames) {
+          if (frames > max_num_frames)
+            throw std::invalid_argument(
+              "Invalid num_frames value (" + std::to_string(frames)
+              + "): expected at most " + std::to_string(max_num_frames)
+              + " frames for the given features");
+        }
+      }
+
       const auto alignment_heads = _model->config.find("alignment_heads");
       if (alignment_heads == _model->config.end())
         throw std::runtime_error("The model configuration does not contain the field "
