@@ -48,6 +48,8 @@ the following models with the indicated converter version:
 * **Gemma 2 and Gemma 3:** If converted before CTranslate2 4.9.1, reconvert with
   4.9.1 or later to apply the query-scaling and output-logit fixes. Gemma 3 also
   receives the RoPE fix.
+* **Llama 3.1, 3.2 and 3.3:** If converted before CTranslate2 4.9.3, reconvert with
+  4.9.3 or later to apply the RoPE scaling fix.
 * **T5Gemma and T5Gemma2:** Reconvert with the first release containing the
   [RMSNorm conversion fix](https://github.com/OpenNMT/CTranslate2/pull/2174).
   T5Gemma also receives the output-logit fix introduced in 4.9.1. T5Gemma2
