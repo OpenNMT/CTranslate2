@@ -84,11 +84,14 @@ class MultiHeadAttentionSpec(model_spec.LayerSpec):
 
             if rotary_scaling_type is not None:
                 self.rotary_scaling_type = np.dtype("int8").type(rotary_scaling_type)
-            if rotary_scaling_type is RotaryScalingType.Linear:
+            if rotary_scaling_type in (
+                RotaryScalingType.Linear,
+                RotaryScalingType.Llama3,
+            ):
                 self.rotary_scaling_factor = np.dtype("float32").type(
                     rotary_scaling_factor
                 )
-            elif rotary_scaling_type is RotaryScalingType.Su:
+            if rotary_scaling_type is RotaryScalingType.Su:
                 self.rotary_scaling_long_factor = None
                 self.rotary_scaling_short_factor = None
             elif rotary_scaling_type is RotaryScalingType.Llama3:

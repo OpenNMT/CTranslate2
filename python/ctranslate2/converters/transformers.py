@@ -2361,6 +2361,15 @@ class LlamaLoader(ModelLoader):
             model.config, 10_000
         )
 
+        # Llama 3 RoPE scaling needs the pre-extension context length, which
+        # Transformers keeps inside rope_scaling.
+        rope_scaling = getattr(model.config, "rope_scaling", None)
+        original_max_position_embeddings = 0
+        if rotary_scaling_type == attention_spec.RotaryScalingType.Llama3:
+            original_max_position_embeddings = rope_scaling[
+                "original_max_position_embeddings"
+            ]
+
         quantization_config = getattr(model.config, "quantization_config", None)
         if quantization_config:
             quant_type = None
@@ -2394,6 +2403,7 @@ class LlamaLoader(ModelLoader):
             rotary_scaling_type=rotary_scaling_type,
             rotary_scaling_factor=rotary_scaling_factor,
             rotary_base=rope_theta,
+            original_max_position_embeddings=original_max_position_embeddings,
             num_heads_kv=num_heads_kv,
             quant_type=quant_type,
             quant_group_size=quant_group_size,
@@ -2404,7 +2414,6 @@ class LlamaLoader(ModelLoader):
         self.set_linear(spec.decoder.projection, model.lm_head)
 
         # set extra RoPE parameters for Llama-3.1
-        rope_scaling = getattr(model.config, "rope_scaling", None)
         if rotary_scaling_type == attention_spec.RotaryScalingType.Llama3:
             for layer in spec.decoder.layer:
                 layer.self_attention.rotary_low_freq_factor = rope_scaling[
