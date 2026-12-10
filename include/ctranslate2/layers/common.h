@@ -64,6 +64,7 @@ namespace ctranslate2 {
       const StorageView& _embeddings;
       const DataType _output_type;
       const StorageView* _qscale;
+      const bool _promote_to_float32;
     };
 
     // This enum order should remain fixed.

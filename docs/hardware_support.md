@@ -52,7 +52,7 @@ decoding decisions. Explicit `int8_float32` and `int8_bfloat16` requests retain
 the experimental native INT8 path. See [Quantization](quantization.md) for the
 exact type conversions and [Installation](installation.md) for a build example.
 
-T5Gemma2 with FP16 computation keeps activations, normalization, residuals and
+T5Gemma2 with FP16 weights keeps activations, normalization, residuals and
 KV state in FP32. Native Metal projections read FP16 model matrices directly
 without a full FP32 matrix copy. This prevents residual overflow, but activation
 and KV elements use four bytes instead of two. Other model and device paths

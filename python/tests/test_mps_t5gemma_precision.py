@@ -172,3 +172,39 @@ def test_t5gemma2_float16_large_residuals(merged_model, tmp_path, saved_dtype):
         actual = np.stack(logits)
         assert np.isfinite(actual).all()
         np.testing.assert_allclose(actual, expected, atol=0.003, rtol=0)
+
+
+@test_utils.require_mps
+def test_t5gemma2_float16_padded_sources(merged_model):
+    inputs = [["t4", "t5", "t6"], [f"t{i}" for i in range(7, 14)], ["t14", "t15"]]
+    outputs, logits = [], []
+    for device, compute in [("cpu", "float32"), ("mps", "float16")]:
+        translator = ctranslate2.Translator(
+            str(merged_model[1]), device=device, compute_type=compute, intra_threads=2
+        )
+        assert translator.compute_type == "float32"
+        captured = []
+
+        def capture(step):
+            # Only the first callback per step owns the active batch logits;
+            # length sorting can change which input receives that callback.
+            if step.logits is not None and step.logits.shape:
+                captured.append(_host(step.logits))
+            return False
+
+        result = translator.translate_batch(
+            inputs,
+            target_prefix=[["t10", "t11"]] * len(inputs),
+            beam_size=1,
+            max_decoding_length=3,
+            min_decoding_length=3,
+            end_token=[],
+            return_logits_vocab=True,
+            callback=capture,
+        )
+        outputs.append([row.hypotheses for row in result])
+        logits.append(np.stack(captured))
+    assert logits[0].shape == logits[1].shape == (3, 3, 64)
+    assert np.isfinite(logits[1]).all()
+    np.testing.assert_allclose(logits[1], logits[0], atol=0.003, rtol=0)
+    assert outputs[0] == outputs[1]

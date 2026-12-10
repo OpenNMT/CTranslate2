@@ -5,10 +5,6 @@
 #include "ctranslate2/ops/activation.h"
 #include "cpu/backend.h"
 #include "dispatch.h"
-#include "models/t5gemma_fp32_activations.h"
-#ifdef CT2_WITH_MPS
-#  include "mps/kernels.h"
-#endif
 
 namespace ctranslate2 {
   namespace layers {
@@ -52,9 +48,9 @@ namespace ctranslate2 {
 
     Embeddings::Embeddings(const models::Model& model, const std::string& scope)
       : _embeddings(model.get_variable(scope + "/weight"))
-      , _output_type(use_float32_activations(model, model.device()) ? DataType::FLOAT32
-                     : get_default_float_type(model.effective_compute_type()))
+      , _output_type(get_default_float_type(model.effective_compute_type()))
       , _qscale(model.get_variable_if_exists(scope + "/weight_scale"))
+      , _promote_to_float32(model.get_flag_with_default("mps_float32_activations", false))
     {
     }
 
@@ -80,7 +76,7 @@ namespace ctranslate2 {
           _gather_op(*_qscale, ids, scale);
           ops::Dequantize()(gathered, scale, output);
         }
-      } else if (_embeddings.dtype() != _output_type) {
+      } else if (_promote_to_float32) {
         StorageView gathered(_embeddings.dtype(), output.device());
         _gather_op(_embeddings, ids, gathered);
         output = gathered.to(_output_type);
@@ -290,8 +286,7 @@ namespace ctranslate2 {
       , _partial_bias(_weight.device(), _bias ? _bias->dtype() : DataType::FLOAT32)
       , _partial_qscale(_weight.device(), DataType::FLOAT32)
       , _partial_u8_shift_compensation(_weight.device(), DataType::INT32)
-      , _output_type(use_float32_activations(model, model.device()) ? DataType::FLOAT32
-                     : get_default_float_type(model.effective_compute_type()))
+      , _output_type(get_default_float_type(model.effective_compute_type()))
       , _quant_method(model.quant_method())
       , _quantized_gemm(_weight.dtype() == DataType::INT16 || _weight.dtype() == DataType::INT8)
       , _gemm_op(/*alpha=*/1,
@@ -354,32 +349,6 @@ namespace ctranslate2 {
       const StorageView* compensation = (_partial_u8_shift_compensation.empty()
                                          ? _u8_shift_compensation
                                          : &_partial_u8_shift_compensation);
-
-#ifdef CT2_WITH_MPS
-      if (input.device() == Device::MPS && _output_type == DataType::FLOAT32
-          && weight->dtype() == DataType::FLOAT16 && !_packed_weight) {
-        const dim_t rows = input.size() / weight->dim(1);
-        StorageView promoted;
-        const StorageView* x = &input;
-        if (&input == &output || input.dtype() != DataType::FLOAT32) {
-          promoted = input.to_float32();
-          x = &promoted;
-        }
-        Shape shape = input.shape();
-        shape.back() = weight->dim(0);
-        if (output.dtype() != DataType::FLOAT32)
-          output = StorageView(DataType::FLOAT32, input.device());
-        output.resize(std::move(shape));
-        mps::dense_f16_fp32(x->data<float>(), weight->data<float16_t>(),
-                           bias ? bias->data<float16_t>() : nullptr,
-                           residual ? residual->data<float>() : nullptr,
-                           output.data<float>(), rows,
-                           weight->dim(0), weight->dim(1));
-        if (_activation_type)
-          ops::get_activation_op(*_activation_type)(output, output);
-        return;
-      }
-#endif
 
       bool affected_by_tp = ScopedMPISetter::getNRanks() > 1 && _is_layer_out;
       if (affected_by_tp && ScopedMPISetter::getCurRank() != 0) {
