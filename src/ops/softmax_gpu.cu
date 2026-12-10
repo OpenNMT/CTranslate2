@@ -204,8 +204,8 @@ namespace at {
       // forward pointers to batch[blockIdx.x]
       // each block handles a sample in the mini-batch
       const index_t row = blockIdx.x;
-      input += row * classes;
-      output += row * classes;
+      input += static_cast<size_t>(row) * classes;
+      output += static_cast<size_t>(row) * classes;
 
       index_t size = classes;
       if (lengths)
