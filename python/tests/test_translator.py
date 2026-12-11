@@ -200,6 +200,33 @@ def test_mps_stored_int8_model_is_converted_once():
     assert result.hypotheses[0] == ["a", "t", "z", "m", "o", "n"]
 
 
+@test_utils.require_mps
+def test_mps_return_logits_vocab_matches_cpu():
+    # Returned logits must be complete when they reach the caller (#2190).
+    # The unsynchronized copy is a race, so repeat the request.
+    source = [["آ", "ت", "ز", "م", "و", "ن"]]
+    options = dict(
+        beam_size=1,
+        max_decoding_length=2,
+        min_decoding_length=2,
+        return_logits_vocab=True,
+    )
+    cpu = ctranslate2.Translator(_get_model_path(), device="cpu")
+    mps = ctranslate2.Translator(
+        _get_model_path(), device="mps", compute_type="float32"
+    )
+    expected = [
+        np.array(step) for step in cpu.translate_batch(source, **options)[0].logits[0]
+    ]
+
+    for _ in range(50):
+        steps = mps.translate_batch(source, **options)[0].logits[0]
+        assert len(steps) == len(expected)
+        for step, reference in zip(steps, expected):
+            output = np.array(step.to_device(ctranslate2.Device.cpu))
+            np.testing.assert_allclose(output, reference, rtol=1e-4, atol=1e-4)
+
+
 def test_batch_translation_async():
     translator = _get_transliterator()
     output = translator.translate_batch(
