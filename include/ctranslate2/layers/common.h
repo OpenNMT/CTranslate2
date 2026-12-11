@@ -63,8 +63,8 @@ namespace ctranslate2 {
       const ops::Gather _gather_op;
       const StorageView& _embeddings;
       const DataType _output_type;
-      const StorageView* _qscale;
       const bool _promote_to_float32;
+      const StorageView* _qscale;
     };
 
     // This enum order should remain fixed.

@@ -14,6 +14,23 @@ def _host(value):
     return np.array(value, copy=True)
 
 
+def _save_model(source, path, saved_dtype="float32"):
+    from ctranslate2.converters.transformers import T5Gemma2Loader
+
+    spec = T5Gemma2Loader().get_model_spec(copy.deepcopy(source))
+    vocab = [f"t{i}" for i in range(64)]
+    spec.register_source_vocabulary(vocab)
+    spec.register_target_vocabulary(vocab)
+    spec.config.bos_token = "t2"
+    spec.config.eos_token = "t1"
+    spec.config.unk_token = "t3"
+    spec.config.decoder_start_token = "t2"
+    spec.config.layer_norm_epsilon = 1e-6
+    spec.validate()
+    spec.optimize(quantization=saved_dtype)
+    spec.save(path)
+
+
 @pytest.fixture(
     scope="module",
     params=[(1, False), (4, False), (1, True)],
@@ -22,8 +39,6 @@ def _host(value):
 def merged_model(request, tmp_path_factory):
     torch = pytest.importorskip("torch")
     tf = pytest.importorskip("transformers", minversion="5.9")
-    from ctranslate2.converters.transformers import T5Gemma2Loader
-
     torch.set_num_threads(2)
     torch.manual_seed(42)
     kv_heads, window = request.param
@@ -83,19 +98,8 @@ def merged_model(request, tmp_path_factory):
     # A plain head makes this precision fixture independent of the converter
     # follow-up that unwraps output projections.
     source.lm_head = head
-    spec = T5Gemma2Loader().get_model_spec(copy.deepcopy(source))
-    vocab = [f"t{i}" for i in range(64)]
-    spec.register_source_vocabulary(vocab)
-    spec.register_target_vocabulary(vocab)
-    spec.config.bos_token = "t2"
-    spec.config.eos_token = "t1"
-    spec.config.unk_token = "t3"
-    spec.config.decoder_start_token = "t2"
-    spec.config.layer_norm_epsilon = 1e-6
-    spec.validate()
-    spec.optimize(quantization="float32")
     path = tmp_path_factory.mktemp("merged_attention")
-    spec.save(path)
+    _save_model(source, path)
     return source, path
 
 
@@ -103,8 +107,6 @@ def merged_model(request, tmp_path_factory):
 @pytest.mark.parametrize("saved_dtype", ["float32", "float16"])
 def test_t5gemma2_float16_large_residuals(merged_model, tmp_path, saved_dtype):
     import torch
-
-    from ctranslate2.converters.transformers import T5Gemma2Loader
 
     source = copy.deepcopy(merged_model[0])
     # Two aligned finite branches exceed FP16's range in the residual sum,
@@ -135,18 +137,7 @@ def test_t5gemma2_float16_large_residuals(merged_model, tmp_path, saved_dtype):
     assert maximum[0] > 65504
     assert np.isfinite(expected).all()
 
-    spec = T5Gemma2Loader().get_model_spec(copy.deepcopy(source))
-    vocab = [f"t{i}" for i in range(64)]
-    spec.register_source_vocabulary(vocab)
-    spec.register_target_vocabulary(vocab)
-    spec.config.bos_token = "t2"
-    spec.config.eos_token = "t1"
-    spec.config.unk_token = "t3"
-    spec.config.decoder_start_token = "t2"
-    spec.config.layer_norm_epsilon = 1e-6
-    spec.validate()
-    spec.optimize(quantization=saved_dtype)
-    spec.save(tmp_path)
+    _save_model(source, tmp_path, saved_dtype)
     translator = ctranslate2.Translator(
         str(tmp_path), device="mps", compute_type="float16", intra_threads=2
     )
