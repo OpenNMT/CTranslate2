@@ -8,9 +8,10 @@ regressions. Tasks and thresholds are defined in `tasks.py` and `run_gate.py`.
 | Whisper tiny | 20 LibriSpeech dummy clean samples | WER increase >0.01 (1 percentage point) |
 | opus-mt-en-de | 500 WMT14 sentences | BLEU decrease >1 point |
 | T5Gemma 2 270M | 20 SQuAD prompts, up to 64 output tokens | Throughput only |
+| Gemma 3 270M | 20 SQuAD prompts, default generation length | Throughput only |
 | All tasks | Median throughput | Confirmed drop >10% |
 
-T5Gemma uses pinned model/dataset revisions, seed 42, and at most 512 input tokens.
+T5Gemma and Gemma use pinned model/dataset revisions, seed 42, and at most 512 input tokens.
 Invalid metrics and runtime errors fail immediately.
 
 Each task tests `default`, then `auto`, skipping `auto` only if both modes resolve
