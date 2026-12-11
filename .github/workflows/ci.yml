@@ -362,12 +362,12 @@ jobs:
           path: |
             runner-hardware.txt
             metal-probe.txt
-    if: github.event.action != 'labeled' || github.event.label.name == 'release-gates'
             mps-results.xml
             cpu-results.xml
             python-mps-results.xml
 
   build-python-wheels:
+    if: github.event.action != 'labeled' || github.event.label.name == 'release_gates'
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
@@ -427,7 +427,7 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/master')) ||
-      (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'release-gates'))
+      (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'release_gates'))
     needs: [build-python-wheels]
     uses: ./.github/workflows/release-gate.yml
 

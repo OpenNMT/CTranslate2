@@ -24,7 +24,7 @@ requires confirmation in 5 additional pairs. Quality failures remain blocking.
 ## Running
 
 CI runs on tag pushes, pushes to `master`, manual dispatches, and PRs labeled
-`release-gates`, using CPython 3.12 wheels:
+`release_gates`, using CPython 3.12 wheels:
 Linux x86-64/ARM64 CPU, Windows x86-64 CPU, and macOS ARM64 CPU/MPS.
 MPS requires Apple Silicon and MPS-enabled wheels.
 
