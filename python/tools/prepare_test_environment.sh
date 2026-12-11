@@ -22,5 +22,5 @@ tar xf transliteration-aren-all.tar.gz -C tests/data/models/
 rm transliteration-aren-all.tar.gz
 
 curl -O https://object.pouta.csc.fi/OPUS-MT-models/en-de/opus-2020-02-26.zip
-unzip opus-2020-02-26.zip -d tests/data/models/opus-mt-ende
+python -m zipfile -e opus-2020-02-26.zip tests/data/models/opus-mt-ende
 rm opus-2020-02-26.zip
