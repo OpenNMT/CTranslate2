@@ -240,4 +240,122 @@ FLASH_PREFILL_ENTRY(flash_prefill_128,128,false)
 FLASH_PREFILL_ENTRY(flash_prefill_quantized_128,128,true)
 FLASH_PREFILL_ENTRY(flash_prefill_256,256,false)
 FLASH_PREFILL_ENTRY(flash_prefill_quantized_256,256,true)
+// FP16, depth 64, non-causal prefill without lengths, window or cache
+// quantization (Whisper encoder self-attention). Each SIMD group keeps its 8 query rows in
+// registers, pre-scaled once; K and V blocks of 32 keys are staged as half in
+// threadgroup memory with vector loads and shared by the four SIMD groups.
+// Scores, softmax statistics and probabilities stay in registers, so a block
+// needs two barriers. Accumulators are FP32 as in flash_prefill_tile.
+inline void flash_prefill_encoder_64_impl(
+    device const ushort* q16, device const ushort* k16, device const ushort* v16,
+    device ushort* out16, constant FlashPrefillArgs& a,
+    uint2 group, uint tid, uint lane, uint simd,
+    threadgroup half* ks, threadgroup half* vs) {
+  constexpr uint D = 64, BQ = 32, BK = 32, LD = D+8, THREADS = 128;
+  device const half* Q = (device const half*)q16;
+  device const half* K = (device const half*)k16;
+  device const half* V = (device const half*)v16;
+  device half* O = (device half*)out16;
+  const uint batch = group.y/a.heads, head = group.y%a.heads;
+  const uint kvhead = head/(a.heads/a.kv_heads);
+  const uint quad = lane>>2, fr = (quad&4)+((lane>>1)&3), fc = (quad&2)*2+(lane&1)*2;
+  const uint row = group.x*BQ+simd*8+fr;
+  const bool row_ok = row < a.queries;
+  const float qscale = a.scale*1.4426950408889634f; // exp(x) = exp2(x*log2(e))
+  const ulong qbase = ((ulong(batch)*a.queries+row)*a.heads+head)*D;
+  simdgroup_matrix<float,8,8> qf[D/8], acc[D/8];
+  #pragma clang loop unroll(full)
+  for (uint j = 0; j < D/8; ++j) {
+    const half2 x = row_ok ? *(device const half2*)(Q+qbase+j*8+fc) : half2(0);
+    qf[j].thread_elements()[0] = float(x.x)*qscale;
+    qf[j].thread_elements()[1] = float(x.y)*qscale;
+    acc[j].thread_elements()[0] = acc[j].thread_elements()[1] = 0;
+  }
+  float m = -INFINITY, l = 0;
+  const ulong kvstride = ulong(a.kv_heads)*D;
+  const ulong kvbase = (ulong(batch)*a.capacity*a.kv_heads+kvhead)*D;
+  for (uint base = 0; base < a.keys; base += BK) {
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (uint i = tid; i < BK*(D/4); i += THREADS) {
+      const uint r = i/(D/4), c = i%(D/4)*4, key = base+r;
+      half4 kx = half4(0), vx = half4(0);
+      if (key < a.keys) {
+        kx = *(device const half4*)(K+kvbase+key*kvstride+c);
+        vx = *(device const half4*)(V+kvbase+key*kvstride+c);
+      }
+      *(threadgroup half4*)(ks+r*LD+c) = kx;
+      *(threadgroup half4*)(vs+r*LD+c) = vx;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    simdgroup_matrix<float,8,8> s[BK/8];
+    #pragma clang loop unroll(full)
+    for (uint j = 0; j < BK/8; ++j) {
+      s[j].thread_elements()[0] = s[j].thread_elements()[1] = 0;
+      #pragma clang loop unroll(full)
+      for (uint d = 0; d < D/8; ++d) {
+        simdgroup_matrix<float,8,8> kt; // rows: depth, columns: keys
+        kt.thread_elements()[0] = float(ks[(j*8+fc)*LD+d*8+fr]);
+        kt.thread_elements()[1] = float(ks[(j*8+fc+1)*LD+d*8+fr]);
+        simdgroup_multiply_accumulate(s[j], qf[d], kt, s[j]);
+      }
+    }
+    // Lanes holding the same row differ in bits 0 and 3.
+    float bm = -INFINITY;
+    #pragma clang loop unroll(full)
+    for (uint j = 0; j < BK/8; ++j)
+      #pragma clang loop unroll(full)
+      for (uint e = 0; e < 2; ++e) {
+        const float x = base+j*8+fc+e < a.keys ? s[j].thread_elements()[e] : -INFINITY;
+        s[j].thread_elements()[e] = x;
+        bm = max(bm, x);
+      }
+    bm = max(bm, simd_shuffle_xor(bm, 1));
+    bm = max(bm, simd_shuffle_xor(bm, 8));
+    const float mn = max(m, bm); // finite: every block has a valid key
+    const float correction = exp2(m-mn);
+    float rs = 0;
+    #pragma clang loop unroll(full)
+    for (uint j = 0; j < BK/8; ++j)
+      #pragma clang loop unroll(full)
+      for (uint e = 0; e < 2; ++e) {
+        const float p = exp2(s[j].thread_elements()[e]-mn);
+        s[j].thread_elements()[e] = p;
+        rs += p;
+      }
+    rs += simd_shuffle_xor(rs, 1);
+    rs += simd_shuffle_xor(rs, 8);
+    l = l*correction+rs;
+    m = mn;
+    #pragma clang loop unroll(full)
+    for (uint n = 0; n < D/8; ++n) {
+      acc[n].thread_elements()[0] *= correction;
+      acc[n].thread_elements()[1] *= correction;
+    }
+    #pragma clang loop unroll(full)
+    for (uint j = 0; j < BK/8; ++j)
+      #pragma clang loop unroll(full)
+      for (uint n = 0; n < D/8; ++n) {
+        simdgroup_matrix<float,8,8> vm; // rows: keys, columns: depth
+        const half2 x = *(threadgroup const half2*)(vs+(j*8+fr)*LD+n*8+fc);
+        vm.thread_elements()[0] = float(x.x);
+        vm.thread_elements()[1] = float(x.y);
+        simdgroup_multiply_accumulate(acc[n], s[j], vm, acc[n]);
+      }
+  }
+  if (!row_ok) return;
+  const float inv = 1/l;
+  #pragma clang loop unroll(full)
+  for (uint n = 0; n < D/8; ++n)
+    *(device half2*)(O+qbase+n*8+fc) =
+        half2(acc[n].thread_elements()[0]*inv, acc[n].thread_elements()[1]*inv);
+}
+kernel void flash_prefill_encoder_64(
+    device const ushort* q [[buffer(0)]], device const ushort* k [[buffer(1)]],
+    device const ushort* v [[buffer(2)]], device const int* lengths [[buffer(3)]],
+    device ushort* out [[buffer(4)]], constant FlashPrefillArgs& a [[buffer(5)]],
+    uint2 group [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]],
+    uint lane [[thread_index_in_simdgroup]], uint simd [[simdgroup_index_in_threadgroup]]) {
+  threadgroup half ks[32*72], vs[32*72];
+  flash_prefill_encoder_64_impl(q,k,v,out,a,group,tid,lane,simd,ks,vs);
+}
 )METAL"

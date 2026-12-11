@@ -415,6 +415,78 @@ TEST(MPSBackendTest, FlashPrefillMatchesDoubleAcrossMasksWindowsAndTails) {
       }
 }
 
+TEST(MPSBackendTest, FlashPrefillEncoderPathMatchesDoubleAcrossTailsAndInPlace) {
+  // FP16, depth 64, non-causal, no lengths: the encoder kernel. Rows past the
+  // key count hold NaN and must never be read.
+  constexpr dim_t batch = 2, heads = 4, kvheads = 2, depth = 64;
+  const float scale = 1.f / std::sqrt(float(depth));
+  // A gain of 4 sharpens the softmax so that the running maximum moves between
+  // key blocks and the rescaling of the accumulators matters.
+  for (float gain : {1.f, 4.f})
+    for (dim_t qlen : {7, 33, 129})
+      for (dim_t keys : {1, 45, 300}) {
+        SCOPED_TRACE(::testing::Message() << gain << ' ' << qlen << ' ' << keys);
+        const dim_t cap = keys + 19;
+        auto qv = signal({batch, qlen, heads, depth}, DataType::FLOAT32, .13f)
+                      .to_vector<float>();
+        for (auto& x : qv)
+          x *= gain;
+        auto q = StorageView({batch, qlen, heads, depth}, qv).to_float16();
+        std::vector<float> kv(batch * cap * kvheads * depth), vv(kv.size());
+        for (dim_t b = 0; b < batch; ++b)
+          for (dim_t t = 0; t < cap; ++t)
+            for (dim_t j = 0; j < kvheads * depth; ++j) {
+              const dim_t i = (b * cap + t) * kvheads * depth + j;
+              kv[i] = t < keys ? std::sin(float(i) * .07f)
+                               : std::numeric_limits<float>::quiet_NaN();
+              vv[i] = t < keys ? std::cos(float(i) * .11f)
+                               : std::numeric_limits<float>::quiet_NaN();
+            }
+        auto k = StorageView({batch, cap, kvheads, depth}, kv).to_float16();
+        auto v = StorageView(k.shape(), vv).to_float16();
+        const auto expected =
+            reference_attention(q, k, v, keys, 0, 0, nullptr, false);
+        auto qgpu = q.to(Device::MPS), kgpu = k.to(Device::MPS),
+             vgpu = v.to(Device::MPS);
+        StorageView out(q.shape(), DataType::FLOAT16, Device::MPS);
+        ASSERT_TRUE(mps::flash_prefill(
+            DataType::FLOAT16, qgpu.buffer(), kgpu.buffer(), vgpu.buffer(),
+            nullptr, out.buffer(), batch, heads, kvheads, qlen, keys, cap,
+            depth, scale, 0, 0, false, false));
+        expect_storage_eq(out.to_float32(), expected, .002f);
+        ASSERT_TRUE(mps::flash_prefill(
+            DataType::FLOAT16, qgpu.buffer(), kgpu.buffer(), vgpu.buffer(),
+            nullptr, qgpu.buffer(), batch, heads, kvheads, qlen, keys, cap,
+            depth, scale, 0, 0, false, false));
+        expect_storage_eq(qgpu.to_float32(), expected, .002f);
+      }
+  // Tensors that are not 8-byte aligned fall back to the generic kernel.
+  constexpr dim_t qlen = 33, keys = 45;
+  const auto shifted = [](const StorageView& x) {
+    auto values = x.to_float32().to_vector<float>();
+    values.insert(values.begin(), 0.f);
+    return StorageView({dim_t(values.size())}, values).to_float16().to(
+        Device::MPS);
+  };
+  auto q = signal({batch, qlen, heads, depth}, DataType::FLOAT16, .13f);
+  auto k = signal({batch, keys, kvheads, depth}, DataType::FLOAT16, .07f);
+  auto v = signal(k.shape(), DataType::FLOAT16, .11f);
+  auto qgpu = shifted(q), kgpu = shifted(k), vgpu = shifted(v),
+       out = shifted(q);
+  const auto at = [](StorageView& x) {
+    return static_cast<void*>(x.data<float16_t>() + 1);
+  };
+  ASSERT_TRUE(mps::flash_prefill(DataType::FLOAT16, at(qgpu), at(kgpu),
+                                 at(vgpu), nullptr, at(out), batch, heads,
+                                 kvheads, qlen, keys, keys, depth, scale, 0, 0,
+                                 false, false));
+  auto values = out.to_float32().to_vector<float>();
+  values.erase(values.begin());
+  expect_storage_eq(StorageView(q.shape(), values),
+                    reference_attention(q, k, v, keys, 0, 0, nullptr, false),
+                    .002f);
+}
+
 TEST(MPSBackendTest, FlashPrefillLongMqaAndLargeScoresAreStable) {
   for (auto dtype : {DataType::FLOAT16, DataType::BFLOAT16}) {
     constexpr dim_t n = 513, depth = 128;

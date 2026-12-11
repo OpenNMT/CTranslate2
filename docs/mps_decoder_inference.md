@@ -49,6 +49,12 @@ softmax kernel with the same masks and FP32 accumulation. This includes CI's
 virtual Metal device. `CT2_MPS_FORCE_PORTABLE_PREFILL=1` selects this path for
 regression testing on supported hardware; it is not a performance setting.
 
+Bidirectional FP16 prefill with depth 64 and no length mask, such as Whisper
+encoder self-attention with `flash_attention=True`, uses a separate tile kernel
+that keeps queries, scores and probabilities in registers and stages FP16 key
+and value blocks once per threadgroup. `CT2_MPS_DISABLE_ENCODER_PREFILL=1`
+returns this case to the generic prefill kernel.
+
 Short prefills and unsupported kernel shapes retain materialized GPU attention.
 Requests for attention weights use the existing implementation. Configurations
 incompatible with compact attention, such as ALiBi, relative position bias or
