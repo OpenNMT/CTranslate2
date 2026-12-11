@@ -417,7 +417,10 @@ jobs:
           path: python/wheelhouse
 
   release-gate:
-    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/'))
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/master')) ||
+      (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'release_gates'))
     needs: [build-python-wheels]
     uses: ./.github/workflows/release-gate.yml
 
