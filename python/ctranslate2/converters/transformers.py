@@ -1609,21 +1609,6 @@ class Wav2Vec2Loader(BartLoader):
         return "Wav2Vec2ForCTC"
 
     def get_model_spec(self, model):
-        config = model.wav2vec2.config
-        unsupported = []
-        if config.feat_extract_norm != "layer":
-            unsupported.append('feat_extract_norm="%s"' % config.feat_extract_norm)
-        if not config.do_stable_layer_norm:
-            unsupported.append("do_stable_layer_norm=False")
-        if not config.conv_bias:
-            unsupported.append("conv_bias=False")
-        if unsupported:
-            raise ValueError(
-                "Unsupported Wav2Vec2 variant (%s). Supported: "
-                'feat_extract_norm="layer", do_stable_layer_norm=True, conv_bias=True.'
-                % ", ".join(unsupported)
-            )
-
         return_hidden = getattr(model.wav2vec2.config, "return_hidden", False)
         spec = wav2vec2_spec.Wav2Vec2Spec(
             model.wav2vec2.config.num_feat_extract_layers,
