@@ -1,4 +1,5 @@
 #include "ctranslate2/ops/fused_attention.h"
+#include "ctranslate2/layers/decoder.h"
 #include "ctranslate2/ops/ops.h"
 #include "mps/flash_attention.h"
 #include "mps/kernels.h"
@@ -8,6 +9,8 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <stdexcept>
+#include <tuple>
 
 namespace {
   StorageView quantized_kv_reference(const StorageView& input, unsigned bits) {
@@ -860,3 +863,147 @@ TEST(MPSBackendTest,
                     reference_attention(q, allk, allv, time + 1, time, 0),
                     .003f);
 }
+
+namespace {
+  // Use the production beam-state update without loading a model. Forward and
+  // output-layer methods are deliberately unavailable in this fixture.
+  class CacheStateDecoder : public layers::Decoder {
+  public:
+    CacheStateDecoder() : Decoder(Device::MPS) {}
+    layers::DecoderState initial_state(bool) const override { return {}; }
+    void operator()(dim_t, const StorageView&, layers::DecoderState&,
+                    StorageView*, StorageView*) override {
+      throw std::logic_error("CacheStateDecoder has no forward pass");
+    }
+    void operator()(const StorageView&, const StorageView&, layers::DecoderState&,
+                    StorageView&, StorageView*) override {
+      throw std::logic_error("CacheStateDecoder has no forward pass");
+    }
+  protected:
+    layers::Dense& output_layer() override {
+      throw std::logic_error("CacheStateDecoder has no output layer");
+    }
+  };
+
+  // Independent row selection: do not use Gather to build its own oracle.
+  StorageView reorder_history(const StorageView& history,
+                              const std::vector<int32_t>& parents) {
+    const auto values = history.to_float32().to_vector<float>();
+    const dim_t stride = history.stride(0);
+    std::vector<float> reordered;
+    for (auto parent : parents)
+      reordered.insert(reordered.end(), values.begin() + parent * stride,
+                       values.begin() + (parent + 1) * stride);
+    auto shape = history.shape();
+    shape[0] = parents.size();
+    return StorageView(shape, reordered).to(history.dtype());
+  }
+
+  using CacheCase = std::tuple<DataType, unsigned, dim_t>;
+  std::vector<CacheCase> cache_reorder_cases() {
+    std::vector<CacheCase> cases;
+    for (dim_t valid : {3, 511}) {
+      cases.emplace_back(DataType::FLOAT16, 0, valid);
+      cases.emplace_back(DataType::BFLOAT16, 0, valid);
+      for (unsigned bits : {4u, 5u, 8u})
+        cases.emplace_back(DataType::FLOAT16, bits, valid);
+    }
+    return cases;
+  }
+  class CacheBeamReorderTest : public ::testing::TestWithParam<CacheCase> {};
+}
+
+TEST_P(CacheBeamReorderTest, PoisonedCapacityReorderAppendAndGrowth) {
+  const auto dtype = std::get<0>(GetParam());
+  const auto bits = std::get<1>(GetParam());
+  const auto initial_valid = std::get<2>(GetParam());
+  constexpr dim_t beams = 3, heads = 4, kvheads = 2, depth = 13;
+  const dim_t width = bits ? mps::packed_kv_row_bytes(depth, bits) : depth;
+  const auto cache_dtype = bits ? DataType::INT8 : dtype;
+  const Shape cache_shape{beams, 512, kvheads, width};
+  auto poison = [&](const Shape& shape) {
+    return bits ? StorageView(shape, int8_t(0x55), Device::MPS)
+                : StorageView(shape, 123.f).to(dtype).to(Device::MPS);
+  };
+  layers::DecoderState state;
+  state.emplace("self_keys_0", poison(cache_shape));
+  state.emplace("self_values_0", poison(cache_shape));
+  auto& ck = state.at("self_keys_0");
+  auto& cv = state.at("self_values_0");
+  StorageView history_k(dtype), history_v(dtype);
+  CacheStateDecoder decoder;
+  dim_t offset = 0;
+
+  // The short case appends inside reserved space; the boundary case ends at
+  // capacity, reorders, then crosses it with a multi-token append.
+  for (dim_t count : {initial_valid, dim_t(1), dim_t(3), dim_t(1)}) {
+    SCOPED_TRACE(::testing::Message() << "dtype=" << int(dtype) << " bits=" << bits
+                 << " initial_valid=" << initial_valid << " offset=" << offset);
+    if (offset) {
+      const std::vector<int32_t> parents = offset == initial_valid
+        ? std::vector<int32_t>{2, 0, 2} : std::vector<int32_t>{1, 1, 0};
+      const auto capacity = ck.dim(1);
+      decoder.update_state(state, StorageView({beams}, parents, Device::MPS), beams);
+      ASSERT_EQ(ck.dim(1), capacity);
+      ASSERT_EQ(cv.dim(1), capacity);
+      history_k = reorder_history(history_k, parents);
+      history_v = reorder_history(history_v, parents);
+    }
+    auto k = signal({beams, count, kvheads, depth}, dtype, .17f);
+    auto v = signal(k.shape(), dtype, .23f);
+    auto q = signal({beams, count, heads, depth}, dtype, .11f);
+    auto expected_k = bits ? quantized_kv_reference(k, bits) : k;
+    auto expected_v = bits ? quantized_kv_reference(v, bits) : v;
+    if (!offset) {
+      history_k = expected_k;
+      history_v = expected_v;
+    } else {
+      StorageView next_k(dtype), next_v(dtype);
+      ops::Concat(1)({&history_k, &expected_k}, next_k);
+      ops::Concat(1)({&history_v, &expected_v}, next_v);
+      history_k = std::move(next_k);
+      history_v = std::move(next_v);
+    }
+    const auto capacity_before = ck.dim(1);
+    auto qgpu = q.to(Device::MPS), kgpu = k.to(Device::MPS), vgpu = v.to(Device::MPS);
+    StorageView out(dtype, Device::MPS);
+    mps::flash_attention(qgpu, kgpu, vgpu, nullptr, out, &ck, &cv, nullptr,
+                         true, 1.f / std::sqrt(float(depth)), offset, 0,
+                         true, false, bits);
+    const dim_t valid = offset + count;
+    EXPECT_GE(ck.dim(1), valid);
+    if (valid > capacity_before)
+      EXPECT_GT(ck.dim(1), capacity_before);
+    else
+      EXPECT_EQ(ck.dim(1), capacity_before);
+    expect_storage_eq(out.to_float32(),
+                      reference_attention(q, history_k, history_v, valid, offset, 0),
+                      dtype == DataType::BFLOAT16 ? .025f : .003f);
+    for (auto pair : {std::make_pair(&ck, &history_k), std::make_pair(&cv, &history_v)}) {
+      StorageView prefix(dtype, Device::MPS);
+      if (bits) {
+        prefix.resize({beams, valid, kvheads, depth});
+        mps::unpack_quantized_kv(pair.first->buffer(), prefix.buffer(), beams,
+                                 valid, kvheads, depth, ck.dim(1), bits);
+      } else {
+        ops::Slide(1, 0, valid)(*pair.first, prefix);
+      }
+      expect_storage_eq(prefix.to(Device::CPU), *pair.second, bits ? .001f : 0.f);
+    }
+    // Re-poison all slack, including newly allocated space after growth. Only
+    // live history is contractual: a future gather need not preserve padding.
+    if (valid < ck.dim(1)) {
+      for (auto* cache : {&ck, &cv}) {
+        StorageView prefix(cache_dtype, Device::MPS), rebuilt(cache_dtype, Device::MPS);
+        ops::Slide(1, 0, valid)(*cache, prefix);
+        auto tail = poison({beams, cache->dim(1) - valid, kvheads, width});
+        ops::Concat(1)({&prefix, &tail}, rebuilt);
+        *cache = std::move(rebuilt);
+      }
+    }
+    offset = valid;
+  }
+}
+
+INSTANTIATE_TEST_SUITE_P(MPS, CacheBeamReorderTest,
+                        ::testing::ValuesIn(cache_reorder_cases()));

@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -315,6 +316,36 @@ void benchmark_batched_vocab_gemm() {
                samples);
 }
 
+// Measures the existing in-place K/V beam gather, including its temporary
+// allocation path. Tight live storage is a reference layout, not an optimized
+// implementation of capacity-preserving cache reordering.
+void benchmark_cache_reorder() {
+  const size_t samples = samples_from_env(50);
+  constexpr size_t trials = 7;
+  constexpr dim_t beams = 5, heads = 20, depth = 64;
+  StorageView parents({beams}, std::vector<int32_t>{4, 0, 4, 1, 3}, Device::MPS);
+  for (dim_t live : {16, 64, 128}) {
+    for (dim_t capacity : {live, dim_t(512), dim_t(1024), dim_t(2048)}) {
+      StorageView keys({beams, capacity, heads, depth}, float16_t(.1f), Device::MPS);
+      StorageView values(keys.shape(), float16_t(.2f), Device::MPS);
+      std::vector<double> times;
+      for (size_t trial = 0; trial < trials; ++trial)
+        times.push_back(benchmark([&]() {
+          ops::Gather()(keys, parents);
+          ops::Gather()(values, parents);
+        }, samples));
+      std::sort(times.begin(), times.end());
+      std::cout << "kv_beam_reorder live=" << live << " capacity=" << capacity
+                << " beams=" << beams << " heads=" << heads << " depth=" << depth
+                << " live_payload_bytes=" << 2 * beams * live * heads * depth * sizeof(float16_t)
+                << " gathered_payload_bytes=" << 2 * keys.size() * sizeof(float16_t)
+                << " median_ms=" << std::fixed << std::setprecision(6) << times[trials / 2]
+                << " min_ms=" << times.front() << " max_ms=" << times.back()
+                << " trials=" << trials << " samples_per_trial=" << samples << '\n';
+    }
+  }
+}
+
 void benchmark_concat() {
   const size_t samples = samples_from_env(500);
   std::vector<StorageView> storage;
@@ -382,6 +413,8 @@ int main(int argc, char* argv[]) {
     benchmark_beam_logsoftmax();
     benchmark_beam_topk();
   }
+  if (requested == "kv-beam-reorder")
+    benchmark_cache_reorder();
   if (requested == "all" || requested == "concat")
     benchmark_concat();
   if (requested == "all" || requested == "kv-gather")
