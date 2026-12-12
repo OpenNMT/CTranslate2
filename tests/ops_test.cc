@@ -3800,6 +3800,46 @@ TEST_P(OpDeviceTest, ConvTranspose1DValidationPreservesOutput) {
   expect_storage_eq(actual, StorageView({1}, 42.f));
 }
 
+#ifdef CT2_WITH_CUDA
+TEST(OpTest, SoftMaxCUDARowOffsetPast32Bits) {
+  // rows * cols is just past 2^32, as for the attention scores of a long prompt
+  // (batch * heads * query_len * key_len). The row offset must not wrap.
+  const dim_t rows = (dim_t(1) << 20) + 1;
+  const dim_t cols = 4096;
+  StorageView x(DataType::FLOAT16, Device::CUDA);
+  try {
+    x = StorageView({rows, cols}, DataType::FLOAT16, Device::CUDA);  // about 8.6 GB
+  } catch (const std::exception&) {
+    GTEST_SKIP() << "Not enough GPU memory for a softmax input past 2^32 elements.";
+  }
+  x.zero();
+  ops::SoftMax()(x);
+  StorageView last_row(DataType::FLOAT16, Device::CUDA);
+  ops::Slide(0, rows - 1, 1)(x, last_row);
+  const auto values = last_row.to_float32().to(Device::CPU).to_vector<float>();
+  EXPECT_EQ(values, std::vector<float>(cols, 1.f / cols));
+}
+
+TEST(OpTest, AlibiAddCUDARowOffsetPast32Bits) {
+  // Same shape as above, laid out as {batch, heads, query_len, key_len}.
+  const dim_t rows = (dim_t(1) << 20) + 1;
+  const dim_t cols = 4096;
+  StorageView x(DataType::FLOAT16, Device::CUDA);
+  try {
+    x = StorageView({1, 1, rows, cols}, DataType::FLOAT16, Device::CUDA);  // about 8.6 GB
+  } catch (const std::exception&) {
+    GTEST_SKIP() << "Not enough GPU memory for an ALiBi input past 2^32 elements.";
+  }
+  x.zero();
+  const StorageView alibi = StorageView({1, 1, 1, cols}, 1.f).to_float16().to(Device::CUDA);
+  ops::AlibiAdd()(x, alibi, x);
+  StorageView last_row(DataType::FLOAT16, Device::CUDA);
+  ops::Slide(2, rows - 1, 1)(x, last_row);
+  const auto values = last_row.to_float32().to(Device::CPU).to_vector<float>();
+  EXPECT_EQ(values, std::vector<float>(cols, 1.f));
+}
+#endif
+
 INSTANTIATE_TEST_SUITE_P(CPU, OpDeviceTest, ::testing::Values(Device::CPU));
 INSTANTIATE_TEST_SUITE_P(CPU, OpDeviceFPTest,
                          ::testing::Values(FloatType{Device::CPU, DataType::FLOAT32, 1e-5}),
