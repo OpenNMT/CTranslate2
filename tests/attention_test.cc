@@ -5,6 +5,46 @@
 #include <algorithm>
 #include <cmath>
 
+class WindowAttentionTest : public ::testing::TestWithParam<Device> {};
+
+TEST_P(WindowAttentionTest, SoftcapPrecedesWindowAndCausalMask) {
+  const Device device = GetParam();
+  const std::vector<float> q{3, 7, 11}, k{10, -3, 2, -9, 5}, v{1, 3, 5, 7, 9};
+  StorageView queries({1, 1, 3, 1}, q, device), keys({1, 1, 5, 1}, k, device),
+    values({1, 1, 5, 1}, v, device), lengths({3}, std::vector<int32_t>{3, 4, 5}, device);
+  std::vector<float> expected(3), weights(15, 0);
+  for (size_t row = 0; row < q.size(); ++row) {
+    double sum = 0;
+    for (size_t key = row + 1; key < row + 3; ++key) {
+      const double p = std::exp(0.5 * std::tanh(double(q[row]) * k[key] / 0.5));
+      weights[row * 5 + key] = p;
+      sum += p;
+    }
+    for (size_t key = row + 1; key < row + 3; ++key) {
+      weights[row * 5 + key] /= sum;
+      expected[row] += weights[row * 5 + key] * v[key];
+    }
+  }
+  for (bool return_attention : {false, true}) {
+    StorageView output(DataType::FLOAT32, device), attention(DataType::FLOAT32, device);
+    layers::dot_product_attention(queries, keys, values, &lengths,
+      nullptr, nullptr, nullptr, nullptr, 0, 0, 0, output,
+      return_attention ? &attention : nullptr, true, 1.f, true, true, 1,
+      nullptr, nullptr, false, 2, 2, 0.5f);
+    expect_storage_eq(output, StorageView({1, 1, 3, 1}, expected), 1e-5f);
+    if (return_attention)
+      expect_storage_eq(attention, StorageView({1, 1, 3, 5}, weights), 1e-5f);
+  }
+}
+
+INSTANTIATE_TEST_SUITE_P(CPU, WindowAttentionTest, ::testing::Values(Device::CPU));
+#ifdef CT2_WITH_CUDA
+INSTANTIATE_TEST_SUITE_P(CUDA, WindowAttentionTest, ::testing::Values(Device::CUDA));
+#endif
+#ifdef CT2_WITH_MPS
+INSTANTIATE_TEST_SUITE_P(MPS, WindowAttentionTest, ::testing::Values(Device::MPS));
+#endif
+
 #ifdef CT2_WITH_CUDA
 #  include "cuda/utils.h"
 

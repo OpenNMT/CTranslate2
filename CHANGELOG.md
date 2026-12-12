@@ -1,3 +1,9 @@
+## Unreleased
+
+### Fixes and improvements
+
+* Preserve Gemma 2 attention softcapping and per-layer sliding windows (#2211) by [@TBO22](https://github.com/TBO22). Existing models require reconversion. These settings use generic attention instead of fused/FlashAttention kernels, which can reduce throughput
+
 ## [v4.9.3](https://github.com/OpenNMT/CTranslate2/releases/tag/v4.9.3) (2026-12-12)
 
 ### New features
