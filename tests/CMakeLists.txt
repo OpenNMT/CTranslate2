@@ -28,6 +28,7 @@ add_executable(ctranslate2_test
   fish_dac_transformer_test.cc
   fish_dac_upsample_test.cc
   conv1d_dilation_test.cc
+  cpu_allocator_test.cc
   layers_test.cc
   model_test.cc
   storage_view_test.cc
