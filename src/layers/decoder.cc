@@ -39,19 +39,27 @@ namespace ctranslate2 {
     void Decoder::update_state(DecoderState& state,
                                StorageView beam_indices,
                                const dim_t beam_size,
-                               const StorageView* alive_batches) const {
+                               const StorageView* alive_batches,
+                               dim_t cache_length) const {
       if (alive_batches) {
         split_batch_beam(beam_indices, beam_size);
         ops::Gather()(beam_indices, *alive_batches);
         merge_batch_beam(beam_indices);
       }
 
+      StorageView scratch;
       for (auto& [name, value] : state) {
         if (replicate_state(name))
-          ops::Gather()(value, beam_indices);
+          gather_state(name, value, beam_indices, cache_length, scratch);
         else if (alive_batches)
           ops::Gather()(value, *alive_batches);
       }
+    }
+
+    void Decoder::gather_state(const std::string&, StorageView& value,
+                               const StorageView& indices, dim_t,
+                               StorageView&) const {
+      ops::Gather()(value, indices);
     }
 
     void Decoder::replicate_state(DecoderState& state, const dim_t beam_size) const {

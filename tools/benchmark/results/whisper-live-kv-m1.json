@@ -1,0 +1,307 @@
+{
+  "date": "2026-12-12",
+  "hardware": {
+    "chip": "Apple M1",
+    "gpu_cores": 7,
+    "unified_memory_gib": 8,
+    "macos": "27.0.1",
+    "build": "native arm64 Release, Accelerate/Ruy, no OpenMP"
+  },
+  "source_base_commit": "42c90f7d85b40f12f522f49502cdf296ad980c6d",
+  "baseline_built_from_commit": "307414a9bb1f33ad75455f4bc7a654483eef170a",
+  "baseline_tree_identical_to_source_base": true,
+  "model": {
+    "repository": "Systran/faster-whisper-small.en",
+    "revision": "d1d751a5f8271d482d14ca55d9e2deeebbae577f",
+    "compute_type": "float16",
+    "kv_cache": "float16"
+  },
+  "settings": {
+    "flash_attention": true,
+    "cpu_threads": 2,
+    "workers": 1,
+    "prompt_ids": [50257, 50362],
+    "sampling": "greedy / beam search, default length penalty and patience",
+    "max_length": 256
+  },
+  "features": {
+    "source_files": [
+      "tests/data/audio/jfk.npy",
+      "tests/data/audio/mr_quilter.npy"
+    ],
+    "extraction": "faster_whisper.feature_extractor.FeatureExtractor defaults; alternate clips, prepend i*127 zeros, pad audio to 480000 samples, take 3000 frames, float32",
+    "npy_sha256": "3dd8378ae5f0dbb86abfb0ca463cb3326aea9d2a73cb0293e4886a841f2a2118"
+  },
+  "real_audio": [
+    {
+      "case": "real-b1-beam5-decoder",
+      "medians": {
+        "base": 0.642738812508469,
+        "live": 0.5063576040047337
+      },
+      "samples": {
+        "base": [0.640852458003792, 0.6345644160028314, 0.667142624995904, 0.6454131670034258, 0.6346852090064203, 0.644625167013146],
+        "live": [0.5083276250079507, 0.5043875830015168, 0.5185638330003712, 0.5009359999967273, 0.5213923330011312, 0.5039089159981813]
+      },
+      "tokens": [26],
+      "latency_reduction_pct": 21.218760381292245,
+      "sequences_and_scores_equal": true,
+      "cold_samples_seconds": {
+        "base": [0.6638574999960838, 0.6459977079939563],
+        "live": [0.5141374170052586, 0.517157791997306]
+      },
+      "feature_sha256": "76c5a977a53c4d8a4445a42e4a001e441ff26f8cf37a6b271dc9c0b3458fa5db",
+      "scores": [-0.07707332074642181],
+      "output_token_sha256_le_int32": [
+        "89ad3793c228d811c7535722c74314c73d9bb231cf3e0047bc7c748d100db641"
+      ]
+    },
+    {
+      "case": "real-b4-beam5-decoder",
+      "medians": {
+        "base": 1.8993029375051265,
+        "live": 1.339573562501755
+      },
+      "samples": {
+        "base": [1.851051625009859, 1.826072750001913, 1.799581125000259, 2.2574870829994325, 2.7160040419985307, 1.947554250000394],
+        "live": [1.3401266250002664, 1.3311357500060694, 1.3054977499996312, 1.3390205000032438, 1.3764467500004685, 1.3978578750102315]
+      },
+      "tokens": [26, 22, 26, 22],
+      "latency_reduction_pct": 29.47025268852671,
+      "sequences_and_scores_equal": true,
+      "cold_samples_seconds": {
+        "base": [1.8491925410053227, 2.0359009159874404],
+        "live": [1.3471221670042723, 1.3583531670010416]
+      },
+      "feature_sha256": "ebc8d817b815f348aed3811055ef5ecb76b323afec2b7b0e8ed5ea88899610eb",
+      "scores": [-0.07684795558452606, -0.055397726595401764, -0.07782451808452606, -0.06871449202299118],
+      "output_token_sha256_le_int32": [
+        "89ad3793c228d811c7535722c74314c73d9bb231cf3e0047bc7c748d100db641",
+        "5c4ef80eb3c640a19e5fc3b1eb019dd74c361d7a153bb328fce981b52d068e4d",
+        "89ad3793c228d811c7535722c74314c73d9bb231cf3e0047bc7c748d100db641",
+        "5c4ef80eb3c640a19e5fc3b1eb019dd74c361d7a153bb328fce981b52d068e4d"
+      ]
+    },
+    {
+      "case": "real-b1-beam1-decoder",
+      "medians": {
+        "base": 0.39187487500021234,
+        "live": 0.3843048330018064
+      },
+      "samples": {
+        "base": [0.39187487500021234, 0.4172582920000423, 0.38099033299658913],
+        "live": [0.38024941699404735, 0.4011604580009589, 0.3843048330018064]
+      },
+      "tokens": [26],
+      "latency_reduction_pct": 1.931749770485247,
+      "sequences_and_scores_equal": true,
+      "cold_samples_seconds": {
+        "base": [0.40258312500372995],
+        "live": [0.3785885830002371]
+      },
+      "feature_sha256": "76c5a977a53c4d8a4445a42e4a001e441ff26f8cf37a6b271dc9c0b3458fa5db",
+      "scores": [-0.07717880606651306],
+      "output_token_sha256_le_int32": [
+        "89ad3793c228d811c7535722c74314c73d9bb231cf3e0047bc7c748d100db641"
+      ]
+    },
+    {
+      "case": "real-b4-beam1-decoder",
+      "medians": {
+        "base": 1.0861365419987123,
+        "live": 1.0962218749918975
+      },
+      "samples": {
+        "base": [1.0788516250031535, 1.0861365419987123, 1.1047788330033654],
+        "live": [1.117010374990059, 1.0962218749918975, 1.0901578749908367]
+      },
+      "tokens": [26, 22, 26, 22],
+      "latency_reduction_pct": -0.9285511170286309,
+      "sequences_and_scores_equal": true,
+      "cold_samples_seconds": {
+        "base": [1.0830900830042083],
+        "live": [1.1023963329935214]
+      },
+      "feature_sha256": "ebc8d817b815f348aed3811055ef5ecb76b323afec2b7b0e8ed5ea88899610eb",
+      "scores": [-0.07687326520681381, -0.05519286170601845, -0.07749249041080475, -0.06877434998750687],
+      "output_token_sha256_le_int32": [
+        "89ad3793c228d811c7535722c74314c73d9bb231cf3e0047bc7c748d100db641",
+        "5c4ef80eb3c640a19e5fc3b1eb019dd74c361d7a153bb328fce981b52d068e4d",
+        "89ad3793c228d811c7535722c74314c73d9bb231cf3e0047bc7c748d100db641",
+        "5c4ef80eb3c640a19e5fc3b1eb019dd74c361d7a153bb328fce981b52d068e4d"
+      ]
+    },
+    {
+      "case": "real-b1-beam5-full",
+      "medians": {
+        "base": 1.0081507919967407,
+        "live": 0.8544680409977445
+      },
+      "samples": {
+        "base": [0.9901985420001438, 1.0882994159910595, 1.0081507919967407],
+        "live": [0.8550763340026606, 0.8533362909947755, 0.8544680409977445]
+      },
+      "tokens": [26],
+      "latency_reduction_pct": 15.244024229214014,
+      "sequences_and_scores_equal": true,
+      "cold_samples_seconds": {
+        "base": [1.0415132500056643],
+        "live": [0.8982114579994231]
+      },
+      "feature_sha256": "76c5a977a53c4d8a4445a42e4a001e441ff26f8cf37a6b271dc9c0b3458fa5db",
+      "scores": [-0.07707332074642181],
+      "output_token_sha256_le_int32": [
+        "89ad3793c228d811c7535722c74314c73d9bb231cf3e0047bc7c748d100db641"
+      ]
+    },
+    {
+      "case": "real-b4-beam5-full",
+      "medians": {
+        "base": 3.3080610829929356,
+        "live": 2.799125624995213
+      },
+      "samples": {
+        "base": [3.3080610829929356, 3.263276665995363, 3.31117220800661],
+        "live": [2.7998259169980884, 2.7941310000023805, 2.799125624995213]
+      },
+      "tokens": [26, 22, 26, 22],
+      "latency_reduction_pct": 15.38470557917474,
+      "sequences_and_scores_equal": true,
+      "cold_samples_seconds": {
+        "base": [3.2646325420064386],
+        "live": [2.767691042012302]
+      },
+      "feature_sha256": "ebc8d817b815f348aed3811055ef5ecb76b323afec2b7b0e8ed5ea88899610eb",
+      "scores": [-0.07684795558452606, -0.055397726595401764, -0.07782451808452606, -0.06871449202299118],
+      "output_token_sha256_le_int32": [
+        "89ad3793c228d811c7535722c74314c73d9bb231cf3e0047bc7c748d100db641",
+        "5c4ef80eb3c640a19e5fc3b1eb019dd74c361d7a153bb328fce981b52d068e4d",
+        "89ad3793c228d811c7535722c74314c73d9bb231cf3e0047bc7c748d100db641",
+        "5c4ef80eb3c640a19e5fc3b1eb019dd74c361d7a153bb328fce981b52d068e4d"
+      ]
+    }
+  ],
+  "kernel_benchmark": [
+    {
+      "name": "kv_gather_full_n32",
+      "average_ms": 0.313655,
+      "samples": 200
+    },
+    {
+      "name": "kv_gather_live_n32",
+      "average_ms": 0.00987,
+      "samples": 200
+    },
+    {
+      "name": "kv_gather_full_n64",
+      "average_ms": 0.30477,
+      "samples": 200
+    },
+    {
+      "name": "kv_gather_live_n64",
+      "average_ms": 0.01959,
+      "samples": 200
+    },
+    {
+      "name": "kv_gather_full_n128",
+      "average_ms": 0.304815,
+      "samples": 200
+    },
+    {
+      "name": "kv_gather_live_n128",
+      "average_ms": 0.03651,
+      "samples": 200
+    },
+    {
+      "name": "kv_gather_full_n384",
+      "average_ms": 0.31909,
+      "samples": 200
+    },
+    {
+      "name": "kv_gather_live_n384",
+      "average_ms": 0.139445,
+      "samples": 200
+    },
+    {
+      "name": "kv_gather_full_n512",
+      "average_ms": 0.311825,
+      "samples": 200
+    },
+    {
+      "name": "kv_gather_live_n512",
+      "average_ms": 0.213915,
+      "samples": 200
+    }
+  ],
+  "profile_scope": "Whole process: model load, one encode and two decoder requests (one warmup, one measured). Timings from these profiled requests are excluded from performance comparisons.",
+  "profiles": {
+    "base": {
+      "command_buffers_created": 6131,
+      "command_buffers_committed": 6131,
+      "compute_dispatches": 13949,
+      "blit_operations": 0,
+      "synchronizations": 57,
+      "gemms": 5312,
+      "gemvs": 144,
+      "cpu_fallbacks": 0,
+      "topk_gpu_calls": 54,
+      "topk_cpu_calls": 0,
+      "buffer_lookups": 56861,
+      "buffer_lookup_comparisons": 56861,
+      "allocations": 12382,
+      "allocated_bytes": 7022116888,
+      "copied_bytes": 972723152,
+      "gpu_time_ms": 1704.905
+    },
+    "live": {
+      "command_buffers_created": 4987,
+      "command_buffers_committed": 4987,
+      "compute_dispatches": 13949,
+      "blit_operations": 0,
+      "synchronizations": 57,
+      "gemms": 5312,
+      "gemvs": 144,
+      "cpu_fallbacks": 0,
+      "topk_gpu_calls": 54,
+      "topk_cpu_calls": 0,
+      "buffer_lookups": 56861,
+      "buffer_lookup_comparisons": 56861,
+      "allocations": 11186,
+      "allocated_bytes": 2319253528,
+      "copied_bytes": 972723152,
+      "gpu_time_ms": 1321.347
+    }
+  },
+  "limits": [
+    "M1 Whisper-small.en only; large-v3 measurements are cache-shape microbenchmarks, not whole-model inference.",
+    "Batch-four decoder samples vary between processes; retain the raw samples.",
+    "Cumulative allocation bytes are not peak unified memory.",
+    "Exact IDs and scores on these fixtures do not establish corpus WER."
+  ],
+  "library_sha256": {
+    "base": "d941ec9e3fb9fbd595139832a620086c7131e956fd1694187ad22ad92e912caf",
+    "live": "98a36c1d2692bb76a45d9bfbf8949a976b1f5af07436c79c3e43bb08be2d6d32"
+  },
+  "fixed_length_synthetic": {
+    "seed": 2163,
+    "feature_sha256": "5902b391d11552a1c95ffc45ec4cf6363e3950face2e5526aa15bd95ef9593c4",
+    "tokens": 64,
+    "beam": 5,
+    "warmups": 3,
+    "repeats": 5,
+    "samples_seconds": {
+      "base": [1.4857366670039482, 1.4815034580096835, 1.4940797080053017, 1.4862867089977954, 1.478042207992985],
+      "live": [1.1274858340038918, 1.1470254580053734, 1.2044427080109017, 1.127608249997138, 1.1396312079887139]
+    },
+    "medians": {
+      "base": 1.4857366670039482,
+      "live": 1.1396312079887139
+    },
+    "outputs_and_scores_identical": true
+  },
+  "runtime": {
+    "python": "3.11.8",
+    "numpy": "2.3.0",
+    "faster-whisper": "1.2.1"
+  }
+}

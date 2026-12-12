@@ -22,6 +22,11 @@ namespace ctranslate2 {
 
       virtual DecoderState initial_state(bool iterative_decoding = true) const = 0;
 
+      // Give context-dependent position encodings the complete initial prompt
+      // length before it is split for prefill. True means static-prefix caches
+      // cannot be reused independently of that length.
+      virtual bool set_sequence_length_hint(dim_t) { return false; }
+
       // Forwards one step.
       virtual void operator()(dim_t step,
                               const StorageView& ids,
@@ -43,7 +48,8 @@ namespace ctranslate2 {
       void update_state(DecoderState& state,
                         StorageView beam_indices,
                         const dim_t beam_size,
-                        const StorageView* alive_batches = nullptr) const;
+                        const StorageView* alive_batches = nullptr,
+                        dim_t cache_length = -1) const;
 
       // Replicate the decoder state beam_size times.
       void replicate_state(DecoderState& state, const dim_t beam_size) const;
@@ -80,11 +86,19 @@ namespace ctranslate2 {
         return const_cast<Decoder&>(*this).output_layer().output_type();
       }
 
+      // Logits can retain greater precision than decoder activations/caches.
+      virtual DataType logits_type() const { return output_type(); }
+
       dim_t output_size() const override {
         return const_cast<Decoder&>(*this).output_layer().output_size();
       }
 
     protected:
+      // cache_length counts valid self-attention positions, excluding reserved capacity.
+      virtual void gather_state(const std::string& name, StorageView& value,
+                                const StorageView& indices, dim_t cache_length,
+                                StorageView& scratch) const;
+
       // Returns the current batch size from the decoder state.
       virtual dim_t batch_size(const DecoderState& state) const;
       // Returns the output linear layer.
