@@ -28,6 +28,40 @@ namespace ctranslate2 {
         mps::record_profile_detail(detail.c_str());
       }
 
+      if (a.dtype() == DataType::FLOAT32 && b.dtype() == DataType::FLOAT16
+          && c.dtype() == DataType::FLOAT32 && !_trans_a && _trans_b
+          && !_a_is_packed && !_b_is_packed && _alpha == 1 && _beta == 0
+          && !a_shift_compensation
+          && (!bias || bias->dtype() == DataType::FLOAT16 || bias->dtype() == DataType::FLOAT32)
+          && (!residual || residual->dtype() == DataType::FLOAT32)) {
+        if (a.rank() < 2 || b.rank() != 2 || a.dim(-1) <= 0)
+          throw std::invalid_argument("Invalid mixed-precision Metal GEMM dimensions");
+        const dim_t k = a.dim(-1), n = b.dim(0), m = a.size() / k;
+        if (b.dim(1) != k || b.device() != Device::MPS
+            || (bias && bias->size() != n)
+            || (residual && residual->size() != m * n))
+          throw std::invalid_argument("Invalid mixed-precision Metal GEMM dimensions");
+        // Preserve in-place Dense calls before resizing or writing the output.
+        StorageView saved;
+        const StorageView* input = &a;
+        if (&a == &c || (!c.empty() && a.buffer() == c.buffer())) {
+          saved = a;
+          input = &saved;
+        }
+        Shape shape(a.shape());
+        shape.back() = n;
+        c.resize(std::move(shape));
+        const bool half_bias = bias && bias->dtype() == DataType::FLOAT16;
+        const bool float_bias = bias && !half_bias;
+        mps::dense_f16_fp32(input->data<float>(), b.data<float16_t>(),
+                             half_bias ? bias->data<float16_t>() : nullptr,
+                             residual && !float_bias ? residual->data<float>() : nullptr,
+                             c.data<float>(), m, n, k);
+        apply_bias_and_activation(c, half_bias ? nullptr : bias, _activation_type,
+                                    float_bias ? residual : nullptr);
+        return true;
+      }
+
       if (a.dtype() != DataType::FLOAT16
           || (bias && bias->dtype() != DataType::FLOAT16)
           || (residual && residual->dtype() != DataType::FLOAT16)

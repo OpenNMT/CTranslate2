@@ -20,6 +20,67 @@
 #  include "mps/utils.h"
 #endif
 
+#ifdef CT2_WITH_MPS
+TEST(MPSPrimitiveTest, HalfWeightGemmRetainsFloatActivationsAndResults) {
+  for (dim_t rows : {1, 7, 9, 33})
+    for (dim_t depth : {13, 640, 2048})
+      for (bool bias : {false, true})
+        for (bool residual : {false, true}) {
+          SCOPED_TRACE(::testing::Message() << rows << ' ' << depth << ' '
+                                            << bias << ' ' << residual);
+          constexpr dim_t columns = 65;
+          StorageView input({rows, depth}), weight({columns, depth}, DataType::FLOAT16),
+            b({columns}, DataType::FLOAT16), r({rows, columns}), expected({rows, columns});
+          for (dim_t i = 0; i < input.size(); ++i)
+            input.data<float>()[i] = .21739f * std::sin(float(i) * .17f);
+          for (dim_t i = 0; i < weight.size(); ++i)
+            weight.data<float16_t>()[i] = float16_t(.031f * std::cos(float(i) * .13f));
+          for (dim_t i = 0; i < columns; ++i)
+            b.data<float16_t>()[i] = float16_t(float(i) * .003f);
+          for (dim_t i = 0; i < r.size(); ++i)
+            r.data<float>()[i] = std::sin(float(i) * .23f);
+          for (dim_t m = 0; m < rows; ++m)
+            for (dim_t n = 0; n < columns; ++n) {
+              double sum = 0;
+              for (dim_t k = 0; k < depth; ++k)
+                sum += double(input.data<float>()[m*depth+k])
+                  * float(weight.data<float16_t>()[n*depth+k]);
+              if (bias) sum += float(b.data<float16_t>()[n]);
+              if (residual) sum += r.data<float>()[m*columns+n];
+              expected.data<float>()[m*columns+n] = sum;
+            }
+          auto x = input.to(Device::MPS), w = weight.to(Device::MPS),
+            gb = b.to(Device::MPS), gr = r.to(Device::MPS);
+          StorageView output({rows, columns}, std::numeric_limits<float>::quiet_NaN(),
+                              Device::MPS);
+          ops::Gemm(1, 0, false, true)(x, w, output, nullptr,
+                                       bias ? &gb : nullptr,
+                                       residual ? &gr : nullptr);
+          expect_storage_eq(output, expected, 1e-5f);
+        }
+  StorageView input({1, 1}, 1.0001f, Device::MPS),
+    weight({1, 1}, std::vector<float16_t>{float16_t(1)}, Device::MPS),
+    output({1, 1}, DataType::FLOAT32, Device::MPS);
+  ops::Gemm(1, 0, false, true)(input, weight, output);
+  expect_storage_eq(output, StorageView({1, 1}, 1.0001f), 1e-7f);
+}
+
+TEST(MPSPrimitiveTest, HalfWeightGemmFloatBiasResidualActivationAndInPlace) {
+  const StorageView input({1, 3}, std::vector<float>{1.0001f, -2.f, 3.f});
+  const StorageView weight = StorageView({2, 3}, std::vector<float>{1, 0, 1, 0, 1, 0}).to_float16();
+  const StorageView bias({2}, std::vector<float>{.25f, -.5f});
+  const StorageView residual({1, 2}, std::vector<float>{.125f, -.25f});
+  const ops::ActivationType relu = ops::ActivationType::ReLU;
+  const ops::Gemm gemm(1, 0, false, true, false, false, &relu);
+  StorageView expected;
+  gemm(input, weight.to_float32(), expected, nullptr, &bias, &residual);
+  auto output = input.to(Device::MPS);
+  auto w = weight.to(Device::MPS), b = bias.to(Device::MPS), r = residual.to(Device::MPS);
+  gemm(output, w, output, nullptr, &b, &r);
+  expect_storage_eq(output, expected, 1e-6f);
+}
+#endif
+
 TEST(OpTest, Transpose1D) {
   StorageView x({4}, std::vector<float>{1, 2, 3, 4});
   StorageView y;
