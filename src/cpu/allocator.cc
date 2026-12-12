@@ -1,4 +1,5 @@
 #include "ctranslate2/allocator.h"
+#include "cpu/allocator.h"
 
 #ifdef _WIN32
 #  include <malloc.h>
@@ -6,12 +7,26 @@
 #  include <cstdlib>
 #endif
 
+#include <new>
+
+#include "env.h"
+
 #ifdef CT2_WITH_MKL
 #  include <mkl.h>
 #endif
 
 namespace ctranslate2 {
   namespace cpu {
+
+    static thread_local unsigned cache_on_free_disable_depth = 0;
+
+    ScopedDisableCacheOnFree::ScopedDisableCacheOnFree() {
+      ++cache_on_free_disable_depth;
+    }
+
+    ScopedDisableCacheOnFree::~ScopedDisableCacheOnFree() {
+      --cache_on_free_disable_depth;
+    }
 
     class AlignedAllocator : public Allocator {
     public:
@@ -29,7 +44,7 @@ namespace ctranslate2 {
           ptr = nullptr;
 #endif
         if (!ptr)
-          throw std::runtime_error("aligned_alloc: failed to allocate memory");
+          throw std::bad_alloc();
         return ptr;
       }
 
@@ -56,7 +71,7 @@ namespace ctranslate2 {
       void* allocate(size_t size, int) override {
         void* ptr = mkl_malloc(size, _alignment);
         if (!ptr)
-          throw std::runtime_error("mkl_malloc: failed to allocate memory");
+          throw std::bad_alloc();
         return ptr;
       }
 
@@ -73,16 +88,89 @@ namespace ctranslate2 {
     };
 #endif
 
+    CachingAllocator::CachingAllocator(Allocator& base, size_t max_cached_bytes)
+      : _base(base)
+      , _max_cached_bytes(max_cached_bytes)
+    {
+    }
+
+    void* CachingAllocator::allocate(size_t size, int device_index) {
+      size += header_size;
+      if (size >= min_cached_size) {
+        // Round up to 4 sizes per power of 2 so that growing tensors can reuse blocks.
+        size_t step = 1;
+        while (step * 8 <= size)
+          step *= 2;
+        size = (size + step - 1) / step * step;
+      }
+
+      void* block = nullptr;
+      if (size >= min_cached_size) {
+        std::lock_guard<std::mutex> lock(_mutex);
+        const auto it = _free_blocks.find(size);
+        if (it != _free_blocks.end() && !it->second.empty()) {
+          block = it->second.back();
+          it->second.pop_back();
+          _cached_bytes -= size;
+        }
+      }
+      if (!block) {
+        try {
+          block = _base.allocate(size, device_index);
+        } catch (const std::bad_alloc&) {
+          clear_cache();
+          block = _base.allocate(size, device_index);
+        }
+      }
+
+      *static_cast<size_t*>(block) = size;
+      return static_cast<char*>(block) + header_size;
+    }
+
+    void CachingAllocator::free(void* ptr, int device_index) {
+      void* block = static_cast<char*>(ptr) - header_size;
+      const size_t size = *static_cast<size_t*>(block);
+      if (size >= min_cached_size && cache_on_free_disable_depth == 0) {
+        std::lock_guard<std::mutex> lock(_mutex);
+        if (_cached_bytes + size <= _max_cached_bytes) {
+          try {
+            _free_blocks[size].push_back(block);
+            _cached_bytes += size;
+            return;
+          } catch (const std::bad_alloc&) {
+            // If the free list cannot grow, release the block to the base allocator below.
+          }
+        }
+      }
+      _base.free(block, device_index);
+    }
+
+    void CachingAllocator::clear_cache() {
+      {
+        std::lock_guard<std::mutex> lock(_mutex);
+        for (auto& pair : _free_blocks)
+          for (void* block : pair.second)
+            _base.free(block, -1);
+        _free_blocks.clear();
+        _cached_bytes = 0;
+      }
+      _base.clear_cache();
+    }
+
   }
 
   template<>
   Allocator& get_allocator<Device::CPU>() {
     constexpr size_t alignment = 64;
 #ifdef CT2_WITH_MKL
-    static cpu::MklAllocator allocator(alignment);
+    static cpu::MklAllocator base_allocator(alignment);
 #else
-    static cpu::AlignedAllocator allocator(alignment);
+    static cpu::AlignedAllocator base_allocator(alignment);
 #endif
+    static const int cache_mb = read_int_from_env("CT2_CPU_ALLOCATOR_CACHE_MB", 0);
+    if (cache_mb <= 0)
+      return base_allocator;
+    static cpu::CachingAllocator allocator(base_allocator, static_cast<size_t>(cache_mb) << 20);
     return allocator;
   }
 
