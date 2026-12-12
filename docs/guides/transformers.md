@@ -31,6 +31,7 @@ CTranslate2 supports selected models from Hugging Face's [Transformers](https://
 * T5Gemma
 * T5Gemma2
 * UMT5
+* Wav2Vec2 (CTC models with a layer-norm feature extractor, see below)
 * Whisper
 * XLM-RoBERTa
 
@@ -782,6 +783,46 @@ CTranslate2 output matches Hugging Face for the same inputs in either case.
 ```{attention}
 On GPU, large T5-family models can overflow the float16 dynamic range. Use
 `compute_type="float32"` if the output degrades.
+```
+
+
+## Wav2Vec2
+
+[Wav2Vec2](https://huggingface.co/docs/transformers/model_doc/wav2vec2) is a speech recognition model (CTC) published by Meta.
+
+```{important}
+Only checkpoints with `feat_extract_norm="layer"`, `do_stable_layer_norm=True` and `conv_bias=True` can be converted,
+for example `facebook/wav2vec2-large-960h-lv60-self`. Checkpoints with a group-norm feature extractor, such as
+`facebook/wav2vec2-base-960h`, and Wav2Vec2-Conformer models are not supported.
+```
+
+```bash
+ct2-transformers-converter --model facebook/wav2vec2-large-960h-lv60-self --output_dir wav2vec2-ct2
+```
+
+The model takes the raw waveform with the shape `(batch, 1, time)` and returns the CTC logits:
+
+```python
+import ctranslate2
+import librosa
+import numpy as np
+import transformers
+
+audio, _ = librosa.load("audio.wav", sr=16000, mono=True)
+
+processor = transformers.AutoProcessor.from_pretrained("facebook/wav2vec2-large-960h-lv60-self")
+inputs = processor(audio, sampling_rate=16000, return_tensors="np")
+features = ctranslate2.StorageView.from_array(inputs.input_values[:, None, :])
+
+model = ctranslate2.models.Wav2Vec2("wav2vec2-ct2")
+logits = model.encode(features)
+
+# On GPU, copy the output to the CPU before using NumPy.
+if logits.device != "cpu":
+    logits = logits.to_device(ctranslate2.Device.cpu)
+
+predicted_ids = np.array(logits).argmax(axis=-1)
+print(processor.batch_decode(predicted_ids)[0])
 ```
 
 
