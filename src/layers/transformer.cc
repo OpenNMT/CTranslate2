@@ -1,6 +1,11 @@
 #include "ctranslate2/layers/transformer.h"
 
+#include <algorithm>
 #include <cmath>
+
+#ifdef CT2_WITH_MPS
+#  include "mps/kernels.h"
+#endif
 
 namespace ctranslate2 {
   namespace layers {
@@ -599,6 +604,11 @@ namespace ctranslate2 {
                   model.get_enum_value<ops::ActivationType>(scope + "/activation"),
                   _use_flash_attention,
                   _alibi.get()))
+      , _mps_compact_cache(_device == Device::MPS
+                          && std::all_of(_layers.begin(), _layers.end(), [](const auto& layer) {
+                            return dynamic_cast<const FlashMultiHeadAttention*>(
+                              &layer->get_self_attention()) != nullptr;
+                          }))
       , _position_encoder(_layers.front()->get_self_attention().has_positional_embeddings()
                           ? nullptr
                           : build_position_encoder(model, scope + "/position_encodings", _embeddings))
@@ -655,6 +665,24 @@ namespace ctranslate2 {
     bool TransformerDecoder::replicate_state(const std::string& name) const {
       // No need to replicate projected memory keys and values as they are the same for each beam.
       return !_with_encoder_attention || !starts_with(name, "memory");
+    }
+
+    void TransformerDecoder::gather_state(const std::string& name, StorageView& value,
+                                          const StorageView& indices, dim_t cache_length,
+                                          StorageView& scratch) const {
+#ifdef CT2_WITH_MPS
+      if (_mps_compact_cache && cache_length > 0
+          && (starts_with(name, "self_keys_") || starts_with(name, "self_values_"))) {
+        if (scratch.device() != value.device() || scratch.dtype() != value.dtype())
+          scratch = StorageView(value.dtype(), value.device());
+        mps::gather_compact_kv(value, indices, cache_length, scratch);
+        // Move assignment swaps buffers, allowing the next layer to reuse the
+        // old cache allocation. Source and destination must remain distinct.
+        value = std::move(scratch);
+        return;
+      }
+#endif
+      Decoder::gather_state(name, value, indices, cache_length, scratch);
     }
 
     void TransformerDecoder::set_alignment_heads(const dim_t layer,

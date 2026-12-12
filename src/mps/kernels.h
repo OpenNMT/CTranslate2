@@ -6,6 +6,7 @@
 #include <stdexcept>
 
 namespace ctranslate2 {
+  class StorageView;
   namespace mps {
 
     enum class UnaryOp {
@@ -347,6 +348,10 @@ namespace ctranslate2 {
                          dim_t depth,
                          float scale,
                          dim_t interleaved_num_heads = 0);
+
+    // Reorder live positions only, retaining the [B,capacity,Hkv,D] layout.
+    void gather_compact_kv(const StorageView& input, const StorageView& indices,
+                           dim_t valid, StorageView& output);
 
     // Compact cache layout [B,capacity,Hkv,D]. Copy old valid rows only on
     // growth; ordinary decoding writes the new rows in place.

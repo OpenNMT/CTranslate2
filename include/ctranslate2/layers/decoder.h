@@ -48,7 +48,8 @@ namespace ctranslate2 {
       void update_state(DecoderState& state,
                         StorageView beam_indices,
                         const dim_t beam_size,
-                        const StorageView* alive_batches = nullptr) const;
+                        const StorageView* alive_batches = nullptr,
+                        dim_t cache_length = -1) const;
 
       // Replicate the decoder state beam_size times.
       void replicate_state(DecoderState& state, const dim_t beam_size) const;
@@ -93,6 +94,11 @@ namespace ctranslate2 {
       }
 
     protected:
+      // cache_length counts valid self-attention positions, excluding reserved capacity.
+      virtual void gather_state(const std::string& name, StorageView& value,
+                                const StorageView& indices, dim_t cache_length,
+                                StorageView& scratch) const;
+
       // Returns the current batch size from the decoder state.
       virtual dim_t batch_size(const DecoderState& state) const;
       // Returns the output linear layer.

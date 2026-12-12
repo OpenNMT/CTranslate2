@@ -95,6 +95,92 @@ namespace {
   }
 } // namespace
 
+TEST(MPSBackendTest, CompactKvGatherPreservesLiveRowsAndCapacityTails) {
+  for (const auto dtype : {DataType::FLOAT16, DataType::BFLOAT16, DataType::INT8})
+    for (const dim_t depth : {3, 64})
+      for (const dim_t valid : {1, 7, 511, 512, 513, 2049}) {
+        const dim_t capacity = ((valid + 511) / 512) * 512;
+        const Shape shape{3, capacity, 2, depth};
+        std::vector<float> values(3 * capacity * 2 * depth);
+        for (size_t i = 0; i < values.size(); ++i)
+          values[i] = float(int(i % 127) - 63);
+        auto make_tensor = [dtype](const Shape& shape, const std::vector<float>& values) {
+          if (dtype == DataType::INT8)
+            return StorageView(shape, std::vector<int8_t>(values.begin(), values.end()));
+          return StorageView(shape, values).to(dtype);
+        };
+        auto source = make_tensor(shape, values);
+        auto input = source.to(Device::MPS);
+        for (const auto& ids : {std::vector<int32_t>{2, 0, 2, 1, 0},
+                               std::vector<int32_t>{1}, std::vector<int32_t>{}}) {
+          SCOPED_TRACE(::testing::Message() << dtype_name(dtype) << " depth=" << depth
+                       << " valid=" << valid << " rows=" << ids.size());
+          Shape target_shape = shape;
+          target_shape[0] = ids.size();
+          StorageView expected = make_tensor(
+            target_shape, std::vector<float>(ids.size() * source.stride(0), -97.f));
+          const size_t stride = source.stride(0) * source.item_size();
+          const size_t live = valid * source.stride(1) * source.item_size();
+          for (size_t row = 0; row < ids.size(); ++row)
+            std::memcpy(static_cast<char*>(expected.buffer()) + row * stride,
+                        static_cast<const char*>(source.buffer()) + ids[row] * stride, live);
+          auto output = make_tensor(
+            target_shape, std::vector<float>(ids.size() * source.stride(0), -97.f)).to(Device::MPS);
+          const auto* buffer = output.buffer();
+          StorageView indices({dim_t(ids.size())}, ids, Device::MPS);
+          mps::gather_compact_kv(input, indices, valid, output);
+          EXPECT_EQ(output.buffer(), buffer);
+          expect_storage_eq(output, expected);
+        }
+      }
+}
+
+TEST(MPSBackendTest, CompactKvGatherThenAppendAcrossGrowthBoundary) {
+  constexpr dim_t length = 511, heads = 4, kvheads = 2, depth = 8;
+  for (const auto dtype : {DataType::FLOAT16, DataType::BFLOAT16}) {
+    const auto q = signal({2, length, heads, depth}, dtype, .13f);
+    const auto k = signal({2, length, kvheads, depth}, dtype, .07f);
+    const auto v = signal(k.shape(), dtype, .19f);
+    StorageView ck(dtype, Device::MPS), cv(dtype, Device::MPS), output(dtype, Device::MPS);
+    mps::flash_attention(q.to(Device::MPS), k.to(Device::MPS), v.to(Device::MPS),
+                         nullptr, output, &ck, &cv, nullptr, true,
+                         1.f / std::sqrt(float(depth)), 0, 0, true, false);
+    const StorageView indices({3}, std::vector<int32_t>{1, 1, 0}, Device::MPS);
+    StorageView scratch(dtype, Device::MPS);
+    mps::gather_compact_kv(ck, indices, length, scratch);
+    ck = std::move(scratch);
+    mps::gather_compact_kv(cv, indices, length, scratch);
+    cv = std::move(scratch);
+    auto next_q = signal({3, 2, heads, depth}, dtype, .11f);
+    auto next_k = signal({3, 2, kvheads, depth}, dtype, .17f);
+    auto next_v = signal(next_k.shape(), dtype, .23f);
+    mps::flash_attention(next_q.to(Device::MPS), next_k.to(Device::MPS),
+                         next_v.to(Device::MPS), nullptr, output, &ck, &cv,
+                         nullptr, true, 1.f / std::sqrt(float(depth)), length,
+                         0, true, false);
+    EXPECT_EQ(ck.dim(1), 1024);
+    StorageView old_k(dtype), old_v(dtype), all_k(dtype), all_v(dtype);
+    ops::Gather()(k, indices.to(Device::CPU), old_k);
+    ops::Gather()(v, indices.to(Device::CPU), old_v);
+    ops::Concat(1)({&old_k, &next_k}, all_k);
+    ops::Concat(1)({&old_v, &next_v}, all_v);
+    expect_storage_eq(output.to_float32(),
+                      reference_attention(next_q, all_k, all_v, length + 2, length, 0),
+                      dtype == DataType::FLOAT16 ? .003f : .03f);
+  }
+}
+
+TEST(MPSBackendTest, CompactKvGatherRejectsInvalidLayoutAndAliasing) {
+  auto input = StorageView({2, 8, 1, 4}, 1.f).to_float16().to(Device::MPS);
+  StorageView output(DataType::FLOAT16, Device::MPS);
+  const StorageView indices({2}, std::vector<int32_t>{1, 0}, Device::MPS);
+  EXPECT_THROW(mps::gather_compact_kv(input, indices, 9, output), std::invalid_argument);
+  EXPECT_THROW(mps::gather_compact_kv(input, indices, 0, output), std::invalid_argument);
+  EXPECT_THROW(mps::gather_compact_kv(input, indices, 3, input), std::invalid_argument);
+  EXPECT_THROW(mps::gather_compact_kv(input, indices.to(Device::CPU), 3, output),
+               std::invalid_argument);
+}
+
 TEST(MPSBackendTest, WindowAttentionAdapterMatchesReferenceAndFallbacks) {
   for (auto dtype : {DataType::FLOAT32, DataType::FLOAT16, DataType::BFLOAT16})
     for (dim_t depth : {13, 80, 256, 257})

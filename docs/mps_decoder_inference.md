@@ -30,7 +30,10 @@ results = generator.generate_batch([prompt_tokens], max_length=32)
 `flash_attention=True` selects compact `[batch, capacity, kv_heads, depth]`
 caches, retaining GQA/MQA KV heads without replication. Capacity grows in
 512-token blocks. Decode appends in place; growth copies only valid rows and
-beam reordering uses GPU gather. Cache storage defaults to FP16 for FP16 models,
+beam reordering gathers only valid positions, preserving reserved capacity.
+The gather uses 16-byte copies where aligned and shares one scratch allocation
+across layer caches. CPU, CUDA and noncompact caches retain the ordinary gather.
+Cache storage defaults to FP16 for FP16 models,
 including models with INT4 weights. Gemma2 uses a higher-precision activation
 path; its explicit FP16 cache option is described below. Quantized cache formats are optional and
 experimental; see below.
@@ -62,7 +65,9 @@ tensor parallelism, must use `flash_attention=False`; unsupported combinations
 raise an error rather than silently changing model semantics.
 
 The shared standard-layout incremental attention hook also serves Whisper and
-Marian self-attention. Their encoder/prefill path remains unchanged. Shared-KV
+Marian self-attention. The cache-reordering optimization applies to compact
+Metal caches, including Whisper with `flash_attention=True`; it does not change
+the encoder. Shared-KV
 cross-attention is opt-in with `CT2_MPS_USE_FLASH_CROSS_ATTENTION=1`: the tested
 Whisper workload was slower with this path, so it is not enabled by default.
 Whole-model BF16 qualification remains outstanding.

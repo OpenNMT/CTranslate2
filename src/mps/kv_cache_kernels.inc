@@ -1,4 +1,53 @@
 // Included in ctranslate2::mps. Packing, growth and unpacking stay on the GPU.
+void gather_compact_kv(const StorageView& input, const StorageView& indices,
+                       dim_t valid, StorageView& output) {
+  StreamGuard guard;
+  if (input.device() != Device::MPS || indices.device() != Device::MPS
+      || output.device() != Device::MPS || input.dtype() != output.dtype()
+      || indices.dtype() != DataType::INT32 || indices.rank() != 1
+      || input.rank() != 4 || input.empty() || valid <= 0 || valid > input.dim(1)
+      || !fits_u32(input.dim(0)) || !fits_u32(indices.size())
+      || input.buffer() == output.buffer())
+    throw std::invalid_argument("invalid MPS compact KV cache gather");
+  auto shape = input.shape();
+  shape[0] = indices.size();
+  output.resize(std::move(shape));
+  if (indices.empty())
+    return;
+
+  const size_t row_bytes = size_t(input.stride(1)) * input.item_size();
+  const size_t live_bytes = size_t(valid) * row_bytes;
+  const size_t stride_bytes = size_t(input.dim(1)) * row_bytes;
+  const bool vectorized = live_bytes % 16 == 0 && stride_bytes % 16 == 0
+                          && uintptr_t(input.buffer()) % 16 == 0
+                          && uintptr_t(output.buffer()) % 16 == 0;
+  const size_t unit = vectorized ? 16 : 1;
+  struct Args { uint64_t live, stride; uint32_t batch; };
+  const Args args{live_bytes / unit, stride_bytes / unit, uint32_t(input.dim(0))};
+  const char* name = vectorized ? "gather_cache_vec4" : "gather_cache_bytes";
+  auto state = pipeline(name);
+  auto encoder = (__bridge id<MTLComputeCommandEncoder>)compute_encoder();
+  [encoder setComputePipelineState:state];
+  set_buffer(encoder, input.buffer(), input.size() * input.item_size(), 0);
+  set_buffer(encoder, indices.buffer(), indices.size() * sizeof(int32_t), 1);
+  set_buffer(encoder, output.buffer(), output.size() * output.item_size(), 2);
+  [encoder setBytes:&args length:sizeof(args) atIndex:3];
+  const NSUInteger width = std::max<NSUInteger>(1, state.threadExecutionWidth);
+  const NSUInteger threads = std::min<NSUInteger>(
+    state.maxTotalThreadsPerThreadgroup,
+    std::min<NSUInteger>(256, ((args.live + width - 1) / width) * width));
+  [encoder dispatchThreadgroups:MTLSizeMake(indices.size(), 1, 1)
+          threadsPerThreadgroup:MTLSizeMake(threads, 1, 1)];
+  [encoder memoryBarrierWithScope:MTLBarrierScopeBuffers];
+  record_compute_dispatch(name);
+  if (profile_enabled()) {
+    const auto detail = "gather_cache live_bytes=" + std::to_string(live_bytes)
+                        + " capacity_bytes=" + std::to_string(stride_bytes)
+                        + " indices=" + std::to_string(indices.size());
+    record_profile_detail(detail.c_str());
+  }
+}
+
 void append_quantized_kv(const void* keys, const void* values,
                          const void* old_keys, const void* old_values,
                          void* cached_keys, void* cached_values, dim_t batch,

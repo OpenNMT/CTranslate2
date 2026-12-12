@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "mps/kernels.h"
+#include "ctranslate2/storage_view.h"
 #include "ctranslate2/profiler.h"
 #include "mps/utils.h"
 #include "ctranslate2/random.h"

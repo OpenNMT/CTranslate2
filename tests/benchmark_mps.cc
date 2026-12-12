@@ -332,6 +332,24 @@ void benchmark_concat() {
                samples);
 }
 
+void benchmark_kv_gather() {
+  const size_t samples = samples_from_env(200);
+  // Whisper large-v3 self-attention cache, batch 1, beam 5.
+  StorageView input({5, 512, 20, 64}, float16_t(.125f), Device::MPS);
+  StorageView indices({5}, std::vector<int32_t>{4, 1, 1, 0, 3}, Device::MPS);
+  StorageView output(input.shape(), DataType::FLOAT16, Device::MPS);
+  for (const dim_t valid : {32, 64, 128, 384, 512}) {
+    const auto suffix = "_n" + std::to_string(valid);
+    print_result("kv_gather_full" + suffix,
+                 benchmark([&]() { ops::Gather()(input, indices, output); }, samples),
+                 samples);
+    print_result("kv_gather_live" + suffix,
+                 benchmark([&]() { mps::gather_compact_kv(input, indices, valid, output); },
+                           samples),
+                 samples);
+  }
+}
+
 }  // namespace
 
 int main(int argc, char* argv[]) {
@@ -366,5 +384,7 @@ int main(int argc, char* argv[]) {
   }
   if (requested == "all" || requested == "concat")
     benchmark_concat();
+  if (requested == "all" || requested == "kv-gather")
+    benchmark_kv_gather();
   return 0;
 }

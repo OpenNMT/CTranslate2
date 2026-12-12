@@ -1,6 +1,26 @@
 // Group-32 symmetric KV quantization. Scales and packed codes share each row,
 // so ordinary GPU gather/reordering preserves the entire cache representation.
 R"METAL(
+struct GatherCacheArgs { ulong live, stride; uint batch; };
+
+#define GATHER_CACHE_KERNEL(NAME, TYPE)                                              \
+kernel void NAME(device const TYPE* input [[buffer(0)]],                            \
+                 device const int* indices [[buffer(1)]],                           \
+                 device TYPE* output [[buffer(2)]],                                 \
+                 constant GatherCacheArgs& a [[buffer(3)]],                          \
+                 uint row [[threadgroup_position_in_grid]],                         \
+                 uint tid [[thread_index_in_threadgroup]],                          \
+                 uint nt [[threads_per_threadgroup]]) {                             \
+  const int index = indices[row];                                                   \
+  if (index < 0 || uint(index) >= a.batch) return;                                    \
+  const ulong source = ulong(index) * a.stride, target = ulong(row) * a.stride;       \
+  for (ulong i = tid; i < a.live; i += nt) output[target+i] = input[source+i];         \
+}
+
+GATHER_CACHE_KERNEL(gather_cache_vec4, uint4)
+GATHER_CACHE_KERNEL(gather_cache_bytes, uchar)
+#undef GATHER_CACHE_KERNEL
+
 inline uint packed_kv_width(uint depth, uint bits) {
   return ((depth+31)/32)*(4+4*bits);
 }

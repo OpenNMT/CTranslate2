@@ -731,7 +731,8 @@ namespace ctranslate2 {
 
       if (gather_indices.device() != device)
         gather_indices = gather_indices.to(device);
-      decoder.update_state(state, gather_indices, _beam_size, keep_batches.get());
+      decoder.update_state(state, gather_indices, _beam_size, keep_batches.get(),
+                           start_step + step + 1);
 
       topk_ids.reshape({next_batch_size * _beam_size});
       topk_scores.reshape({next_batch_size * _beam_size});

@@ -122,13 +122,111 @@ See [original protocol and hashes](mps_decoder_inference.md#long-context-ab-meas
 
 ## Whisper and Marian self-attention
 
+### Whisper beam-cache reordering
+
+The December 12 check compares valid-prefix beam gathering with commit
+`42c90f7d`, including the previously merged Whisper encoder optimization.
+The model is `Systran/faster-whisper-small.en`, revision
+`d1d751a5f8271d482d14ca55d9e2deeebbae577f`, with FP16 weights/cache,
+`flash_attention=True`, two CPU threads and one worker on the M1 described above.
+The JFK and Quilter test clips are padded to 30 seconds. Batch four alternates
+the clips with small leading offsets and returns 26/22/26/22 tokens; batch one
+returns 26 tokens. Prompts, sampling settings and maximum lengths are identical.
+
+| Workload | Previous, s | Valid-prefix gather, s | Lower latency |
+|---|---:|---:|---:|
+| Beam 5 decoder, batch 1 | 0.6427 | 0.5064 | 21.2% |
+| Beam 5 decoder, batch 4 | 1.8993 | 1.3396 | 29.5% |
+| Beam 5 complete request, batch 1 | 1.0082 | 0.8545 | 15.2% |
+| Beam 5 complete request, batch 4 | 3.3081 | 2.7991 | 15.4% |
+
+Decoder figures pool six warm samples per build from sequential old/new/new/old
+processes, each with two warmups. Complete requests have three warm samples per
+build after two warmups. Batch-four decoder timings are noisier: the two old
+process medians range from 1.826 to 2.257 seconds, versus 1.331 to 1.376 seconds
+for the new path. Greedy controls vary by +1.9% and -0.9% at batches one and
+four, respectively. These controls do not establish a greedy speedup.
+
+All sequences and scores match across builds, including cold requests and
+repeats. A separate seeded-noise check with exactly 64 generated tokens gives
+1.4857 versus 1.1396 seconds for beam-five decoding, with identical IDs and
+scores. This artificial input measures fixed work; quality checks use the
+speech fixtures. No corpus WER result is claimed.
+
+Validation passes 648 native CPU/Metal tests (28 skips), 375 CPU-only tests
+(16 skips), and 194 focused Python tests with Transformers 5.24.0. The same
+Python selection on 4.57.6 passes 149 tests and skips 45 T5Gemma2 cases. The
+new download-free Whisper cases run in MPS CI. CUDA and Windows execution
+remain CI checks.
+
+A separate profiled process covers model loading, one encode and two decoder
+requests. Cumulative requested allocation bytes fall from 7,022,116,888 to
+2,319,253,528; command-buffer commits fall from 6,131 to 4,987. Both builds
+record 13,949 compute dispatches, 57 synchronizations and zero CPU fallbacks.
+These allocation counters measure cumulative requests, not peak unified memory.
+
+The new gather copies only live KV positions, retains the 512-position growth
+policy, uses 16-byte copies where aligned, and reuses one scratch buffer across
+layers. The exact large-v3 cache-shape microbenchmark (beam 5, 20 heads, depth
+64) measures 0.3048 versus 0.0196 ms at 64 live positions. At all 512 positions
+it measures 0.3118 versus 0.2139 ms. These kernel figures do not predict the
+whole-model speedup; large-v3 itself was not benchmarked on this M1.
+
+The diagnosis and capacity experiment came from
+[Eric Eaglstun's review](https://github.com/OpenNMT/CTranslate2/pull/2163#issuecomment-7402134871).
+The code change credits him as a co-author. Measurements and library hashes are
+in [the recorded results](../tools/benchmark/results/whisper-live-kv-m1.json).
+Use [whisper_decode.py](../tools/benchmark/whisper_decode.py) to compare builds
+in separate processes with saved identical features. `--mode decoder` encodes
+once and measures generation from synchronized GPU encoder output;
+`--mode full` measures complete requests. `--max-length 128` with EOT suppressed
+generates 64 tokens under Whisper's generation limit. The native
+`benchmark_mps kv-gather` command reproduces the cache-shape comparison.
+
+Prepare the real-audio features from the repository root with the recorded
+faster-whisper version:
+
+```python
+from pathlib import Path
+import numpy as np
+from faster_whisper.feature_extractor import FeatureExtractor
+
+clips = [np.load(Path("tests/data/audio") / name)
+         for name in ("jfk.npy", "mr_quilter.npy")]
+extract = FeatureExtractor()
+features = []
+for i in range(4):
+    audio = np.pad(clips[i % 2], (i * 127, 0))
+    audio = np.pad(audio, (0, 480000 - len(audio)))
+    features.append(extract(audio)[:, :3000])
+np.save("whisper-features.npy", np.ascontiguousarray(features, dtype=np.float32))
+```
+
+For each build, run the following in a fresh process with `DYLD_LIBRARY_PATH`
+pointing to that build's library directory and a matching Python extension:
+
+```bash
+python tools/benchmark/whisper_decode.py --model "$MODEL" --features whisper-features.npy \
+  --prompt-ids 50257 50362 --threads 2 --flash-attention --batch-size 1 --beam-size 5 \
+  --max-length 256 --mode decoder --warmups 2 --repeats 3 --output whisper-decoder.json
+```
+
+Use batch size four for the batched workload and `--mode full` for complete
+requests. For the fixed-work noise check, omit `--features`, use batch one,
+`--max-length 128 --suppress-tokens 50256 --warmups 3 --repeats 5`. The prompt
+and EOT IDs above belong to this exact small.en checkpoint. Other Whisper
+checkpoints need their own IDs.
+
+### Earlier self-attention measurements
+
 Earlier exploratory A/B runs used local checkpoints, one first request and
 three warm repeats, four CPU threads and one worker. Whisper uses FP16,
 Pashto audio, beam 5, temperature 0, no VAD and no previous-text conditioning.
 Warm median transcription time is 6.8817 seconds with the new flash hook
 disabled versus 6.5291 seconds for self-attention only, a 5.1% latency decrease.
 All token hashes match. Enabling shared-KV cross-attention instead measured
-8.4672 seconds, so that path remains opt-in. Encoder prefill is unchanged.
+8.4672 seconds, so that path remains opt-in. These early comparisons did not
+change encoder prefill.
 
 Marian uses FP16, at most 32 output tokens and these input/beam/batch settings:
 

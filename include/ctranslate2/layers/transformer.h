@@ -214,6 +214,10 @@ namespace ctranslate2 {
       }
 
     protected:
+      void gather_state(const std::string& name, StorageView& value,
+                        const StorageView& indices, dim_t cache_length,
+                        StorageView& scratch) const override;
+
       Dense& output_layer() override {
         return _proj;
       }
@@ -239,6 +243,7 @@ namespace ctranslate2 {
       const std::unique_ptr<Alibi> _alibi;
       const bool _use_flash_attention;
       const std::vector<std::unique_ptr<const TransformerDecoderLayer>> _layers;
+      const bool _mps_compact_cache;
       const std::unique_ptr<PositionEncoder> _position_encoder;
       const bool _with_encoder_attention;
       std::vector<std::vector<dim_t>> _alignment_heads;
