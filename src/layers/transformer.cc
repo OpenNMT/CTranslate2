@@ -1,6 +1,7 @@
 #include "ctranslate2/layers/transformer.h"
 
 #include <cmath>
+#include <spdlog/spdlog.h>
 
 namespace ctranslate2 {
   namespace layers {
@@ -553,6 +554,20 @@ namespace ctranslate2 {
       , _tensor_parallel(model.tensor_parallel())
       , _final_logit_softcapping(model.get_attribute_with_default<float>(scope + "/final_logit_softcapping", 0.f))
       , _shared_position_bias(has_shared_position_bias(model, scope, _layers.size())) {
+
+      size_t flash_fallback_layers = 0;
+      for (size_t i = 0; i < _layers.size(); ++i) {
+        const auto attention_scope = scope + "/layer_" + std::to_string(i) + "/self_attention";
+        if (_sliding_window > 0
+            && model.get_flag_with_default(attention_scope + "/absolute_window", false))
+          throw std::invalid_argument(
+            "Decoder sliding_window cannot be combined with absolute layer windows");
+        if (_use_flash_attention && !use_flash_for_attention(model, attention_scope, true))
+          ++flash_fallback_layers;
+      }
+      if (flash_fallback_layers)
+        spdlog::warn("FlashAttention was requested but {} decoder layer(s) require generic "
+                     "attention for softcapping or absolute sliding windows.", flash_fallback_layers);
 
       dim_t alignment_layer = (
         model.get_attribute_with_default<int32_t>(scope + "/alignment_layer", -1));

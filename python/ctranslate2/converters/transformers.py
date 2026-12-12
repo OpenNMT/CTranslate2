@@ -2271,10 +2271,12 @@ class Gemma2Loader(ModelLoader):
         # in Gemma 2 27B.
         queries_scale = np.float32(model.config.query_pre_attn_scalar**-0.5)
         window = getattr(model.config, "sliding_window", None) or 0
-        layer_types = getattr(model.config, "layer_types", None) or [
-            "sliding_attention" if i % 2 == 0 else "full_attention"
-            for i in range(num_layers)
-        ]
+        layer_types = getattr(model.config, "layer_types", None)
+        if layer_types is None:
+            layer_types = [
+                "sliding_attention" if i % 2 == 0 else "full_attention"
+                for i in range(num_layers)
+            ]
         if len(layer_types) != num_layers or any(
             kind not in ("sliding_attention", "full_attention") for kind in layer_types
         ):
