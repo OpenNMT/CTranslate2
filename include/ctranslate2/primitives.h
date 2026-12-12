@@ -150,6 +150,13 @@ namespace ctranslate2 {
                                          dim_t length,
                                          dim_t vocabulary_size);
 
+    // Mask keys older than a causal window in [batch, heads, queries, keys].
+    // Lengths anchor padded queries to their valid prefix; SoftMax still applies
+    // the existing causal and padding upper bounds.
+    template <typename T>
+    static void mask_attention_window(T* scores, const int32_t* lengths, dim_t rows, dim_t queries,
+                                       dim_t keys, dim_t offset, dim_t window);
+
     static void prepare_length_mask(const int32_t* lengths,
                                     dim_t batch_size,
                                     dim_t num_heads,

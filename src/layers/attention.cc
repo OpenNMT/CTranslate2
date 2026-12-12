@@ -215,10 +215,13 @@ namespace ctranslate2 {
                                dim_t beam_size,
                                Alibi* alibi,
                                StorageView* position_bias,
-                               bool interleaved_queries) {
+                               bool interleaved_queries,
+                               dim_t window, dim_t offset,
+                               float attn_logit_softcapping) {
       PROFILE("dot_product_attention");
 
-      if (!relative_position_keys
+      if (!window && !attn_logit_softcapping
+          && !relative_position_keys
           && !relative_asymmetric_position_keys
           && !relative_position_values
           && !relative_attention_bias
@@ -260,7 +263,7 @@ namespace ctranslate2 {
                               beam_size,
                               alibi,
                               position_bias,
-                              false);
+                              false, window, offset, attn_logit_softcapping);
         transpose_op(standard_output, output);
         return;
       }
@@ -311,6 +314,12 @@ namespace ctranslate2 {
                                        keys_matmul,
                                        scores);
       }
+      if (attn_logit_softcapping) {
+        // Cap before masking: tanh(-inf) would make masked keys visible again.
+        ops::Mul()(scores, StorageView(1.f / attn_logit_softcapping).to(scores.dtype()), scores);
+        ops::Tanh()(scores, scores);
+        ops::Mul()(scores, StorageView(attn_logit_softcapping).to(scores.dtype()), scores);
+      }
       if (relative_attention_bias) {
         StorageView local_position_bias(scores.dtype(), scores.device());
 
@@ -348,6 +357,14 @@ namespace ctranslate2 {
 
       if (alibi)
         alibi->apply(scores, queries_scale);
+
+      if (window) {
+        DEVICE_AND_FLOAT_DISPATCH(
+          "AttentionWindow", scores.device(), scores.dtype(),
+          (primitives<D>::mask_attention_window(scores.data<T>(),
+             values_lengths ? values_lengths->data<int32_t>() : nullptr,
+             scores.size() / scores.dim(-1), queries.dim(2), scores.dim(-1), offset, window)));
+      }
 
       StorageView attn(scores.dtype(), scores.device());
       if (attention && !return_normalized_attention) {
@@ -396,7 +413,11 @@ namespace ctranslate2 {
       , _relative_position_keys(model.get_variable_if_exists(scope + "/relative_position_keys"))
       , _relative_asymmetric_position_keys(model.get_variable_if_exists(scope + "/relative_asymmetric_position_keys"))
       , _relative_position_values(model.get_variable_if_exists(scope + "/relative_position_values"))
+      , _absolute_window(model.get_flag_with_default(scope + "/absolute_window", false))
+      , _attn_logit_softcapping(model.get_attribute_with_default<float>(
+                                 scope + "/attn_logit_softcapping", 0.f))
       , _merge_time_and_head_dims(_multi_query
+                                  && !_absolute_window
                                   && !_relative_attention_bias
                                   && !_relative_position_keys
                                   && !_relative_position_values)
@@ -409,6 +430,9 @@ namespace ctranslate2 {
                      ? std::make_unique<const Dense>(model, scope + "/memory_kv")
                      : nullptr)
     {
+      if (!std::isfinite(_attn_logit_softcapping) || _attn_logit_softcapping < 0
+          || (_absolute_window && _sliding_window < 0))
+        throw std::invalid_argument("Invalid attention softcap or sliding window");
       if (_relative_position_keys)
         _maximum_relative_position = (_relative_position_keys->dim(0) - 1) / 2;
       else if (_relative_asymmetric_position_keys) {
@@ -662,7 +686,7 @@ namespace ctranslate2 {
             tmp = std::move(*cached_values);
             concat_op({&tmp, &values_proj}, *cached_values);
 
-            if (!prefilling && _sliding_window > 0 && cached_keys->shape()[2] > _sliding_window) {
+            if (!_absolute_window && !prefilling && _sliding_window > 0 && cached_keys->shape()[2] > _sliding_window) {
               // only for generation
               const ops::Slide slide_op(2, 1, cached_keys->shape()[2] - 1);
               slide_op(*cached_keys, tmp);
@@ -700,9 +724,11 @@ namespace ctranslate2 {
                             beam_size,
                             _alibi,
                             position_bias,
-                            interleaved_beam_layout);
+                            interleaved_beam_layout,
+                            _absolute_window ? _sliding_window : 0,
+                            offset, _attn_logit_softcapping);
 
-      if (prefilling && cached_keys && cached_keys->shape()[2] > _sliding_window) {
+      if (!_absolute_window && prefilling && cached_keys && cached_keys->shape()[2] > _sliding_window) {
         // set only last sliding_window tokens to cached_keys and cached_values after computing attention
         const ops::Slide slide_op(2, cached_keys->shape()[2] - _sliding_window, _sliding_window);
         StorageView tmp(dtype, device);
