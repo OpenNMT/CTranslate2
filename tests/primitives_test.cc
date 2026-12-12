@@ -2,8 +2,48 @@
 #include "ctranslate2/primitives.h"
 #include "dispatch.h"
 
+#include <cmath>
+
 class PrimitiveTest : public ::testing::TestWithParam<Device> {
 };
+
+TEST_P(PrimitiveTest, AttentionWindowMask) {
+  const Device device = GetParam();
+  for (DataType dtype : {DataType::FLOAT32, DataType::FLOAT16, DataType::BFLOAT16})
+    for (dim_t queries : {1, 3})
+      for (dim_t offset : {0, 3, 4097})
+        for (dim_t window : {1, 4, 8192})
+          for (bool with_lengths : {false, true}) {
+            if (device == Device::CPU && dtype != DataType::FLOAT32)
+              continue;
+            SCOPED_TRACE(::testing::Message() << dtype_name(dtype) << ' '
+                         << queries << ' ' << offset << ' ' << window);
+            const dim_t rows = 4 * queries, keys = 7;
+            std::vector<int32_t> limits(rows);
+            for (dim_t row = 0; row < rows; ++row)
+              limits[row] = row % (keys + 1);
+            StorageView lengths({rows}, limits, device);
+            // Leave a sentinel row on either side to catch out-of-range writes.
+            auto scores = StorageView({rows + 2, keys}, 1.f).to(dtype).to(device);
+            DEVICE_AND_FLOAT_DISPATCH("AttentionWindow", device, dtype,
+              (primitives<D>::mask_attention_window(scores.data<T>() + keys,
+                 with_lengths ? lengths.data<int32_t>() : nullptr,
+                 rows, queries, keys, offset, window)));
+            const auto actual = scores.to_float32().to_vector<float>();
+            for (dim_t row = 0; row < rows + 2; ++row)
+              for (dim_t key = 0; key < keys; ++key) {
+                dim_t position = offset + (row - 1) % queries + 1;
+                if (with_lengths && row > 0 && row <= rows)
+                  position = std::min(position, dim_t(limits[row - 1]));
+                const bool masked = row > 0 && row <= rows && key < position - window;
+                const float value = actual[row * keys + key];
+                if (masked)
+                  EXPECT_TRUE(std::isinf(value) && value < 0);
+                else
+                  EXPECT_EQ(value, 1.f);
+              }
+        }
+}
 
 TEST_P(PrimitiveTest, StridedFill) {
   const Device device = GetParam();

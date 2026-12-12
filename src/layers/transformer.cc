@@ -1,9 +1,18 @@
 #include "ctranslate2/layers/transformer.h"
 
 #include <cmath>
+#include <spdlog/spdlog.h>
 
 namespace ctranslate2 {
   namespace layers {
+
+    static bool use_flash_for_attention(const models::Model& model,
+                                         const std::string& scope, bool requested) {
+      // The current flash kernels do not implement these attention settings.
+      return requested
+        && !model.get_attribute_with_default<float>(scope + "/attn_logit_softcapping", 0.f)
+        && !model.get_flag_with_default(scope + "/absolute_window", false);
+    }
 
     FeedForwardNetwork::FeedForwardNetwork(const models::Model& model,
                                            const std::string& scope,
@@ -158,7 +167,7 @@ namespace ctranslate2 {
                                                      const ops::ActivationType activation_type,
                                                      const bool use_flash_attention,
                                                      Alibi* alibi)
-      : _self_attention(!use_flash_attention ? std::unique_ptr<AttentionLayer>(new MultiHeadAttention(model,
+      : _self_attention(!use_flash_for_attention(model, scope + "/self_attention", use_flash_attention) ? std::unique_ptr<AttentionLayer>(new MultiHeadAttention(model,
                         scope + "/self_attention",
                         num_heads,
                         /*self_attention=*/true,
@@ -192,7 +201,7 @@ namespace ctranslate2 {
                                      model, scope + "/external_post_encoder_attention_layer_norm"))
       , _layer_scalar(model.get_attribute_with_default<float>(scope + "/layer_scalar", 1.f))
       , _has_merged_encoder_attention(
-          !use_flash_attention
+          !use_flash_for_attention(model, scope + "/self_attention", use_flash_attention)
           && static_cast<MultiHeadAttention*>(_self_attention.get())->has_merged_encoder_attention())
       {
     }
@@ -545,6 +554,20 @@ namespace ctranslate2 {
       , _tensor_parallel(model.tensor_parallel())
       , _final_logit_softcapping(model.get_attribute_with_default<float>(scope + "/final_logit_softcapping", 0.f))
       , _shared_position_bias(has_shared_position_bias(model, scope, _layers.size())) {
+
+      size_t flash_fallback_layers = 0;
+      for (size_t i = 0; i < _layers.size(); ++i) {
+        const auto attention_scope = scope + "/layer_" + std::to_string(i) + "/self_attention";
+        if (_sliding_window > 0
+            && model.get_flag_with_default(attention_scope + "/absolute_window", false))
+          throw std::invalid_argument(
+            "Decoder sliding_window cannot be combined with absolute layer windows");
+        if (_use_flash_attention && !use_flash_for_attention(model, attention_scope, true))
+          ++flash_fallback_layers;
+      }
+      if (flash_fallback_layers)
+        spdlog::warn("FlashAttention was requested but {} decoder layer(s) require generic "
+                     "attention for softcapping or absolute sliding windows.", flash_fallback_layers);
 
       dim_t alignment_layer = (
         model.get_attribute_with_default<int32_t>(scope + "/alignment_layer", -1));
