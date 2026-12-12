@@ -673,12 +673,7 @@ namespace ctranslate2 {
 #ifdef CT2_WITH_MPS
       if (_mps_compact_cache && cache_length > 0
           && (starts_with(name, "self_keys_") || starts_with(name, "self_values_"))) {
-        if (scratch.device() != value.device() || scratch.dtype() != value.dtype())
-          scratch = StorageView(value.dtype(), value.device());
-        mps::gather_compact_kv(value, indices, cache_length, scratch);
-        // Move assignment swaps buffers, allowing the next layer to reuse the
-        // old cache allocation. Source and destination must remain distinct.
-        value = std::move(scratch);
+        mps::gather_compact_kv_inplace(value, indices, cache_length, scratch);
         return;
       }
 #endif

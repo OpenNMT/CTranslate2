@@ -48,6 +48,14 @@ void gather_compact_kv(const StorageView& input, const StorageView& indices,
   }
 }
 
+void gather_compact_kv_inplace(StorageView& input, const StorageView& indices,
+                               dim_t valid, StorageView& scratch) {
+  if (scratch.device() != input.device() || scratch.dtype() != input.dtype())
+    scratch = StorageView(input.dtype(), input.device());
+  gather_compact_kv(input, indices, valid, scratch);
+  input = std::move(scratch);
+}
+
 void append_quantized_kv(const void* keys, const void* values,
                          const void* old_keys, const void* old_values,
                          void* cached_keys, void* cached_values, dim_t batch,

@@ -352,6 +352,9 @@ namespace ctranslate2 {
     // Reorder live positions only, retaining the [B,capacity,Hkv,D] layout.
     void gather_compact_kv(const StorageView& input, const StorageView& indices,
                            dim_t valid, StorageView& output);
+    // Swap the reordered cache into input, retaining its old buffer in scratch.
+    void gather_compact_kv_inplace(StorageView& input, const StorageView& indices,
+                                   dim_t valid, StorageView& scratch);
 
     // Compact cache layout [B,capacity,Hkv,D]. Copy old valid rows only on
     // growth; ordinary decoding writes the new rows in place.

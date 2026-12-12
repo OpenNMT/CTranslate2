@@ -419,13 +419,18 @@ above remain failures.
 
 ## Beam cache reordering tests and benchmark
 
-The download-free native fixture `CacheBeamReorderTest` exercises
-`Decoder::update_state` with duplicated and reordered parent beams. It poisons
-unused cache capacity, appends distinct rows to the resulting beams, and checks
+The download-free native fixture `CacheBeamReorderTest` exercises both generic
+and compact `Decoder::update_state` gathering with duplicated and reordered
+parent beams. Its compact callback calls the same in-place Metal helper as
+`TransformerDecoder`, with the valid cache length supplied to the state update.
+The download-free Python Whisper tests cover selection of that callback by the
+real Transformer decoder. The native fixture poisons unused cache capacity,
+appends distinct rows to the resulting beams, and checks
 live K/V history and attention against an independent host reference. Cases
 cover FP16, BF16, packed INT4/INT5/INT8, short histories, and appends at and across
-the 512-position growth boundary. Padding contents are not part of the expected
-result; future implementations can avoid copying unused capacity.
+the 512-position growth boundary: ten format/history combinations, each tested
+on both paths. Padding contents are not part of the expected result, so the
+compact gather can leave unused capacity untouched.
 
 ```bash
 cmake --build build-mps --target ctranslate2_test benchmark_mps -j 8
@@ -434,11 +439,14 @@ CT2_MPS_BENCH_SAMPLES=50 build-mps/tests/benchmark_mps kv-beam-reorder
 ```
 
 The opt-in benchmark uses FP16 caches with five beams, 20 heads, and head depth
-64. Each sample reorders both K and V through the existing in-place `Gather`
-path, including temporary allocation. It compares live histories of 16, 64,
-and 128 positions with tightly sized storage and capacities of 512, 1024, and
+64. Each shape reports `path=generic` for the existing in-place `Gather` and
+`path=live` for production compact gathering. Both paths include temporary
+allocation; the compact path shares one scratch buffer across K and V within
+each sample, as the decoder does across layer caches. It compares live histories
+of 16, 64, and 128 positions with tightly sized storage and capacities of 512, 1024, and
 2048. The tightly sized case is a reference layout, not an implementation of
-capacity-preserving live-prefix reordering.
+capacity-preserving live-prefix reordering. Each sample measures the K/V pair,
+not a full decoder or model request.
 
 Output reports median/min/max of seven trial averages, each with five warm-up
 samples and the requested number of measured samples. Synchronization occurs
@@ -447,3 +455,5 @@ completion, amortized over samples. Payload bytes count K and V once, not both
 read and write traffic, and do not measure peak memory. Run a Release build on
 an otherwise idle GPU and retain the hardware, source revision, sample count,
 and full range when comparing results. There is no timing assertion in CI.
+Although compact gathering copies only live positions, its scratch allocation
+still reserves the full cache capacity, which can affect these timings.

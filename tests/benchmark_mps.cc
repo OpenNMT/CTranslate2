@@ -316,9 +316,9 @@ void benchmark_batched_vocab_gemm() {
                samples);
 }
 
-// Measures the existing in-place K/V beam gather, including its temporary
-// allocation path. Tight live storage is a reference layout, not an optimized
-// implementation of capacity-preserving cache reordering.
+// Compare the generic K/V gather with production live-prefix reordering,
+// including temporary allocation and scratch reuse across the two caches.
+// Tight live storage remains a reference layout, not a runtime layout change.
 void benchmark_cache_reorder() {
   const size_t samples = samples_from_env(50);
   constexpr size_t trials = 7;
@@ -326,22 +326,32 @@ void benchmark_cache_reorder() {
   StorageView parents({beams}, std::vector<int32_t>{4, 0, 4, 1, 3}, Device::MPS);
   for (dim_t live : {16, 64, 128}) {
     for (dim_t capacity : {live, dim_t(512), dim_t(1024), dim_t(2048)}) {
-      StorageView keys({beams, capacity, heads, depth}, float16_t(.1f), Device::MPS);
-      StorageView values(keys.shape(), float16_t(.2f), Device::MPS);
-      std::vector<double> times;
-      for (size_t trial = 0; trial < trials; ++trial)
-        times.push_back(benchmark([&]() {
-          ops::Gather()(keys, parents);
-          ops::Gather()(values, parents);
-        }, samples));
-      std::sort(times.begin(), times.end());
-      std::cout << "kv_beam_reorder live=" << live << " capacity=" << capacity
-                << " beams=" << beams << " heads=" << heads << " depth=" << depth
-                << " live_payload_bytes=" << 2 * beams * live * heads * depth * sizeof(float16_t)
-                << " gathered_payload_bytes=" << 2 * keys.size() * sizeof(float16_t)
-                << " median_ms=" << std::fixed << std::setprecision(6) << times[trials / 2]
-                << " min_ms=" << times.front() << " max_ms=" << times.back()
-                << " trials=" << trials << " samples_per_trial=" << samples << '\n';
+      for (bool compact : {false, true}) {
+        StorageView keys({beams, capacity, heads, depth}, float16_t(.1f), Device::MPS);
+        StorageView values(keys.shape(), float16_t(.2f), Device::MPS);
+        std::vector<double> times;
+        for (size_t trial = 0; trial < trials; ++trial)
+          times.push_back(benchmark([&]() {
+            if (compact) {
+              StorageView scratch;
+              mps::gather_compact_kv_inplace(keys, parents, live, scratch);
+              mps::gather_compact_kv_inplace(values, parents, live, scratch);
+            } else {
+              ops::Gather()(keys, parents);
+              ops::Gather()(values, parents);
+            }
+          }, samples));
+        std::sort(times.begin(), times.end());
+        std::cout << "kv_beam_reorder live=" << live << " capacity=" << capacity
+                  << " path=" << (compact ? "live" : "generic")
+                  << " beams=" << beams << " heads=" << heads << " depth=" << depth
+                  << " live_payload_bytes=" << 2 * beams * live * heads * depth * sizeof(float16_t)
+                  << " gathered_payload_bytes="
+                  << 2 * beams * (compact ? live : capacity) * heads * depth * sizeof(float16_t)
+                  << " median_ms=" << std::fixed << std::setprecision(6) << times[trials / 2]
+                  << " min_ms=" << times.front() << " max_ms=" << times.back()
+                  << " trials=" << trials << " samples_per_trial=" << samples << '\n';
+      }
     }
   }
 }

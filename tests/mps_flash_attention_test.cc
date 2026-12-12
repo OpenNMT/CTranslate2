@@ -865,12 +865,14 @@ TEST(MPSBackendTest,
 }
 
 namespace {
-  // Use the production beam-state update without loading a model. Forward and
-  // output-layer methods are deliberately unavailable in this fixture.
+  // Use the production beam-state update and its Metal gather helper without
+  // loading a model. Python Whisper tests cover TransformerDecoder's selection
+  // of this helper; this fixture supplies independently checked cache contents.
   class CacheStateDecoder : public layers::Decoder {
   public:
-    CacheStateDecoder() : Decoder(Device::MPS) {}
+    explicit CacheStateDecoder(bool compact) : Decoder(Device::MPS), _compact(compact) {}
     layers::DecoderState initial_state(bool) const override { return {}; }
+    size_t compact_gathers() const { return _compact_gathers; }
     void operator()(dim_t, const StorageView&, layers::DecoderState&,
                     StorageView*, StorageView*) override {
       throw std::logic_error("CacheStateDecoder has no forward pass");
@@ -880,9 +882,22 @@ namespace {
       throw std::logic_error("CacheStateDecoder has no forward pass");
     }
   protected:
+    void gather_state(const std::string& name, StorageView& value,
+                      const StorageView& indices, dim_t cache_length,
+                      StorageView& scratch) const override {
+      if (_compact) {
+        mps::gather_compact_kv_inplace(value, indices, cache_length, scratch);
+        ++_compact_gathers;
+      } else {
+        Decoder::gather_state(name, value, indices, cache_length, scratch);
+      }
+    }
     layers::Dense& output_layer() override {
       throw std::logic_error("CacheStateDecoder has no output layer");
     }
+  private:
+    const bool _compact;
+    mutable size_t _compact_gathers = 0;
   };
 
   // Independent row selection: do not use Gather to build its own oracle.
@@ -899,14 +914,16 @@ namespace {
     return StorageView(shape, reordered).to(history.dtype());
   }
 
-  using CacheCase = std::tuple<DataType, unsigned, dim_t>;
+  using CacheCase = std::tuple<DataType, unsigned, dim_t, bool>;
   std::vector<CacheCase> cache_reorder_cases() {
     std::vector<CacheCase> cases;
     for (dim_t valid : {3, 511}) {
-      cases.emplace_back(DataType::FLOAT16, 0, valid);
-      cases.emplace_back(DataType::BFLOAT16, 0, valid);
-      for (unsigned bits : {4u, 5u, 8u})
-        cases.emplace_back(DataType::FLOAT16, bits, valid);
+      for (bool compact : {false, true}) {
+        cases.emplace_back(DataType::FLOAT16, 0, valid, compact);
+        cases.emplace_back(DataType::BFLOAT16, 0, valid, compact);
+        for (unsigned bits : {4u, 5u, 8u})
+          cases.emplace_back(DataType::FLOAT16, bits, valid, compact);
+      }
     }
     return cases;
   }
@@ -917,6 +934,7 @@ TEST_P(CacheBeamReorderTest, PoisonedCapacityReorderAppendAndGrowth) {
   const auto dtype = std::get<0>(GetParam());
   const auto bits = std::get<1>(GetParam());
   const auto initial_valid = std::get<2>(GetParam());
+  const auto compact = std::get<3>(GetParam());
   constexpr dim_t beams = 3, heads = 4, kvheads = 2, depth = 13;
   const dim_t width = bits ? mps::packed_kv_row_bytes(depth, bits) : depth;
   const auto cache_dtype = bits ? DataType::INT8 : dtype;
@@ -931,19 +949,21 @@ TEST_P(CacheBeamReorderTest, PoisonedCapacityReorderAppendAndGrowth) {
   auto& ck = state.at("self_keys_0");
   auto& cv = state.at("self_values_0");
   StorageView history_k(dtype), history_v(dtype);
-  CacheStateDecoder decoder;
+  CacheStateDecoder decoder(compact);
   dim_t offset = 0;
 
   // The short case appends inside reserved space; the boundary case ends at
   // capacity, reorders, then crosses it with a multi-token append.
   for (dim_t count : {initial_valid, dim_t(1), dim_t(3), dim_t(1)}) {
     SCOPED_TRACE(::testing::Message() << "dtype=" << int(dtype) << " bits=" << bits
-                 << " initial_valid=" << initial_valid << " offset=" << offset);
+                 << " initial_valid=" << initial_valid << " offset=" << offset
+                 << " compact=" << compact);
     if (offset) {
       const std::vector<int32_t> parents = offset == initial_valid
         ? std::vector<int32_t>{2, 0, 2} : std::vector<int32_t>{1, 1, 0};
       const auto capacity = ck.dim(1);
-      decoder.update_state(state, StorageView({beams}, parents, Device::MPS), beams);
+      decoder.update_state(state, StorageView({beams}, parents, Device::MPS), beams,
+                           nullptr, offset);
       ASSERT_EQ(ck.dim(1), capacity);
       ASSERT_EQ(cv.dim(1), capacity);
       history_k = reorder_history(history_k, parents);
@@ -1003,6 +1023,7 @@ TEST_P(CacheBeamReorderTest, PoisonedCapacityReorderAppendAndGrowth) {
     }
     offset = valid;
   }
+  EXPECT_EQ(decoder.compact_gathers(), compact ? 6u : 0u);
 }
 
 INSTANTIATE_TEST_SUITE_P(MPS, CacheBeamReorderTest,
