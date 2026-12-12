@@ -1,3 +1,24 @@
+## [v4.9.3](https://github.com/OpenNMT/CTranslate2/releases/tag/v4.9.3) (2026-12-12)
+
+### New features
+
+* Add an experimental, opt-in CPU caching allocator that reuses freed buffers to cut page-fault overhead; it is disabled by default. Enable it by setting `CT2_CPU_ALLOCATOR_CACHE_MB` to the cache size in MiB (up to `1024` recommended), e.g. `export CT2_CPU_ALLOCATOR_CACHE_MB=1024` (#2197) by [@jordimas](https://github.com/jordimas)
+* Add experimental Windows ARM64 build and CI support. This initial support uses OpenBLAS, so `int8` compute types are not yet supported on Windows ARM64 (#2099) by [@Harishmcw](https://github.com/Harishmcw)
+
+### Fixes and improvements
+
+* Fix `set_random_seed` not reseeding the thread-local CPU, CUDA, and MPS generators (#2193) by [@Mayalevich](https://github.com/Mayalevich)
+* Document the Eole converter and fix decoder-only model detection (#2191) by [@jordimas](https://github.com/jordimas)
+* Guard the empty-string rule lookup in `VocabularyMap` when the map file is empty (#2196) by [@jamesburtonnz](https://github.com/jamesburtonnz)
+* Validate `Whisper.align` `num_frames` against the feature frame count (#2199) by [@Mayalevich](https://github.com/Mayalevich)
+* Fix Windows CI unzip and limit release-gate runs (#2207) by [@jordimas](https://github.com/jordimas)
+* Update ruy to 922de12 (#2201) by [@jordimas](https://github.com/jordimas)
+* Avoid a redundant copy when moving `StorageView` data to a device (#2198) by [@jordimas](https://github.com/jordimas)
+* Synchronize returned `Translator` logits on MPS (#2210) by [@eaglstun](https://github.com/eaglstun)
+* Fix 32-bit row offset overflow in CUDA softmax and ALiBi kernels (#2205) by [@vveerrgg](https://github.com/vveerrgg)
+* Save the Llama 3 RoPE scaling factor and original context length (#2203) by [@vveerrgg](https://github.com/vveerrgg)
+* Document Wav2Vec2 support (#2212) by [@jordimas](https://github.com/jordimas)
+
 ## [v4.9.2](https://github.com/OpenNMT/CTranslate2/releases/tag/v4.9.2) (2026-12-04)
 
 ### Fixes and improvements
