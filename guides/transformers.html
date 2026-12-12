@@ -4,7 +4,7 @@
   <meta charset="utf-8" /><meta name="generator" content="Docutils 0.17.1: http://docutils.sourceforge.net/" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Transformers &mdash; CTranslate2 4.9.2 documentation</title>
+  <title>Transformers &mdash; CTranslate2 4.9.3 documentation</title>
       <link rel="stylesheet" href="../_static/pygments.css" type="text/css" />
       <link rel="stylesheet" href="../_static/css/theme.css" type="text/css" />
       <link rel="stylesheet" href="../_static/custom.css" type="text/css" />
@@ -101,6 +101,7 @@
 <li class="toctree-l2"><a class="reference internal" href="#t5gemma">T5Gemma</a></li>
 <li class="toctree-l2"><a class="reference internal" href="#t5gemma2">T5Gemma2</a></li>
 <li class="toctree-l2"><a class="reference internal" href="#umt5">UMT5</a></li>
+<li class="toctree-l2"><a class="reference internal" href="#wav2vec2">Wav2Vec2</a></li>
 <li class="toctree-l2"><a class="reference internal" href="#whisper">Whisper</a></li>
 </ul>
 </li>
@@ -172,6 +173,7 @@
 <li><p>T5Gemma</p></li>
 <li><p>T5Gemma2</p></li>
 <li><p>UMT5</p></li>
+<li><p>Wav2Vec2 (CTC models with a layer-norm feature extractor, see below)</p></li>
 <li><p>Whisper</p></li>
 <li><p>XLM-RoBERTa</p></li>
 </ul>
@@ -188,6 +190,8 @@ the following models with the indicated converter version:</p>
 <li><p><strong>Gemma 2 and Gemma 3:</strong> If converted before CTranslate2 4.9.1, reconvert with
 4.9.1 or later to apply the query-scaling and output-logit fixes. Gemma 3 also
 receives the RoPE fix.</p></li>
+<li><p><strong>Llama 3.1, 3.2 and 3.3:</strong> If converted before CTranslate2 4.9.3, reconvert with
+4.9.3 or later to apply the RoPE scaling fix.</p></li>
 <li><p><strong>T5Gemma and T5Gemma2:</strong> Reconvert with the first release containing the
 <a class="reference external" href="https://github.com/OpenNMT/CTranslate2/pull/2174">RMSNorm conversion fix</a>.
 T5Gemma also receives the output-logit fix introduced in 4.9.1. T5Gemma2
@@ -844,6 +848,42 @@ CTranslate2 output matches Hugging Face for the same inputs in either case.</p>
 <p class="admonition-title">Attention</p>
 <p>On GPU, large T5-family models can overflow the float16 dynamic range. Use
 <code class="docutils literal notranslate"><span class="pre">compute_type=&quot;float32&quot;</span></code> if the output degrades.</p>
+</div>
+</section>
+<section id="wav2vec2">
+<h2>Wav2Vec2<a class="headerlink" href="#wav2vec2" title="Permalink to this heading"></a></h2>
+<p><a class="reference external" href="https://huggingface.co/docs/transformers/model_doc/wav2vec2">Wav2Vec2</a> is a speech recognition model (CTC) published by Meta.</p>
+<div class="admonition important">
+<p class="admonition-title">Important</p>
+<p>Only checkpoints with <code class="docutils literal notranslate"><span class="pre">feat_extract_norm=&quot;layer&quot;</span></code>, <code class="docutils literal notranslate"><span class="pre">do_stable_layer_norm=True</span></code> and <code class="docutils literal notranslate"><span class="pre">conv_bias=True</span></code> can be converted,
+for example <code class="docutils literal notranslate"><span class="pre">facebook/wav2vec2-large-960h-lv60-self</span></code>. Checkpoints with a group-norm feature extractor, such as
+<code class="docutils literal notranslate"><span class="pre">facebook/wav2vec2-base-960h</span></code>, and Wav2Vec2-Conformer models are not supported.</p>
+</div>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>ct2-transformers-converter<span class="w"> </span>--model<span class="w"> </span>facebook/wav2vec2-large-960h-lv60-self<span class="w"> </span>--output_dir<span class="w"> </span>wav2vec2-ct2
+</pre></div>
+</div>
+<p>The model takes the raw waveform with the shape <code class="docutils literal notranslate"><span class="pre">(batch,</span> <span class="pre">1,</span> <span class="pre">time)</span></code> and returns the CTC logits:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">ctranslate2</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">librosa</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">transformers</span>
+
+<span class="n">audio</span><span class="p">,</span> <span class="n">_</span> <span class="o">=</span> <span class="n">librosa</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="s2">"audio.wav"</span><span class="p">,</span> <span class="n">sr</span><span class="o">=</span><span class="mi">16000</span><span class="p">,</span> <span class="n">mono</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+
+<span class="n">processor</span> <span class="o">=</span> <span class="n">transformers</span><span class="o">.</span><span class="n">AutoProcessor</span><span class="o">.</span><span class="n">from_pretrained</span><span class="p">(</span><span class="s2">"facebook/wav2vec2-large-960h-lv60-self"</span><span class="p">)</span>
+<span class="n">inputs</span> <span class="o">=</span> <span class="n">processor</span><span class="p">(</span><span class="n">audio</span><span class="p">,</span> <span class="n">sampling_rate</span><span class="o">=</span><span class="mi">16000</span><span class="p">,</span> <span class="n">return_tensors</span><span class="o">=</span><span class="s2">"np"</span><span class="p">)</span>
+<span class="n">features</span> <span class="o">=</span> <span class="n">ctranslate2</span><span class="o">.</span><span class="n">StorageView</span><span class="o">.</span><span class="n">from_array</span><span class="p">(</span><span class="n">inputs</span><span class="o">.</span><span class="n">input_values</span><span class="p">[:,</span> <span class="kc">None</span><span class="p">,</span> <span class="p">:])</span>
+
+<span class="n">model</span> <span class="o">=</span> <span class="n">ctranslate2</span><span class="o">.</span><span class="n">models</span><span class="o">.</span><span class="n">Wav2Vec2</span><span class="p">(</span><span class="s2">"wav2vec2-ct2"</span><span class="p">)</span>
+<span class="n">logits</span> <span class="o">=</span> <span class="n">model</span><span class="o">.</span><span class="n">encode</span><span class="p">(</span><span class="n">features</span><span class="p">)</span>
+
+<span class="c1"># On GPU, copy the output to the CPU before using NumPy.</span>
+<span class="k">if</span> <span class="n">logits</span><span class="o">.</span><span class="n">device</span> <span class="o">!=</span> <span class="s2">"cpu"</span><span class="p">:</span>
+    <span class="n">logits</span> <span class="o">=</span> <span class="n">logits</span><span class="o">.</span><span class="n">to_device</span><span class="p">(</span><span class="n">ctranslate2</span><span class="o">.</span><span class="n">Device</span><span class="o">.</span><span class="n">cpu</span><span class="p">)</span>
+
+<span class="n">predicted_ids</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">(</span><span class="n">logits</span><span class="p">)</span><span class="o">.</span><span class="n">argmax</span><span class="p">(</span><span class="n">axis</span><span class="o">=-</span><span class="mi">1</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">processor</span><span class="o">.</span><span class="n">batch_decode</span><span class="p">(</span><span class="n">predicted_ids</span><span class="p">)[</span><span class="mi">0</span><span class="p">])</span>
+</pre></div>
 </div>
 </section>
 <section id="whisper">

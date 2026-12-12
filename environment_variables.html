@@ -4,7 +4,7 @@
   <meta charset="utf-8" /><meta name="generator" content="Docutils 0.17.1: http://docutils.sourceforge.net/" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Environment variables &mdash; CTranslate2 4.9.2 documentation</title>
+  <title>Environment variables &mdash; CTranslate2 4.9.3 documentation</title>
       <link rel="stylesheet" href="_static/pygments.css" type="text/css" />
       <link rel="stylesheet" href="_static/css/theme.css" type="text/css" />
       <link rel="stylesheet" href="_static/custom.css" type="text/css" />
@@ -67,6 +67,7 @@
 <li class="toctree-l1"><a class="reference internal" href="memory.html">Memory management</a></li>
 <li class="toctree-l1"><a class="reference internal" href="performance.html">Performance tips</a></li>
 <li class="toctree-l1 current"><a class="current reference internal" href="#">Environment variables</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="#ct2-cpu-allocator-cache-mb"><code class="docutils literal notranslate"><span class="pre">CT2_CPU_ALLOCATOR_CACHE_MB</span></code></a></li>
 <li class="toctree-l2"><a class="reference internal" href="#ct2-cuda-allocator"><code class="docutils literal notranslate"><span class="pre">CT2_CUDA_ALLOCATOR</span></code></a></li>
 <li class="toctree-l2"><a class="reference internal" href="#ct2-cuda-allow-bf16"><code class="docutils literal notranslate"><span class="pre">CT2_CUDA_ALLOW_BF16</span></code></a></li>
 <li class="toctree-l2"><a class="reference internal" href="#ct2-cuda-allow-fp16"><code class="docutils literal notranslate"><span class="pre">CT2_CUDA_ALLOW_FP16</span></code></a></li>
@@ -144,6 +145,12 @@
 <p class="admonition-title">Note</p>
 <p>Boolean environment variables can be enabled with <code class="docutils literal notranslate"><span class="pre">&quot;1&quot;</span></code> or <code class="docutils literal notranslate"><span class="pre">&quot;true&quot;</span></code>.</p>
 </div>
+<section id="ct2-cpu-allocator-cache-mb">
+<h2><code class="docutils literal notranslate"><span class="pre">CT2_CPU_ALLOCATOR_CACHE_MB</span></code><a class="headerlink" href="#ct2-cpu-allocator-cache-mb" title="Permalink to this heading"></a></h2>
+<p>Set the maximum amount of freed CPU buffer memory to retain for reuse, in MiB.
+The cache is disabled by default (<code class="docutils literal notranslate"><span class="pre">0</span></code>). If enabling it, we recommend a value
+up to <code class="docutils literal notranslate"><span class="pre">1024</span></code>. This setting applies only to CPU allocations.</p>
+</section>
 <section id="ct2-cuda-allocator">
 <h2><code class="docutils literal notranslate"><span class="pre">CT2_CUDA_ALLOCATOR</span></code><a class="headerlink" href="#ct2-cuda-allocator" title="Permalink to this heading"></a></h2>
 <p>Allocating memory on the GPU with <code class="docutils literal notranslate"><span class="pre">cudaMalloc</span></code> is costly and is best avoided in high-performance code. For this reason CTranslate2 integrates caching allocators which enable a fast reuse of previously allocated buffers. The following allocators are integrated:</p>
