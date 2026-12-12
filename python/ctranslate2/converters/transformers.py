@@ -2270,8 +2270,27 @@ class Gemma2Loader(ModelLoader):
         # Queries are scaled by query_pre_attn_scalar, which differs from head_dim
         # in Gemma 2 27B.
         queries_scale = np.float32(model.config.query_pre_attn_scalar**-0.5)
-        for layer_spec in spec.decoder.layer:
+        window = getattr(model.config, "sliding_window", None) or 0
+        layer_types = getattr(model.config, "layer_types", None) or [
+            "sliding_attention" if i % 2 == 0 else "full_attention"
+            for i in range(num_layers)
+        ]
+        if len(layer_types) != num_layers or any(
+            kind not in ("sliding_attention", "full_attention") for kind in layer_types
+        ):
+            raise ValueError("Unsupported Gemma 2 attention layer schedule")
+        softcap = getattr(model.config, "attn_logit_softcapping", None)
+        for layer_spec, kind in zip(spec.decoder.layer, layer_types):
             layer_spec.self_attention.queries_scale = queries_scale
+            layer_spec.self_attention.sliding_window = np.int32(
+                window if kind == "sliding_attention" else 0
+            )
+            # Keep absolute cache positions for mixed local/global layers.
+            layer_spec.self_attention.absolute_window = (
+                kind == "sliding_attention" and window > 0
+            )
+            if softcap is not None and softcap > 0:
+                layer_spec.self_attention.attn_logit_softcapping = np.float32(softcap)
 
         self.set_decoder(spec.decoder, model.model)
         self.set_linear(spec.decoder.projection, model.lm_head)

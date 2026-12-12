@@ -189,6 +189,9 @@ namespace ctranslate2 {
                                   dim_t batch_size,
                                   dim_t length,
                                   dim_t vocabulary_size);
+    void mask_attention_window(DataType dtype, void* scores, const int32_t* lengths, dim_t rows,
+                                dim_t queries, dim_t keys, dim_t offset, dim_t window);
+
     void prepare_length_mask(const int32_t* lengths,
                              dim_t batch_size,
                              dim_t num_heads,

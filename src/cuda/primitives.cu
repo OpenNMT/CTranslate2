@@ -320,6 +320,38 @@ namespace ctranslate2 {
       vocabulary_size);
   }
 
+  template <typename T>
+  __global__ void mask_attention_window_kernel(T* scores, const int32_t* lengths, dim_t rows,
+                                               dim_t queries, dim_t keys,
+                                               dim_t offset, dim_t window,
+                                               T masked_value) {
+    for (dim_t row = blockIdx.x; row < rows; row += gridDim.x) {
+      dim_t position = offset + row % queries + 1;
+      if (lengths) {
+        const dim_t end = lengths[row] > 0 ? lengths[row] : 0;
+        position = position < end ? position : end;
+      }
+      const dim_t start = position > window ? position - window : 0;
+      const dim_t first = start < keys ? start : keys;
+      for (dim_t key = threadIdx.x; key < first; key += blockDim.x)
+        scores[row * keys + key] = masked_value;
+    }
+  }
+
+  template<>
+  template <typename T>
+  void primitives<Device::CUDA>::mask_attention_window(T* scores, const int32_t* lengths, dim_t rows,
+                                                        dim_t queries, dim_t keys,
+                                                        dim_t offset, dim_t window) {
+    if (!rows || !keys)
+      return;
+    mask_attention_window_kernel<<<std::min(rows, dim_t(cuda::max_blocks)),
+                                    std::min(keys, dim_t(cuda::max_threads)),
+                                    0, cuda::get_cuda_stream()>>>(
+      cuda::device_cast(scores), lengths, rows, queries, keys, offset, window,
+      cuda::device_type<T>(-std::numeric_limits<float>::infinity()));
+  }
+
   __global__ void prepare_length_mask_kernel(const int32_t* lengths,
                                              cuda::index_t num_heads,
                                              cuda::index_t num_queries,
@@ -831,6 +863,7 @@ namespace ctranslate2 {
 
 
 #define DECLARE_FLOAT_IMPL(T)                                           \
+  template void primitives<Device::CUDA>::mask_attention_window(T*, const int32_t*, dim_t, dim_t, dim_t, dim_t, dim_t); \
   template void primitives<Device::CUDA>::relu(const T*, T*, dim_t);    \
   template void primitives<Device::CUDA>::gelu(const T*, T*, dim_t);    \
   template void primitives<Device::CUDA>::gelu_tanh(const T*, T*, dim_t); \

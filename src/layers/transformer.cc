@@ -5,6 +5,14 @@
 namespace ctranslate2 {
   namespace layers {
 
+    static bool use_flash_for_attention(const models::Model& model,
+                                         const std::string& scope, bool requested) {
+      // The current flash kernels do not implement these attention settings.
+      return requested
+        && !model.get_attribute_with_default<float>(scope + "/attn_logit_softcapping", 0.f)
+        && !model.get_flag_with_default(scope + "/absolute_window", false);
+    }
+
     FeedForwardNetwork::FeedForwardNetwork(const models::Model& model,
                                            const std::string& scope,
                                            const bool pre_norm,
@@ -158,7 +166,7 @@ namespace ctranslate2 {
                                                      const ops::ActivationType activation_type,
                                                      const bool use_flash_attention,
                                                      Alibi* alibi)
-      : _self_attention(!use_flash_attention ? std::unique_ptr<AttentionLayer>(new MultiHeadAttention(model,
+      : _self_attention(!use_flash_for_attention(model, scope + "/self_attention", use_flash_attention) ? std::unique_ptr<AttentionLayer>(new MultiHeadAttention(model,
                         scope + "/self_attention",
                         num_heads,
                         /*self_attention=*/true,
@@ -192,7 +200,7 @@ namespace ctranslate2 {
                                      model, scope + "/external_post_encoder_attention_layer_norm"))
       , _layer_scalar(model.get_attribute_with_default<float>(scope + "/layer_scalar", 1.f))
       , _has_merged_encoder_attention(
-          !use_flash_attention
+          !use_flash_for_attention(model, scope + "/self_attention", use_flash_attention)
           && static_cast<MultiHeadAttention*>(_self_attention.get())->has_merged_encoder_attention())
       {
     }

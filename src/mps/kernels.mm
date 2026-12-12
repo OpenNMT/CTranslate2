@@ -470,6 +470,24 @@ REPETITION_PENALTY_KERNEL(repetition_penalty_f32, float, float, float)
 REPETITION_PENALTY_KERNEL(repetition_penalty_f16, half, float, half)
 REPETITION_PENALTY_KERNEL(repetition_penalty_bf16, ushort, bf16_to_f32, f32_to_bf16)
 
+struct AttentionWindowArgs { ulong rows, queries, keys, offset, window, has_lengths; };
+#define ATTENTION_WINDOW_KERNEL(NAME, TYPE, MASKED) \
+kernel void NAME(device TYPE* scores [[buffer(0)]], \
+                 device const int* lengths [[buffer(1)]], \
+                 constant AttentionWindowArgs& a [[buffer(2)]], \
+                 uint row [[threadgroup_position_in_grid]], \
+                 uint tid [[thread_index_in_threadgroup]], \
+                 uint nt [[threads_per_threadgroup]]) { \
+  if (row >= a.rows) return; \
+  ulong position = a.offset + row % a.queries + 1; \
+  if (a.has_lengths) position = min(position, ulong(max(0, lengths[row]))); \
+  const ulong first = min(a.keys, position > a.window ? position - a.window : 0); \
+  for (ulong key = tid; key < first; key += nt) scores[ulong(row)*a.keys+key] = MASKED; \
+}
+ATTENTION_WINDOW_KERNEL(attention_window_f32, float, -INFINITY)
+ATTENTION_WINDOW_KERNEL(attention_window_f16, half, half(-INFINITY))
+ATTENTION_WINDOW_KERNEL(attention_window_bf16, ushort, f32_to_bf16(-INFINITY))
+
 kernel void prepare_length_mask(device const int* lengths [[buffer(0)]],
                                 device int* mask [[buffer(1)]],
                                 constant LengthMaskArgs& args [[buffer(2)]],
@@ -5107,6 +5125,20 @@ IM2COL_KERNEL(im2col_conv1d_bf16, ushort)
              &args,
              sizeof(args),
              3);
+    }
+
+    void mask_attention_window(DataType dtype, void* scores, const int32_t* lengths, dim_t rows,
+                                dim_t queries, dim_t keys, dim_t offset, dim_t window) {
+      StreamGuard stream_guard;
+      if (!fits_u32(rows) || queries <= 0 || keys <= 0 || offset < 0 || window <= 0)
+        throw std::invalid_argument("Invalid attention window dimensions");
+      struct Args { uint64_t rows, queries, keys, offset, window, has_lengths; };
+      const Args args{uint64_t(rows), uint64_t(queries), uint64_t(keys),
+                       uint64_t(offset), uint64_t(window), lengths ? 1u : 0u};
+      run_rows(kernel_name("attention_window", dtype), rows, 128,
+             {{scores, size_t(rows) * keys * dtype_size(dtype)},
+              {lengths ? static_cast<const void*>(lengths) : scores,
+               lengths ? size_t(rows) * sizeof(int32_t) : dtype_size(dtype)}}, &args, sizeof(args), 2);
     }
 
     void prepare_length_mask(const int32_t* lengths,
