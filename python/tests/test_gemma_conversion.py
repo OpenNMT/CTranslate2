@@ -220,7 +220,13 @@ def test_gemma2_softcap_and_window_scores_and_cached_decode(
     )
     assert generator.compute_type == compute_type
     quantized = compute_type.startswith("int8")
-    tolerance = {"float32": 1e-5, "float16": 3e-3, "bfloat16": 3e-2}.get(compute_type)
+    check_logits = not quantized or compute_type == "int8_float32"
+    tolerance = {
+        "float32": 1e-5,
+        "float16": 3e-3,
+        "bfloat16": 3e-2,
+        "int8_float32": 3e-2,
+    }.get(compute_type)
     # Odd prompt lengths before/after the window, in a mixed-length batch.
     prompts = [[2] + [4 + (i * 7) % 60 for i in range(n - 1)] for n in (3, 5, 13)]
     if not quantized:
@@ -234,9 +240,9 @@ def test_gemma2_softcap_and_window_scores_and_cached_decode(
             )
 
     non_eos = [i for i in range(len(tokens)) if i != 1]
-    # Quantized weights can change a near-tied decision in this random model.
-    # Compare next-token greedy IDs; float paths additionally check eight
-    # incremental steps and their logits against full-sequence forwards.
+    # CPU INT8 backends can rank near-tied tokens differently in this random
+    # model. Check the logits and reference gap rather than exact FP32 IDs.
+    # Float paths additionally check eight incremental decoding steps.
     steps = 1 if quantized else 8
     results = generator.generate_batch(
         [[tokens[i] for i in ids] for ids in prompts],
@@ -244,15 +250,14 @@ def test_gemma2_softcap_and_window_scores_and_cached_decode(
         min_length=steps,
         sampling_topk=1,
         include_prompt_in_result=False,
-        return_logits_vocab=not quantized,
+        return_logits_vocab=check_logits,
     )
     for prefix, result in zip(prompts, results):
         actual_ids = result.sequences_ids[0]
-        if compute_type == "bfloat16":
-            # BF16 can choose a different near-tied token. Compare every logit
-            # on the actual history and verify greedy selection on that history.
+        if compute_type in ("bfloat16", "int8_float32"):
+            # Compare on the actual history and verify native greedy selection.
             expected_logits = _reference_logits(model, prefix, actual_ids)
-            actual = _generation_logits(result)
+            actual = _generation_logits(result, steps)
             assert actual_ids == np.argmax(actual, axis=-1).tolist()
             np.testing.assert_array_less(
                 expected_logits[:, non_eos].max(axis=-1)
@@ -263,9 +268,9 @@ def test_gemma2_softcap_and_window_scores_and_cached_decode(
             expected_ids, expected_logits = _reference_greedy(model, prefix, steps)
             assert actual_ids == expected_ids
         # Mixed-length batches also retain forced-prefix logits in the history.
-        if not quantized:
+        if check_logits:
             np.testing.assert_allclose(
-                _generation_logits(result)[:, non_eos],
+                _generation_logits(result, steps)[:, non_eos],
                 expected_logits[:, non_eos],
                 rtol=0,
                 atol=tolerance,
