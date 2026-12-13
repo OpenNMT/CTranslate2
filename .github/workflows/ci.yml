@@ -454,13 +454,31 @@ jobs:
             C:/Program Files (x86)/oneDNN
           key: windows-mkl-onednn-${{ hashFiles('python/tools/prepare_build_environment_windows_rocm.sh') }}
 
+      - name: Install ccache (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        # ccache is optional: the build script only uses it when it is on the PATH.
+        run: choco install ccache --no-progress -y || echo "::warning::ccache not installed"
+
+      - name: Cache ccache
+        uses: actions/cache@v5
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-rocm-${{ runner.os }}-${{ github.sha }}
+          restore-keys: ccache-rocm-${{ runner.os }}-
+
       - name: Build wheels
         uses: pypa/cibuildwheel@v4.2.1
         with:
           package-dir: python
           output-dir: python/wheelhouse
         env:
-          CIBW_ENVIRONMENT_LINUX: ROCM_PATH=/opt/rocm LD_LIBRARY_PATH=/opt/rocm/lib/llvm/lib:$LD_LIBRARY_PATH
+          # The Linux build runs in a container: mount the host cache directory in it.
+          CIBW_CONTAINER_ENGINE: "docker; create_args: --volume ${{ runner.temp }}/ccache:/ccache"
+          CCACHE_DIR: ${{ runner.temp }}/ccache
+          CCACHE_MAXSIZE: 2G
+          CCACHE_COMPILERCHECK: content
+          CIBW_ENVIRONMENT_LINUX: ROCM_PATH=/opt/rocm LD_LIBRARY_PATH=/opt/rocm/lib/llvm/lib:$LD_LIBRARY_PATH CCACHE_DIR=/ccache CCACHE_MAXSIZE=2G CCACHE_COMPILERCHECK=content
           CIBW_ENVIRONMENT_WINDOWS: CTRANSLATE2_ROOT='${{ github.workspace }}\install'
           CIBW_BEFORE_ALL_LINUX: python/tools/prepare_build_environment_linux_rocm.sh
           CIBW_BEFORE_ALL_WINDOWS: bash python/tools/prepare_build_environment_windows_rocm.sh

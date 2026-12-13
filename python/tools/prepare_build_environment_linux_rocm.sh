@@ -14,6 +14,15 @@ rm -rf /host/opt/hostedtoolcache/{CodeQL,go,node,Ruby}
 rm -rf /host/opt/{microsoft,az,google}
 df -h
 
+# ccache is optional: use it when it can be installed (the cache directory is
+# mounted at /ccache by the CI workflow).
+dnf install -y epel-release ccache || echo "ccache not available"
+CMAKE_LAUNCHER_OPTIONS=''
+if command -v ccache > /dev/null; then
+    CMAKE_LAUNCHER_OPTIONS='-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_HIP_COMPILER_LAUNCHER=ccache'
+    ccache --zero-stats
+fi
+
 export LIBRARY_PATH="/opt/rh/gcc-toolset-14/root/usr/lib/gcc/x86_64-redhat-linux/14:${LIBRARY_PATH:-}"
 
 tee /etc/yum.repos.d/rocm.repo <<EOF
@@ -51,10 +60,11 @@ export LD_LIBRARY_PATH="/usr/local/lib/:$LD_LIBRARY_PATH"
 
 mkdir build-release && cd build-release
 
-cmake -DCMAKE_C_COMPILER=amdclang -DCMAKE_CXX_COMPILER=amdclang++ -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS="-msse4.1 -Wno-deprecated-literal-operator" -DCMAKE_HIP_FLAGS="-Wno-deprecated-literal-operator" -DBUILD_CLI=OFF -DWITH_DNNL=ON -DOPENMP_RUNTIME=COMP -DWITH_HIP=ON -DCMAKE_HIP_ARCHITECTURES="$PYTORCH_ROCM_ARCH" ..
+cmake -DCMAKE_C_COMPILER=amdclang -DCMAKE_CXX_COMPILER=amdclang++ -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS="-msse4.1 -Wno-deprecated-literal-operator" -DCMAKE_HIP_FLAGS="-Wno-deprecated-literal-operator" -DBUILD_CLI=OFF -DWITH_DNNL=ON -DOPENMP_RUNTIME=COMP -DWITH_HIP=ON -DCMAKE_HIP_ARCHITECTURES="$PYTORCH_ROCM_ARCH" $CMAKE_LAUNCHER_OPTIONS ..
 
 VERBOSE=1 make -j$(nproc) install
 cd ..
+if command -v ccache > /dev/null; then ccache --show-stats; fi
 rm -r build-release
 
 cp README.md python/
