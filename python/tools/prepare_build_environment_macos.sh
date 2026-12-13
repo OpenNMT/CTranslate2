@@ -4,13 +4,6 @@ set -x
 
 brew install libomp ccache
 
-# Use ccache (cache directory restored by the CI workflow) when available.
-CMAKE_LAUNCHER_OPTIONS=''
-if command -v ccache > /dev/null; then
-    CMAKE_LAUNCHER_OPTIONS='-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache'
-    ccache --zero-stats
-fi
-
 # Get the actual libomp path
 LIBOMP_PREFIX=$(brew --prefix libomp)
 
@@ -60,10 +53,7 @@ else
           -DOpenMP_CXX_FLAGS="${OpenMP_CXX_FLAGS}" \
           -DOpenMP_omp_LIBRARY="${OpenMP_omp_LIBRARY}" \
           -DCMAKE_C_FLAGS="${CPPFLAGS}" \
-          -DCMAKE_CXX_FLAGS="${CPPFLAGS}" \
-          $CMAKE_LAUNCHER_OPTIONS .
-    # Compile as the current user so that ccache uses the restored cache;
-    # only the installation needs root.
+          -DCMAKE_CXX_FLAGS="${CPPFLAGS}" .
     make -j$(sysctl -n hw.physicalcpu_max)
     sudo make install
     cd ..
@@ -80,13 +70,11 @@ cmake -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
       -DOpenMP_C_FLAGS="${OpenMP_C_FLAGS}" \
       -DOpenMP_CXX_FLAGS="${OpenMP_CXX_FLAGS}" \
       -DOpenMP_omp_LIBRARY="${OpenMP_omp_LIBRARY}" \
-      $CMAKE_LAUNCHER_OPTIONS \
       $CMAKE_EXTRA_OPTIONS ..
 
 VERBOSE=1 make -j$(sysctl -n hw.physicalcpu_max)
 sudo make install
 cd ..
-if command -v ccache > /dev/null; then ccache --show-stats; fi
 rm -r build-release
 
 cp README.md python/
