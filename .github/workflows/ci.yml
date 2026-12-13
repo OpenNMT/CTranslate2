@@ -9,6 +9,8 @@ on:
   pull_request:
     branches:
       - master
+    # "labeled" lets a maintainer start the full CI (as on master) with the "full_ci" label.
+    types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
 
 env:
@@ -17,6 +19,7 @@ env:
 
 jobs:
   build-and-test-cpp-x86_64:
+    if: github.event.action != 'labeled' || github.event.label.name == 'full_ci'
     runs-on: ${{ matrix.os }}
     env:
       CT2_VERBOSE: 1
@@ -78,6 +81,7 @@ jobs:
           tests/ctranslate2_test tests/data
           
   build-and-test-cpp-x86_64-address_sanitizer:
+    if: github.event.action != 'labeled' || github.event.label.name == 'full_ci'
     runs-on: ubuntu-22.04
     env:
       CT2_VERBOSE: 1
@@ -121,6 +125,7 @@ jobs:
           ASAN_OPTIONS=detect_leaks=1:print_stats=1 tests/ctranslate2_test tests/data
 
   build-and-test-cpp-x86_64-thread_sanitizer:
+    if: github.event.action != 'labeled' || github.event.label.name == 'full_ci'
     runs-on: ubuntu-22.04
     env:
       CT2_VERBOSE: 1
@@ -164,6 +169,7 @@ jobs:
           TSAN_OPTIONS="ignore_noninstrumented_modules=1:halt_on_error=1" tests/ctranslate2_test tests/data
 
   build-and-test-cpp-arm64:
+    if: github.event.action != 'labeled' || github.event.label.name == 'full_ci'
     runs-on: ${{ matrix.os }}
     env:
       CT2_VERBOSE: 1
@@ -264,6 +270,7 @@ jobs:
           tests/Release/ctranslate2_test.exe tests/data
 
   build-and-test-mps:
+    if: github.event.action != 'labeled' || github.event.label.name == 'full_ci'
     runs-on: macos-15
     timeout-minutes: 30
     env:
@@ -361,11 +368,12 @@ jobs:
             python-mps-results.xml
 
   build-python-wheels:
+    if: github.event.action != 'labeled' || github.event.label.name == 'full_ci'
     # The Intel macOS wheel is the slowest build and no pull request test uses it:
-    # on pull requests its job runs on a cheap runner and skips every step.
-    runs-on: ${{ matrix.os == 'macos-15-intel' && github.event_name == 'pull_request' && 'ubuntu-22.04' || matrix.os }}
+    # on pull requests without the "full_ci" label its job runs on a cheap runner and skips every step.
+    runs-on: ${{ matrix.os == 'macos-15-intel' && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full_ci') && 'ubuntu-22.04' || matrix.os }}
     env:
-      SKIP_BUILD: ${{ matrix.os == 'macos-15-intel' && github.event_name == 'pull_request' }}
+      SKIP_BUILD: ${{ matrix.os == 'macos-15-intel' && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full_ci') }}
     strategy:
       matrix:
         os: [ubuntu-22.04, windows-2022]
@@ -427,11 +435,12 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/master')) ||
-      (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'release_gates'))
+      (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'full_ci'))
     needs: [build-python-wheels]
     uses: ./.github/workflows/release-gate.yml
 
   build-python-wheels-rocm:
+    if: github.event.action != 'labeled' || github.event.label.name == 'full_ci'
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
@@ -652,6 +661,7 @@ jobs:
           pytest -v python/tests/test_fairseq.py python/tests/test_opennmt_py.py python/tests/test_opennmt_tf.py -p no:hydra
 
   check-python-style:
+    if: github.event.action != 'labeled' || github.event.label.name == 'full_ci'
     runs-on: ubuntu-latest
 
     steps:
@@ -716,8 +726,9 @@ jobs:
 
   build-and-push-docker-images:
     if: >-
-      github.event_name == 'push' &&
-      (startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/master')
+      (github.event_name == 'push' &&
+      (startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/master')) ||
+      (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'full_ci'))
     needs:
       - build-and-test-cpp-x86_64
       - build-and-test-cpp-x86_64-address_sanitizer
