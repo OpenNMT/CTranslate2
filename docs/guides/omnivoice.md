@@ -28,9 +28,10 @@ audio = tts.generate("Hello, how are you today?", duration=2.0, language="en", s
 sf.write("speech.wav", audio, tts.sample_rate)
 ```
 
-`device="cpu"` uses the same generation algorithm. CUDA/HIP implementations are
-included but have not been built or executed during the initial Apple Silicon
-qualification. CUDA/ROCm support remains unqualified until those checks run.
+`device="cpu"` and `device="cuda"` use the same generation algorithm. The CUDA
+path has been built and checked on an RTX 3090. Real-checkpoint FP32 logits match
+PyTorch greedy choices in the tested generation states, and identical-code PCM
+matches the FP32 reference. ROCm qualification remains pending.
 
 The initial text API requires an explicit duration of up to 30 seconds. Language
 conditioning uses checkpoint language codes such as `en` and `zh`; language-name
@@ -68,8 +69,26 @@ position ranking remain on the model device throughout the loop; only schedule
 metadata is copied between steps. Non-finite generation logits cause an error
 before audio is returned. Converted models select tiled bidirectional Metal
 attention automatically for supported FP16/FP32 shapes, with FP32 online softmax
-and accumulation. Other configurations use generic attention. The separate
+and accumulation. On Ampere or newer CUDA GPUs, a CUDA 12 or newer build also
+selects fused bidirectional attention for FP16/BF16 heads of width 128. Prefix
+padding masks and query/key tails are supported. Other configurations use generic
+attention. The separate
 `flash_attention` constructor option and tensor parallelism remain unsupported.
+
+CUDA OmniVoice projections accumulate FP16 products in FP32. This substantially
+reduces the numerical differences from the PyTorch reference; FP16 still needs
+broader speech-quality qualification. Narrow RMSNorm and audio class selection
+use warp reductions. Seeded position noise, stable ties, the generation schedule,
+and rejection of non-finite logits are preserved.
+
+With the default asynchronous CUDA allocator and CUDA 11.4 or newer, each replica
+caches one CUDA graph for its latest batch/sequence shape. Its input IDs, audio
+mask, and lengths are refreshed for each request. Changing text, lengths, seed,
+guidance, or step count reuses that forward graph while the iterative schedule
+continues to run normally. The first request for a shape includes graph setup.
+Set `CT2_OMNIVOICE_CUDA_GRAPH=0` to compare ordinary execution, or
+`CT2_OMNIVOICE_FUSED_ATTENTION=0` to compare generic CUDA attention. The
+`cub_caching` allocator uses ordinary execution.
 
 ## Low-level API and validation
 

@@ -314,6 +314,31 @@ def test_omnivoice_iterative_generation(
         assert (np.asarray(output) < 12).all()
 
 
+@test_utils.require_cuda
+def test_omnivoice_cuda_graph_reuses_changed_inputs_and_options(omnivoice_case):
+    source, path, _, _ = omnivoice_case
+    model = ctranslate2.models.OmniVoice(path, device="cuda", compute_type="float32")
+    cases = [(17, 2, [7, 5], [4, 3]), (41, 0, [6, 4], [3, 2]), (73, 2, [7, 5], [4, 3])]
+    for seed, guidance, item_lengths, targets in cases:
+        ids, mask, _ = inputs()
+        ids[mask[:, None, :].repeat(3, axis=1).astype(bool)] = 12
+        ids[:, 0, 0] = 1 + seed % 10
+        lengths = np.array(item_lengths, dtype=np.int32)
+        expected = _reference_generate(
+            source, ids, mask, lengths, targets, 4, guidance, 5, seed
+        )
+        actual = model.generate_tokens(
+            *[ctranslate2.StorageView.from_array(x) for x in (ids, mask, lengths)],
+            targets,
+            num_steps=4,
+            guidance_scale=guidance,
+            position_temperature=5,
+            seed=seed,
+        )
+        for output, reference in zip(actual, expected):
+            np.testing.assert_array_equal(np.asarray(output), reference)
+
+
 @pytest.fixture(scope="module")
 def audio_decoder_case(omnivoice_case, tmp_path_factory):
     pytest.importorskip("transformers", minversion="5.3")
@@ -452,7 +477,7 @@ def test_omnivoice_generation_rejects_invalid_options(omnivoice_case, options):
         model.generate_tokens(
             *[ctranslate2.StorageView.from_array(x) for x in (ids, mask, lengths)],
             [4, 3],
-            **options
+            **options,
         )
 
 
@@ -484,7 +509,7 @@ def test_omnivoice_generation_rejects_nonfinite_logits(
         model.generate_tokens(
             *[ctranslate2.StorageView.from_array(x) for x in (ids, mask, lengths)],
             [4, 3],
-            num_steps=1
+            num_steps=1,
         )
 
 

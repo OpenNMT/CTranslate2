@@ -6,12 +6,32 @@
 #include <limits>
 
 #include "ctranslate2/ops/omnivoice_unmask.h"
+#include "env.h"
+#ifdef CT2_WITH_CUDA
+#  include "cuda/utils.h"
+#endif
 #ifdef CT2_WITH_MPS
 #  include "mps/utils.h"
 #endif
 
 namespace ctranslate2 {
   namespace models {
+
+    struct OmniVoiceCudaGraph {
+#if defined(CT2_WITH_CUDA) && !defined(CT2_USE_HIP) && CUDART_VERSION >= 11040
+      StorageView ids, mask, lengths, logits;
+      cudaGraphExec_t executable = nullptr;
+      int device_index = 0;
+
+      ~OmniVoiceCudaGraph() {
+        const ScopedDeviceSetter setter(Device::CUDA, device_index);
+        if (executable)
+          cudaGraphExecDestroy(executable);
+      }
+#endif
+    };
+
+    OmniVoiceReplica::~OmniVoiceReplica() = default;
 
     bool OmniVoiceModel::is_quantizable(const std::string& name) const {
       return Model::is_quantizable(name) && name.find("embeddings") == std::string::npos
@@ -37,7 +57,7 @@ namespace ctranslate2 {
       if (model.tensor_parallel())
         throw std::invalid_argument("OmniVoice tensor parallelism is not supported");
       if (model.use_flash_attention())
-        throw std::invalid_argument("OmniVoice bidirectional FlashAttention is not yet qualified");
+        throw std::invalid_argument("OmniVoice selects its bidirectional attention path automatically");
       const auto setter = model.get_scoped_device_setter();
       return std::make_unique<OmniVoiceReplica>(
         std::static_pointer_cast<const OmniVoiceModel>(model.shared_from_this()));
@@ -155,6 +175,50 @@ namespace ctranslate2 {
       auto device_ids = ids.to(device);
       auto device_mask = mask.to(device);
       auto device_lengths = all_lengths.to(device);
+#if defined(CT2_WITH_CUDA) && !defined(CT2_USE_HIP) && CUDART_VERSION >= 11040
+      const bool use_graph = device == Device::CUDA
+        && read_bool_from_env("CT2_OMNIVOICE_CUDA_GRAPH", true)
+        && read_string_from_env("CT2_CUDA_ALLOCATOR", "cuda_malloc_async") == "cuda_malloc_async";
+      if (use_graph) {
+        if (!_cuda_graph || !_cuda_graph->executable || _cuda_graph->ids.shape() != device_ids.shape()) {
+          _cuda_graph = std::make_unique<OmniVoiceCudaGraph>();
+          auto& graph = *_cuda_graph;
+          graph.device_index = _model->device_index();
+          graph.ids = device_ids;
+          graph.mask = device_mask;
+          graph.lengths = device_lengths;
+          // Initialize lazy RoPE and cuBLAS state before capture. The graph's
+          // output is allocated outside capture and survives every replay.
+          graph.logits = forward_device(graph.ids, graph.mask, graph.lengths).to_float32();
+          const auto stream = cuda::get_cuda_stream();
+          cudaGraph_t captured = nullptr;
+          try {
+            CUDA_CHECK(cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal));
+            {
+              const auto output = forward_device(graph.ids, graph.mask, graph.lengths).to_float32();
+              graph.logits.copy_from(output);
+            }
+            CUDA_CHECK(cudaStreamEndCapture(stream, &captured));
+            CUDA_CHECK(cudaGraphInstantiate(&graph.executable, captured, nullptr, nullptr, 0));
+          } catch (...) {
+            cudaStreamCaptureStatus capture_status = cudaStreamCaptureStatusNone;
+            cudaStreamIsCapturing(stream, &capture_status);
+            if (capture_status != cudaStreamCaptureStatusNone)
+              cudaStreamEndCapture(stream, &captured);
+            if (captured)
+              cudaGraphDestroy(captured);
+            _cuda_graph.reset();
+            throw;
+          }
+          cudaGraphDestroy(captured);
+        } else {
+          _cuda_graph->ids.copy_from(device_ids);
+          _cuda_graph->mask.copy_from(device_mask);
+          _cuda_graph->lengths.copy_from(device_lengths);
+        }
+        device_ids.shallow_copy(_cuda_graph->ids);
+      }
+#endif
       StorageView invalid_logits({1}, int32_t(0), device);
       std::vector<dim_t> remaining;
       for (const auto target : target_lengths) remaining.push_back(_books * target);
@@ -176,7 +240,14 @@ namespace ctranslate2 {
           active |= count > 0;
         }
         if (!active) continue;
-        const auto logits = forward_device(device_ids, device_mask, device_lengths).to_float32();
+        StorageView logits;
+#if defined(CT2_WITH_CUDA) && !defined(CT2_USE_HIP) && CUDART_VERSION >= 11040
+        if (use_graph) {
+          CUDA_CHECK(cudaGraphLaunch(_cuda_graph->executable, cuda::get_cuda_stream()));
+          logits.shallow_copy(_cuda_graph->logits);
+        } else
+#endif
+          logits = forward_device(device_ids, device_mask, device_lengths).to_float32();
         ops::OmniVoiceUnmask(mask_id, options.guidance_scale, options.layer_penalty,
                             options.position_temperature, options.seed, uint32_t(step))(
                               logits, metadata.to(device), device_ids, invalid_logits);
@@ -208,6 +279,10 @@ namespace ctranslate2 {
                                                  const StorageView& lengths) {
       const auto device = _model->device();
       const auto dtype = _layers.front()->output_type();
+#if defined(CT2_WITH_CUDA) && !defined(CT2_USE_HIP)
+      // OmniVoice follows PyTorch's FP32 accumulation for FP16 projections.
+      const cuda::UseTrueFp16GemmInScope accumulate_fp32(false);
+#endif
       StorageView input(dtype, device), output(dtype, device);
       ops::AudioEmbedding()(ids, mask, _text_embeddings, _audio_embeddings, input);
       auto length_mask = layers::AttentionLayer::prepare_length_mask(

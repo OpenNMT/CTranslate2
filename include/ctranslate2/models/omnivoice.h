@@ -9,6 +9,8 @@
 namespace ctranslate2 {
   namespace models {
 
+    struct OmniVoiceCudaGraph;
+
     struct OmniVoiceGenerationOptions {
       size_t num_steps = 32;
       float guidance_scale = 2.f;
@@ -31,6 +33,7 @@ namespace ctranslate2 {
     public:
       static std::unique_ptr<OmniVoiceReplica> create_from_model(const Model& model);
       explicit OmniVoiceReplica(const std::shared_ptr<const OmniVoiceModel>& model);
+      ~OmniVoiceReplica() override;
 
       // CPU INT32 IDs [B,C,T], audio mask [B,T], and lengths [B]. Returns
       // logits [B,C,T,V] on the requested device. No autoregressive KV state.
@@ -57,6 +60,7 @@ namespace ctranslate2 {
       const layers::LayerNorm _norm;
       const layers::Dense _audio_head;
       const std::unique_ptr<layers::OmniVoiceAudioDecoder> _audio_decoder;
+      std::unique_ptr<OmniVoiceCudaGraph> _cuda_graph;
     };
 
     class OmniVoice : public ReplicaPool<OmniVoiceReplica> {

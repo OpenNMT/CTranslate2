@@ -14,6 +14,7 @@
 
 #include "dispatch.h"
 #include "cpu/parallel.h"
+#include "env.h"
 
 #ifdef CT2_WITH_CUDA
 #  include "cuda/utils.h"
@@ -228,7 +229,7 @@ namespace ctranslate2 {
           && !relative_attention_bias
           && !alibi
           && !attention
-          && ops::FusedAttention(prefer_tiled_attention)(queries,
+          && ops::FusedAttention(prefer_tiled_attention, !is_decoder)(queries,
                                    keys,
                                    values,
                                    values_lengths,
@@ -402,6 +403,20 @@ namespace ctranslate2 {
       x.reshape({x.dim(0), x.dim(1) * x.dim(2), x.dim(3), x.dim(4)});
     }
 
+    static bool prefer_tiled_attention(const models::Model& model, DataType dtype, dim_t head_dim) {
+#ifdef CT2_WITH_OMNIVOICE_FUSED_ATTENTION
+      if (model.device() == Device::CUDA
+          && model.config.is_object() && model.config.value("model_type", "") == "omnivoice"
+          && (dtype == DataType::FLOAT16 || dtype == DataType::BFLOAT16)
+          && head_dim == 128 && cuda::get_device_properties(model.device_index()).major >= 8)
+        return read_bool_from_env("CT2_OMNIVOICE_FUSED_ATTENTION", true);
+#endif
+      return model.device() == Device::MPS
+        && (dtype == DataType::FLOAT32 || dtype == DataType::FLOAT16)
+        && model.config.contains("mps_tiled_attention")
+        && model.config.at("mps_tiled_attention").get<bool>();
+    }
+
     MultiHeadAttention::MultiHeadAttention(const models::Model& model,
                                            const std::string& scope,
                                            dim_t num_heads,
@@ -417,11 +432,7 @@ namespace ctranslate2 {
       , _absolute_window(model.get_flag_with_default(scope + "/absolute_window", false))
       , _attn_logit_softcapping(model.get_attribute_with_default<float>(
                                  scope + "/attn_logit_softcapping", 0.f))
-      , _prefer_tiled_attention(model.device() == Device::MPS
-                                  && (_linear[0].output_type() == DataType::FLOAT32
-                                      || _linear[0].output_type() == DataType::FLOAT16)
-                                  && model.config.contains("mps_tiled_attention")
-                                  && model.config.at("mps_tiled_attention").get<bool>())
+      , _prefer_tiled_attention(prefer_tiled_attention(model, _linear[0].output_type(), _d_head))
       , _merge_time_and_head_dims(_multi_query
                                   && !_prefer_tiled_attention
                                   && !_absolute_window

@@ -1,6 +1,7 @@
 #include "ctranslate2/ops/audio_embedding.h"
 
 #include "cuda/helpers.h"
+#include "cuda/utils.h"
 
 namespace ctranslate2 {
   namespace ops {
@@ -31,8 +32,9 @@ namespace ctranslate2 {
                                  StorageView& output) const {
       const auto blocks = std::min(dim_t(65535), (output.size() + 255) / 256);
       audio_embedding_kernel<<<blocks, 256, 0, cuda::get_cuda_stream()>>>(
-        ids.data<int32_t>(), audio_mask.data<int32_t>(), text_weight.data<T>(),
-        audio_weight.data<T>(), output.data<T>(), output.size(), ids.dim(1), ids.dim(2),
+        ids.data<int32_t>(), audio_mask.data<int32_t>(),
+        cuda::device_cast(text_weight.data<T>()), cuda::device_cast(audio_weight.data<T>()),
+        cuda::device_cast(output.data<T>()), output.size(), ids.dim(1), ids.dim(2),
         output.dim(2), audio_weight.dim(0) / ids.dim(1));
       CUDA_CHECK(cudaGetLastError());
     }

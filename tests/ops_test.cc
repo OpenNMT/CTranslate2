@@ -7,6 +7,7 @@
 #include "test_utils.h"
 #include "ctranslate2/layers/attention.h"
 #include "ctranslate2/ops/ops.h"
+#include "ctranslate2/ops/fused_attention.h"
 #include "ctranslate2/ops/omnivoice_unmask.h"
 #include "ctranslate2/primitives.h"
 #include "ctranslate2/random.h"
@@ -1587,7 +1588,7 @@ TEST_P(OpDeviceFPTest, Conv1DPointwiseBatchedGroups) {
   for (dim_t time : {7, 64, 151})
     for (dim_t groups : {1, 2})
       for (bool with_bias : {false, true}) {
-        StorageView x({2, 6, time}), w({10, 6 / groups, 1}), bias({10});
+        StorageView x({2, 6, time}), w({10, 6 / groups, 1}), bias(Shape{10});
         for (dim_t i = 0; i < x.size(); ++i) x.at<float>(i) = std::sin(float(i) * .13f);
         for (dim_t i = 0; i < w.size(); ++i) w.at<float>(i) = std::cos(float(i) * .27f) * .2f;
         for (dim_t i = 0; i < bias.size(); ++i) bias.at<float>(i) = float(i) * .01f;
@@ -3043,6 +3044,68 @@ TEST_P(OpDeviceTest, OmniVoiceUnmaskMatchesCpuAcrossSortSizesAndTies) {
       expect_storage_eq(ids, expected);
       expect_storage_eq(status, expected_status);
     }
+}
+
+TEST_P(OpDeviceTest, FusedBidirectionalAttentionPrefixMasksAndTails) {
+  const auto device = GetParam();
+  if (device != Device::CUDA)
+    GTEST_SKIP();
+  for (const auto dtype : {DataType::FLOAT16, DataType::BFLOAT16}) {
+    for (const dim_t query_time : {dim_t(1), dim_t(65), dim_t(137)}) {
+      const dim_t key_time = query_time + 4;
+      constexpr dim_t batch = 3, heads = 2, depth = 128;
+      StorageView q({batch, heads, query_time, depth});
+      StorageView k({batch, heads, key_time, depth});
+      StorageView v(k.shape());
+      for (dim_t i = 0; i < q.size(); ++i)
+        q.data<float>()[i] = std::sin(float(i) * .17f) * (query_time == 65 ? 9.f : 1.f);
+      for (dim_t i = 0; i < k.size(); ++i) {
+        k.data<float>()[i] = std::cos(float(i) * .13f) * (query_time == 65 ? 7.f : 1.f);
+        v.data<float>()[i] = std::sin(float(i) * .07f);
+      }
+      // Compute the scalar reference from the exact low-precision inputs.
+      q = q.to(dtype).to_float32();
+      k = k.to(dtype).to_float32();
+      v = v.to(dtype).to_float32();
+      StorageView lengths({batch, heads, query_time}, int32_t(0));
+      StorageView expected(q.shape(), 0.f);
+      const float scale = 1.f / std::sqrt(float(depth));
+      for (dim_t b = 0; b < batch; ++b) {
+        const dim_t length = b == 0 ? 0 : (b == 1 ? 1 : key_time - 1);
+        for (dim_t h = 0; h < heads; ++h)
+          for (dim_t t = 0; t < query_time; ++t) {
+            lengths.data<int32_t>()[(b * heads + h) * query_time + t] = length;
+            std::vector<double> scores(length);
+            double maximum = -std::numeric_limits<double>::infinity();
+            for (dim_t s = 0; s < length; ++s) {
+              double dot = 0;
+              for (dim_t d = 0; d < depth; ++d)
+                dot += double(q.at<float>({b, h, t, d})) * k.at<float>({b, h, s, d});
+              scores[s] = dot * scale;
+              maximum = std::max(maximum, scores[s]);
+            }
+            double sum = 0;
+            for (auto& score : scores) {
+              score = std::exp(score - maximum);
+              sum += score;
+            }
+            for (dim_t d = 0; d < depth; ++d) {
+              double value = 0;
+              for (dim_t s = 0; s < length; ++s)
+                value += scores[s] / sum * v.at<float>({b, h, s, d});
+              expected.at<float>({b, h, t, d}) = value;
+            }
+          }
+      }
+      const auto dq = q.to(dtype).to(device), dk = k.to(dtype).to(device);
+      const auto dv = v.to(dtype).to(device), mask = lengths.to(device);
+      StorageView actual(dtype, device);
+      if (!ops::FusedAttention(true, true)(dq, dk, dv, &mask, scale, false, actual))
+        GTEST_SKIP() << "Fused bidirectional attention requires an Ampere or newer CUDA GPU";
+      expect_storage_eq(actual.to_float32(), expected, dtype == DataType::FLOAT16 ? 3e-3f : 3e-2f);
+      EXPECT_FALSE(ops::FusedAttention(true)(dq, dk, dv, &mask, scale, false, actual));
+    }
+  }
 }
 
 TEST_P(OpDeviceTest, OmniVoiceUnmaskReportsNonFiniteLogits) {

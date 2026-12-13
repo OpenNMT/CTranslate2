@@ -275,6 +275,7 @@ set(SOURCES
   src/vocabulary_map.cc
 )
 set(CUDA_SOURCES
+  src/ops/fused_attention_gpu.cu
   src/ops/audio_embedding_gpu.cu
   src/ops/omnivoice_unmask_gpu.cu
   src/ops/causal_depthwise_conv1d_gpu.cu
@@ -576,8 +577,13 @@ if (WITH_CUDA)
   set(CMAKE_CUDA_HOST_COMPILER ${CMAKE_CXX_COMPILER})
   set(CMAKE_CUDA_STANDARD 17)
   set(CMAKE_CUDA_STANDARD_REQUIRED ON)
+  set_source_files_properties(src/ops/fused_attention_gpu.cu PROPERTIES
+    COMPILE_OPTIONS "--expt-relaxed-constexpr;--expt-extended-lambda")
   enable_language(CUDA)
   find_package(CUDAToolkit 11.0 REQUIRED)
+  if(CUDAToolkit_VERSION VERSION_GREATER_EQUAL 12.0)
+    add_definitions(-DCT2_WITH_OMNIVOICE_FUSED_ATTENTION)
+  endif()
   list(APPEND CMAKE_MODULE_PATH ${PROJECT_SOURCE_DIR}/cmake)
   if (WITH_TENSOR_PARALLEL)
     find_package(MPI REQUIRED)

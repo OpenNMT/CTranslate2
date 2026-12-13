@@ -16,6 +16,7 @@ namespace ctranslate2 {
       return false;
     }
 
+#ifndef CT2_WITH_OMNIVOICE_FUSED_ATTENTION
     template<>
     bool FusedAttention::compute<Device::CUDA>(const StorageView&,
                                                 const StorageView&,
@@ -26,6 +27,7 @@ namespace ctranslate2 {
                                                 StorageView&) const {
       return false;
     }
+#endif
 
     template<>
     bool FusedAttention::supports_interleaved_queries<Device::CPU>(DataType) const {
