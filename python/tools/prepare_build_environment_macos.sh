@@ -2,7 +2,13 @@
 set -e
 set -x
 
-brew install libomp ccache
+brew install libomp
+
+# Use the prebuilt ccache: on Intel runners Homebrew builds its dependencies
+# (including LLVM) from source, which takes hours.
+curl -sSL https://github.com/ccache/ccache/releases/download/v4.14.4/ccache-4.14.4-darwin.tar.gz | tar xz
+sudo cp ccache-4.14.4-darwin/ccache /usr/local/bin/ccache
+rm -r ccache-4.14.4-darwin
 
 # Get the actual libomp path
 LIBOMP_PREFIX=$(brew --prefix libomp)
