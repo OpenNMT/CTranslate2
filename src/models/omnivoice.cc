@@ -6,6 +6,9 @@
 #include <limits>
 
 #include "ctranslate2/ops/omnivoice_unmask.h"
+#ifdef CT2_WITH_MPS
+#  include "mps/utils.h"
+#endif
 
 namespace ctranslate2 {
   namespace models {
@@ -210,6 +213,11 @@ namespace ctranslate2 {
       auto length_mask = layers::AttentionLayer::prepare_length_mask(
         lengths, _heads, ids.dim(2), false, _layers.front()->get_self_attention().multi_query());
       for (const auto& layer : _layers) {
+#ifdef CT2_WITH_MPS
+        // One layer bounds retained scratch memory; allocations cannot be
+        // recycled while its operations are still being encoded.
+        const mps::ScopedBufferRelease releases(device == Device::MPS);
+#endif
         (*layer)(input, &length_mask, output);
         input = std::move(output);
       }

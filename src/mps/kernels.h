@@ -344,6 +344,11 @@ namespace ctranslate2 {
     // Computes softmax(scale * Q * K^T) * V for contiguous FP16 attention
     // matrices. Returns false when the shape is outside the specialized
     // decoder path so callers can use the generic operators.
+    bool tiled_attention(DataType dtype, const void* queries, const void* keys,
+                         const void* values, const int32_t* lengths, void* output,
+                         dim_t matrix_batch, dim_t queries_length, dim_t keys_length,
+                         dim_t depth, float scale);
+
     bool fused_attention(DataType dtype,
                          const void* queries,
                          const void* keys,

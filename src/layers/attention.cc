@@ -217,7 +217,8 @@ namespace ctranslate2 {
                                StorageView* position_bias,
                                bool interleaved_queries,
                                dim_t window, dim_t offset,
-                               float attn_logit_softcapping) {
+                               float attn_logit_softcapping,
+                               bool prefer_tiled_attention) {
       PROFILE("dot_product_attention");
 
       if (!window && !attn_logit_softcapping
@@ -227,7 +228,7 @@ namespace ctranslate2 {
           && !relative_attention_bias
           && !alibi
           && !attention
-          && ops::FusedAttention()(queries,
+          && ops::FusedAttention(prefer_tiled_attention)(queries,
                                    keys,
                                    values,
                                    values_lengths,
@@ -263,7 +264,7 @@ namespace ctranslate2 {
                               beam_size,
                               alibi,
                               position_bias,
-                              false, window, offset, attn_logit_softcapping);
+                              false, window, offset, attn_logit_softcapping, prefer_tiled_attention);
         transpose_op(standard_output, output);
         return;
       }
@@ -416,7 +417,13 @@ namespace ctranslate2 {
       , _absolute_window(model.get_flag_with_default(scope + "/absolute_window", false))
       , _attn_logit_softcapping(model.get_attribute_with_default<float>(
                                  scope + "/attn_logit_softcapping", 0.f))
+      , _prefer_tiled_attention(model.device() == Device::MPS
+                                  && (_linear[0].output_type() == DataType::FLOAT32
+                                      || _linear[0].output_type() == DataType::FLOAT16)
+                                  && model.config.contains("mps_tiled_attention")
+                                  && model.config.at("mps_tiled_attention").get<bool>())
       , _merge_time_and_head_dims(_multi_query
+                                  && !_prefer_tiled_attention
                                   && !_absolute_window
                                   && !_relative_attention_bias
                                   && !_relative_position_keys
@@ -726,7 +733,7 @@ namespace ctranslate2 {
                             position_bias,
                             interleaved_beam_layout,
                             _absolute_window ? _sliding_window : 0,
-                            offset, _attn_logit_softcapping);
+                            offset, _attn_logit_softcapping, _prefer_tiled_attention);
 
       if (!_absolute_window && prefilling && cached_keys && cached_keys->shape()[2] > _sliding_window) {
         // set only last sliding_window tokens to cached_keys and cached_values after computing attention

@@ -66,8 +66,10 @@ Every step recomputes bidirectional attention over the current sequence. Reusing
 an autoregressive KV cache would give incorrect results. Tokens, logits and
 position ranking remain on the model device throughout the loop; only schedule
 metadata is copied between steps. Non-finite generation logits cause an error
-before audio is returned. FlashAttention and tensor parallelism are explicitly
-rejected until qualified for this model.
+before audio is returned. Converted models select tiled bidirectional Metal
+attention automatically for supported FP16/FP32 shapes, with FP32 online softmax
+and accumulation. Other configurations use generic attention. The separate
+`flash_attention` constructor option and tensor parallelism remain unsupported.
 
 ## Low-level API and validation
 
@@ -84,7 +86,7 @@ Transformers references. The codec checks cover odd lengths and DAC's odd-stride
 output padding, residual dilation, Snake activation, and removal of the final
 `tanh`. Folded codebook projections are computed once during conversion.
 
-Real-model checks on `k2-fsa/OmniVoice` show FP32 Metal logits within 0.00033 of
+Real-model checks on `k2-fsa/OmniVoice` show FP32 Metal logits within 0.00026 of
 PyTorch MPS, with identical greedy choices across four saved generation states.
 The earlier four-step deterministic request also produced identical audio codes
 against the CPU FP32 reference. FP16 has bounded logit and token differences;
@@ -94,18 +96,33 @@ cross-platform coverage remain open.
 On an 8 GB Apple M1, matched 32-step requests using PyTorch 2.6 SDPA and FP32
 MPS codecs gave these total synthesis times (median of five warm requests):
 
-| Backbone | Audio duration | CTranslate2 MPS | PyTorch MPS |
-| --- | ---: | ---: | ---: |
-| FP16 | 2 s | 6.24 s | 6.93 s |
-| FP16 | 6 s | 15.34 s | 13.23 s |
-| FP32 | 2 s | 7.73 s | 7.97 s |
-| FP32 | 6 s | 19.88 s | 14.83 s |
+| Backbone | Audio duration | CTranslate2 MPS | PyTorch MPS | PyTorch / CTranslate2 |
+| --- | ---: | ---: | ---: | ---: |
+| FP16 | 2 s | 5.02 s | 6.54 s | 1.30× |
+| FP16 | 6 s | 11.42 s | 13.15 s | 1.15× |
+| FP32 | 2 s | 6.27 s | 7.94 s | 1.27× |
+| FP32 | 6 s | 15.05 s | 15.54 s | 1.03× |
 
 These use matching English phrases suited to each duration, guidance 2, position
 temperature 5 and codebook penalty 5. All eight saved samples transcribe correctly
 in a small Whisper ASR smoke check; this does not establish corpus speech quality.
 Loading is excluded. The engines use different seeded random streams;
-all requests have the same fixed shapes and number of transformer passes. This
-prototype does not consistently outperform PyTorch MPS or synthesize in real
-time on this machine. Native codec decoding is slower, and the longer generation
-path also needs optimization.
+all requests have the same fixed shapes and number of transformer passes.
+The long FP32 difference is small relative to timing variation; treat it as near
+parity. Synthesis still takes longer than the generated audio on this machine.
+
+The optimized path retains temporary Metal allocations within each transformer
+layer to reduce forced command-buffer submissions, and selects audio classes
+with SIMD reductions and a threadgroup position sort. Tiled attention avoids
+materializing scores. Codec pointwise convolutions use their existing NCT
+layout directly. Guarded 32-bit index calculations speed up codec kernels and
+RoPE while preserving wide-index fallbacks; FP32 head transposes also use the
+existing vectorized layout. Native MPS matrix multiplication accepts odd row
+strides without unnecessary 16-byte alignment restrictions. Broadcast batches
+and unsupported matrix strides retain the generic path.
+
+FP32 codec decoding now takes about 0.11 s and 0.35 s for these requests,
+respectively, compared with 0.34 s and 1.26 s in the earlier native build.
+Identical-code PCM comparisons against PyTorch CPU differ by at most 0.0000044.
+Further performance qualification is needed for longer audio, larger batches,
+other Apple GPUs and CUDA/HIP. Peak total unified memory has not been measured.

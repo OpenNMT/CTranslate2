@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 namespace ctranslate2 {
   namespace mps {
@@ -48,6 +49,23 @@ namespace ctranslate2 {
 
     void* allocate_buffer(size_t size);
     void free_buffer(void* ptr);
+
+    // Keep released allocations owned until a bounded group of GPU operations
+    // has been encoded. This prevents CPU-address reuse without flushing for
+    // every intermediate tensor. Normal in-flight ownership rules still apply
+    // when the scope ends. Scopes are thread-local and may be nested.
+    class ScopedBufferRelease {
+    public:
+      explicit ScopedBufferRelease(bool enabled = true);
+      ~ScopedBufferRelease();
+      ScopedBufferRelease(const ScopedBufferRelease&) = delete;
+      ScopedBufferRelease& operator=(const ScopedBufferRelease&) = delete;
+    private:
+      friend void free_buffer(void* ptr);
+      bool _enabled;
+      ScopedBufferRelease* _previous;
+      std::vector<void*> _buffers;
+    };
 
     void* get_command_queue();
     void* get_device();

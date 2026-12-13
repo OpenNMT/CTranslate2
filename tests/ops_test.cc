@@ -1581,6 +1581,43 @@ TEST_P(OpDeviceFPTest, Conv1D) {
   expect_storage_eq(output.to_float32(), expected, error);
 }
 
+TEST_P(OpDeviceFPTest, Conv1DPointwiseBatchedGroups) {
+  const auto device = GetParam().device;
+  const auto dtype = GetParam().dtype;
+  for (dim_t time : {7, 64, 151})
+    for (dim_t groups : {1, 2})
+      for (bool with_bias : {false, true}) {
+        StorageView x({2, 6, time}), w({10, 6 / groups, 1}), bias({10});
+        for (dim_t i = 0; i < x.size(); ++i) x.at<float>(i) = std::sin(float(i) * .13f);
+        for (dim_t i = 0; i < w.size(); ++i) w.at<float>(i) = std::cos(float(i) * .27f) * .2f;
+        for (dim_t i = 0; i < bias.size(); ++i) bias.at<float>(i) = float(i) * .01f;
+        x = x.to(dtype).to_float32(); w = w.to(dtype).to_float32();
+        bias = bias.to(dtype).to_float32();
+        StorageView expected({2, 10, time});
+        for (dim_t b = 0; b < 2; ++b)
+          for (dim_t o = 0; o < 10; ++o)
+            for (dim_t t = 0; t < time; ++t) {
+              double value = 0;
+              for (dim_t c = 0; c < 6 / groups; ++c)
+                value += double(x.at<float>((b * 6 + (o / (10 / groups)) * (6 / groups) + c) * time + t))
+                  * w.at<float>(o * (6 / groups) + c);
+              expected.at<float>((b * 10 + o) * time + t) = float(value);
+            }
+        expected = expected.to(dtype).to_float32();
+        if (with_bias)
+          for (dim_t i = 0; i < expected.size(); ++i)
+            expected.at<float>(i) += bias.at<float>((i / time) % 10);
+        StorageView output(dtype, device);
+        const ops::Conv1D convolution(1, 0, 9, groups);
+        if (with_bias)
+          convolution(x.to(dtype).to(device), w.to(dtype).to(device), bias.to(dtype).to(device), output);
+        else
+          convolution(x.to(dtype).to(device), w.to(dtype).to(device), output);
+        expect_storage_eq(output.to_float32(), expected.to(dtype).to_float32(),
+                          std::max(GetParam().error, 1e-5f));
+      }
+}
+
 TEST_P(OpDeviceFPTest, Conv1DNoBias) {
   const Device device = GetParam().device;
   const DataType dtype = GetParam().dtype;
@@ -2038,6 +2075,63 @@ TEST(MPSBackendTest, ActiveTemporaryFreesAreProcessedAfterCompletion) {
   for (const void* address : released) {
     size_t offset = 0;
     EXPECT_EQ(mps::get_buffer(address, sizeof(float), &offset), nullptr);
+  }
+}
+
+TEST(MPSBackendTest, ScopedBufferReleasePreservesDependenciesAndPreventsReuse) {
+  auto& allocator = get_allocator<Device::MPS>();
+  constexpr dim_t size = 65;
+  StorageView output({size}, DataType::FLOAT32, Device::MPS);
+  std::vector<void*> released;
+  {
+    const mps::ScopedBufferRelease scope;
+    for (size_t i = 0; i < 48; ++i) {
+      auto* ptr = static_cast<float*>(allocator.allocate(size * sizeof(float), 0));
+      EXPECT_EQ(std::count(released.begin(), released.end(), ptr), 0);
+      primitives<Device::MPS>::fill(ptr, float(i), size);
+      allocator.free(ptr, 0);
+      released.push_back(ptr);
+      size_t offset = 0;
+      EXPECT_NE(mps::get_buffer(ptr, size * sizeof(float), &offset), nullptr);
+      primitives<Device::MPS>::add(2.f, ptr, output.data<float>(), size);
+    }
+  }
+  expect_storage_eq(output.to(Device::CPU), StorageView({size}, 49.f));
+  for (void* ptr : released) {
+    size_t offset = 0;
+    EXPECT_EQ(mps::get_buffer(ptr, sizeof(float), &offset), nullptr);
+  }
+}
+
+TEST(MPSBackendTest, ScopedBufferReleaseIsNestedThreadLocalAndExceptionSafe) {
+  auto& allocator = get_allocator<Device::MPS>();
+  void* outer_ptr = nullptr;
+  void* inner_ptr = nullptr;
+  try {
+    const mps::ScopedBufferRelease outer;
+    outer_ptr = allocator.allocate(256, 0);
+    allocator.free(outer_ptr, 0);
+    {
+      const mps::ScopedBufferRelease inner;
+      inner_ptr = allocator.allocate(256, 0);
+      allocator.free(inner_ptr, 0);
+    }
+    size_t offset = 0;
+    EXPECT_NE(mps::get_buffer(inner_ptr, 4, &offset), nullptr);
+    auto other_thread = std::async(std::launch::async, [] {
+      auto& other_allocator = get_allocator<Device::MPS>();
+      void* ptr = other_allocator.allocate(256, 0);
+      other_allocator.free(ptr, 0);
+      size_t offset = 0;
+      return mps::get_buffer(ptr, 4, &offset) == nullptr;
+    });
+    EXPECT_TRUE(other_thread.get());
+    throw std::runtime_error("scope unwind");
+  } catch (const std::runtime_error&) {
+  }
+  for (void* ptr : {outer_ptr, inner_ptr}) {
+    size_t offset = 0;
+    EXPECT_EQ(mps::get_buffer(ptr, 4, &offset), nullptr);
   }
 }
 
@@ -2656,6 +2750,50 @@ TEST(MPSBackendTest, FusedBeamSearchTopKWithExhaustedCandidates) {
   }
 }
 
+TEST(MPSBackendTest, MatrixGemmOddRowStridesAndBatchGaps) {
+  for (DataType dtype : {DataType::FLOAT32, DataType::FLOAT16})
+    for (bool transpose_a : {false, true})
+      for (bool transpose_b : {false, true})
+        for (dim_t batch : {1, 3}) {
+          constexpr dim_t m = 7, n = 11, k = 17;
+          const dim_t ar = transpose_a ? k : m, ac = transpose_a ? m : k;
+          const dim_t br = transpose_b ? n : k, bc = transpose_b ? k : n;
+          const dim_t lda = ac + 2, ldb = bc + 2, ldc = n + 2;
+          const dim_t sa = (ar + 1) * lda, sb = (br + 1) * ldb, sc = (m + 1) * ldc;
+          StorageView a({batch * sa + 1}), b({batch * sb + 1}), c({batch * sc + 1});
+          for (dim_t i = 0; i < a.size(); ++i) a.at<float>(i) = std::sin(float(i) * .09f);
+          for (dim_t i = 0; i < b.size(); ++i) b.at<float>(i) = std::cos(float(i) * .07f);
+          for (dim_t i = 0; i < c.size(); ++i) c.at<float>(i) = -.25f;
+          a = a.to(dtype); b = b.to(dtype); c = c.to(dtype);
+          const auto ah = a.to_float32(), bh = b.to_float32();
+          a = a.to(Device::MPS); b = b.to(Device::MPS); c = c.to(Device::MPS);
+          auto run = [&](auto* pointer) {
+            using T = typename std::remove_pointer<decltype(pointer)>::type;
+            primitives<Device::MPS>::gemm_batch_strided<T, T>(
+              transpose_a, transpose_b, m, n, k, .75f,
+              a.data<T>() + 1, lda, sa, b.data<T>() + 1, ldb, sb,
+              .5f, c.data<T>() + 1, ldc, sc, batch);
+          };
+          if (dtype == DataType::FLOAT32) run(static_cast<float*>(nullptr));
+          else run(static_cast<float16_t*>(nullptr));
+          const auto result = c.to_float32().to(Device::CPU);
+          for (dim_t z = 0; z < batch; ++z)
+            for (dim_t i = 0; i < m; ++i)
+              for (dim_t j = 0; j < ldc; ++j) {
+                double expected = -.25;
+                if (j < n) {
+                  expected = -.125;
+                  for (dim_t p = 0; p < k; ++p)
+                    expected += .75 * ah.at<float>(1 + z * sa + (transpose_a ? p * lda + i : i * lda + p))
+                      * bh.at<float>(1 + z * sb + (transpose_b ? j * ldb + p : p * ldb + j));
+                }
+                EXPECT_NEAR(result.at<float>(1 + z * sc + i * ldc + j), expected,
+                            dtype == DataType::FLOAT32 ? 3e-6 : 3e-3 + 2e-3 * std::abs(expected));
+              }
+          EXPECT_EQ(result.at<float>(0), -.25f);
+        }
+}
+
 TEST(MPSBackendTest, BatchedDecodeGemmBroadcastAndInteriorOffsets) {
   constexpr dim_t batch_size = 2;
   constexpr dim_t k = 17;
@@ -2692,6 +2830,72 @@ TEST(MPSBackendTest, BatchedDecodeGemmBroadcastAndInteriorOffsets) {
       EXPECT_NEAR(output[1 + batch * n + column], expected, 3e-2f);
     }
   }
+}
+
+TEST(MPSBackendTest, TiledAttentionMatchesScalarSoftmaxAcrossTailsAndMasks) {
+  for (DataType dtype : {DataType::FLOAT32, DataType::FLOAT16})
+    for (dim_t depth : {7, 64, 128})
+      for (dim_t queries : {33, 65}) {
+        const dim_t keys = queries == 33 ? 37 : 178;
+        StorageView q({2, 1, queries, depth}), k({2, 1, keys, depth}), v(k.shape());
+        for (dim_t i = 0; i < q.size(); ++i) q.at<float>(i) = std::sin(float(i) * .017f) * .3f;
+        for (dim_t i = 0; i < k.size(); ++i) k.at<float>(i) = std::cos(float(i) * .024f) * 1.5f;
+        for (dim_t i = 0; i < v.size(); ++i) v.at<float>(i) = std::sin(float(i) * .009f) * .2f;
+        for (dim_t d = 0; d < depth; ++d) q.at<float>(depth + d) = 300.f;
+        q = q.to(dtype).to_float32(); k = k.to(dtype).to_float32(); v = v.to(dtype).to_float32();
+        StorageView lengths({2, 1, queries}, DataType::INT32), expected(q.shape());
+        const float scale = 1.f / std::sqrt(float(depth));
+        for (dim_t b = 0; b < 2; ++b)
+          for (dim_t row = 0; row < queries; ++row) {
+            const dim_t limit = row % 7 == 0 ? 0 : (b == 0 ? keys : std::min(keys, row + 1));
+            lengths.at<int32_t>(b * queries + row) = int32_t(limit);
+            std::vector<double> weights(limit);
+            double maximum = -std::numeric_limits<double>::infinity(), sum = 0;
+            for (dim_t key = 0; key < limit; ++key) {
+              double score = 0;
+              for (dim_t d = 0; d < depth; ++d)
+                score += double(q.at<float>((b * queries + row) * depth + d))
+                  * k.at<float>((b * keys + key) * depth + d);
+              weights[key] = score * scale;
+              maximum = std::max(maximum, weights[key]);
+            }
+            for (double& value : weights) { value = std::exp(value - maximum); sum += value; }
+            for (dim_t d = 0; d < depth; ++d) {
+              double value = 0;
+              for (dim_t key = 0; key < limit; ++key)
+                value += weights[key] / sum * v.at<float>((b * keys + key) * depth + d);
+              expected.at<float>((b * queries + row) * depth + d) = float(value);
+            }
+          }
+        StorageView output(dtype, Device::MPS);
+        const auto qgpu = q.to(dtype).to(Device::MPS), kgpu = k.to(dtype).to(Device::MPS),
+          vgpu = v.to(dtype).to(Device::MPS), lgpu = lengths.to(Device::MPS);
+        ASSERT_TRUE(ops::FusedAttention(true)(qgpu, kgpu, vgpu, &lgpu, scale, false, output));
+        const auto actual = output.to_float32().to(Device::CPU);
+        for (dim_t i = 0; i < expected.size(); ++i) {
+          // The deliberately large row has ~thousands-valued scores: FP32
+          // dot-product rounding is amplified versus the double oracle there.
+          const float tolerance = dtype == DataType::FLOAT16 ? 3e-4f
+            : ((i / depth) % queries == 1 ? 1e-4f : 2e-6f);
+          EXPECT_NEAR(actual.at<float>(i), expected.at<float>(i), tolerance);
+        }
+        EXPECT_FALSE(mps::tiled_attention(dtype, qgpu.buffer(), kgpu.buffer(), vgpu.buffer(),
+          nullptr, const_cast<void*>(kgpu.buffer()), 2, queries, keys, depth, scale));
+      }
+}
+
+TEST(MPSBackendTest, TiledAttentionRejectsUnsupportedParameters) {
+  StorageView q({1, 1, 2, 130}, .1f, Device::MPS), output(Device::MPS);
+  EXPECT_FALSE(ops::FusedAttention(true)(q, q, q, nullptr, 1.f, false, output));
+  for (dim_t depth : {0, 129})
+    EXPECT_FALSE(mps::tiled_attention(DataType::FLOAT32, q.buffer(), q.buffer(), q.buffer(),
+      nullptr, output.buffer(), 1, 2, 2, depth, 1.f));
+  EXPECT_FALSE(mps::tiled_attention(DataType::BFLOAT16, q.buffer(), q.buffer(), q.buffer(),
+    nullptr, output.buffer(), 1, 2, 2, 64, 1.f));
+  EXPECT_FALSE(mps::tiled_attention(DataType::FLOAT32, q.buffer(), q.buffer(), q.buffer(),
+    nullptr, output.buffer(), 1, 4097, 2, 64, 1.f));
+  EXPECT_FALSE(mps::tiled_attention(DataType::FLOAT32, q.buffer(), q.buffer(), q.buffer(),
+    nullptr, output.buffer(), 1, 2, 2, 64, std::numeric_limits<float>::infinity()));
 }
 
 TEST(MPSBackendTest, FusedAttentionFloat16MatchesMaterializedPath) {
@@ -2818,6 +3022,27 @@ void expect_snake_reference(const StorageView& x, const StorageView& alpha,
     EXPECT_NEAR(y.data<float>()[i], expected, 2e-6) << "index=" << i;
   }
 }
+}
+
+TEST_P(OpDeviceTest, OmniVoiceUnmaskMatchesCpuAcrossSortSizesAndTies) {
+  const auto device = GetParam();
+  for (dim_t time : {1, 11, 178, 1501})
+    for (bool ties : {false, true}) {
+      const dim_t books = time == 1 ? 1 : 3;
+      StorageView logits({4, books, time, 37}, ties ? 0.f : -4.f);
+      if (!ties)
+        for (dim_t row = 0; row < 4 * books * time; ++row)
+          logits.at<float>(row * 37 + (row * 7) % 36) = 3.f + float(row % 29) * .03f;
+      StorageView metadata({2, 3}, std::vector<int32_t>{0, int32_t(time), 1,
+        0, int32_t(time), int32_t(books * time)});
+      StorageView expected({4, books, time}, int32_t(36)), expected_status({1}, int32_t(0));
+      const ops::OmniVoiceUnmask op(36, 2.f, ties ? 0.f : 5.f, ties ? 0.f : 5.f, 17, 3);
+      op(logits, metadata, expected, expected_status);
+      StorageView ids({4, books, time}, int32_t(36), device), status({1}, int32_t(0), device);
+      op(logits.to(device), metadata.to(device), ids, status);
+      expect_storage_eq(ids, expected);
+      expect_storage_eq(status, expected_status);
+    }
 }
 
 TEST_P(OpDeviceTest, OmniVoiceUnmaskReportsNonFiniteLogits) {
