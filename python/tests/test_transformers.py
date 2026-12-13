@@ -835,6 +835,9 @@ class TestWhisper:
 
         assert model.is_multilingual == (not model_name.endswith(".en"))
 
+        with pytest.raises(ValueError, match="The number of prompts must match"):
+            model.generate(features, [])
+
         if model.is_multilingual:
             for result in model.detect_language(features):
                 best_lang, best_prob = result[0]
