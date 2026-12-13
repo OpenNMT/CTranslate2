@@ -34,8 +34,7 @@ gpgcheck=1
 gpgkey=https://repo.radeon.com/rocm/rocm.gpg.key
 EOF
 dnf clean all
-dnf install -y rocm-hip-sdk epel-release
-dnf install -y ccache
+dnf install -y rocm-hip-sdk
 
 export HIP_PLATFORM=amd
 export HIP_PATH=$ROCM_PATH

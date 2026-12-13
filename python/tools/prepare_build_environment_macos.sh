@@ -4,12 +4,6 @@ set -x
 
 brew install libomp
 
-# Use the prebuilt ccache: on Intel runners Homebrew builds its dependencies
-# (including LLVM) from source, which takes hours.
-curl -sSL https://github.com/ccache/ccache/releases/download/v4.14.4/ccache-4.14.4-darwin.tar.gz | tar xz
-sudo cp ccache-4.14.4-darwin/ccache /usr/local/bin/ccache
-rm -r ccache-4.14.4-darwin
-
 # Get the actual libomp path
 LIBOMP_PREFIX=$(brew --prefix libomp)
 
@@ -60,8 +54,7 @@ else
           -DOpenMP_omp_LIBRARY="${OpenMP_omp_LIBRARY}" \
           -DCMAKE_C_FLAGS="${CPPFLAGS}" \
           -DCMAKE_CXX_FLAGS="${CPPFLAGS}" .
-    make -j$(sysctl -n hw.physicalcpu_max)
-    sudo make install
+    sudo make -j$(sysctl -n hw.physicalcpu_max) install
     cd ..
     rm -r oneDNN-*
 
@@ -78,8 +71,7 @@ cmake -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
       -DOpenMP_omp_LIBRARY="${OpenMP_omp_LIBRARY}" \
       $CMAKE_EXTRA_OPTIONS ..
 
-VERBOSE=1 make -j$(sysctl -n hw.physicalcpu_max)
-sudo make install
+sudo VERBOSE=1 make -j$(sysctl -n hw.physicalcpu_max) install
 cd ..
 rm -r build-release
 
