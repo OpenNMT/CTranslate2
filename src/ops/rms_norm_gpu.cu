@@ -22,7 +22,8 @@ namespace ctranslate2 {
                                     T* output,
                                     cuda::index_t depth,
                                     float epsilon,
-                                    bool use_residual) {
+                                    bool use_residual,
+                                    bool round_before_scale) {
       typedef cub::BlockReduce<float, num_threads> BlockReduce;
       __shared__ typename BlockReduce::TempStorage temp_storage;
       __shared__ float s_inv_rms;
@@ -40,11 +41,12 @@ namespace ctranslate2 {
 
       __syncthreads();
 
-      for (cuda::index_t i = threadIdx.x; i < depth; i += blockDim.x)
-        if (use_residual)
-          output[i] = float(input[i]) * s_inv_rms * (1 + float(gamma[i]));
-        else
-          output[i] = float(input[i]) * s_inv_rms * float(gamma[i]);
+      for (cuda::index_t i = threadIdx.x; i < depth; i += blockDim.x) {
+        float value = float(input[i]) * s_inv_rms;
+        if (round_before_scale)
+          value = float(T(value));
+        output[i] = value * (use_residual ? 1 + float(gamma[i]) : float(gamma[i]));
+      }
     }
 
     template <Device D, typename T>
@@ -59,7 +61,8 @@ namespace ctranslate2 {
         cuda::device_cast(output.data<T>()),
         depth,
         _epsilon,
-        _use_residual);
+        _use_residual,
+        _round_before_scale);
     }
 
 #define DECLARE_IMPL(T)                                                 \

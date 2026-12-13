@@ -85,6 +85,8 @@ class OmniVoiceSpec(model_spec.ModelSpec):
         self._config = model_spec.ModelConfig(
             model_type="omnivoice",
             layer_norm_epsilon=llm.get("rms_norm_eps", 1e-6),
+            rms_norm_round_before_scale=True,
+            rotary_round_products=True,
             sample_rate=24000,
             frame_rate=25,
             num_audio_codebook=books,

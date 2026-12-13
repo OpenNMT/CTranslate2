@@ -409,7 +409,8 @@ namespace ctranslate2 {
                   dim_t batch_size,
                   dim_t depth,
                   float epsilon,
-                  bool use_residual);
+                  bool use_residual,
+                  bool round_before_scale = false);
 
     void rotary(DataType dtype,
                 const void* input,
@@ -420,7 +421,8 @@ namespace ctranslate2 {
                 dim_t max_time,
                 dim_t ndims,
                 dim_t depth,
-                bool interleave);
+                bool interleave,
+                bool round_products = false);
 
     void im2col_conv1d(DataType dtype,
                        const void* input,

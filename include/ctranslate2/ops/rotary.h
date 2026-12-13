@@ -7,7 +7,8 @@ namespace ctranslate2 {
 
     class Rotary : public Op {
     public:
-      Rotary(const dim_t ndims, const bool interleave);
+      // Preserve low-precision product rounding for unfused source graphs.
+      Rotary(const dim_t ndims, const bool interleave, const bool round_products = false);
 
       void operator()(const StorageView& input,
                       const StorageView& sin,
@@ -18,6 +19,7 @@ namespace ctranslate2 {
     private:
       const dim_t _ndims;
       const bool _interleave;
+      const bool _round_products;
 
       template <Device D, typename T>
       void compute(const StorageView& input,

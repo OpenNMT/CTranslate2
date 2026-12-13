@@ -27,7 +27,8 @@ void Rotary::compute<Device::MPS, T>(const StorageView& input,              \
               max_time,                                                     \
               ndims,                                                        \
               depth,                                                        \
-              _interleave);                                                 \
+              _interleave,                                                  \
+              _round_products);                                             \
 }
 
 DECLARE_IMPL(float, DataType::FLOAT32)

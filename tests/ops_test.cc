@@ -1072,6 +1072,85 @@ TEST_P(OpDeviceFPTest, RMSNorm) {
   expect_storage_eq(y.to_float32(), expected, error);
 }
 
+TEST_P(OpDeviceFPTest, RMSNormRoundBeforeScale) {
+  const Device device = GetParam().device;
+  const DataType dtype = GetParam().dtype;
+  // Match Qwen3's cast of the normalized value before the learned scale.
+  // Odd widths also exercise the reduction tail.
+  const auto x = StorageView({2, 5}, std::vector<float>{
+      -0.2, 3.0, 1.2, -1.1, 0.0, 4.6, 3.3, 0.2, -1.6, 1.0}).to(dtype);
+  const auto gamma = StorageView({5}, std::vector<float>{0.2, 2.1, 1.1, -0.6, 0.7}).to(dtype);
+  const auto x32 = x.to_float32();
+  const auto gamma32 = gamma.to_float32();
+  StorageView normalized(x.shape(), DataType::FLOAT32);
+  for (dim_t row = 0; row < 2; ++row) {
+    float sum = 0;
+    for (dim_t col = 0; col < 5; ++col) {
+      const float value = x32.at<float>(row * 5 + col);
+      sum += value * value;
+    }
+    const float inv = 1.f / std::sqrt(sum / 5 + 1e-6f);
+    for (dim_t col = 0; col < 5; ++col)
+      normalized.at<float>(row * 5 + col) = x32.at<float>(row * 5 + col) * inv;
+  }
+  const auto rounded = normalized.to(dtype).to_float32();
+  for (const bool residual : {false, true}) {
+    StorageView expected(x.shape(), DataType::FLOAT32);
+    for (dim_t i = 0; i < x.size(); ++i)
+      expected.at<float>(i) = rounded.at<float>(i)
+        * (gamma32.at<float>(i % 5) + (residual ? 1.f : 0.f));
+    StorageView output(dtype, device);
+    ops::RMSNorm(1e-6f, residual, /*round_before_scale=*/true)(
+      gamma.to(device), x.to(device), output);
+    expect_storage_eq(output.to_float32(), expected.to(dtype).to_float32(), 1e-6);
+  }
+}
+
+TEST_P(OpDeviceFPTest, RotaryRoundProducts) {
+  const Device device = GetParam().device;
+  const DataType dtype = GetParam().dtype;
+  const dim_t width = 10;
+  const dim_t rotated_width = 6;
+  std::vector<float> values(2 * 3 * width);
+  std::vector<float> sin_values(3 * rotated_width), cos_values(sin_values.size());
+  for (size_t i = 0; i < values.size(); ++i)
+    values[i] = std::sin(float(i + 1) * 1.37f) * 3.1f;
+  for (size_t i = 0; i < sin_values.size(); ++i) {
+    sin_values[i] = std::sin(float(i) * 0.71f);
+    cos_values[i] = std::cos(float(i) * 0.71f);
+  }
+  const auto input = StorageView({1, 2, 3, width}, values).to(dtype);
+  const auto sin = StorageView({3, rotated_width}, sin_values).to(dtype);
+  const auto cos = StorageView({3, rotated_width}, cos_values).to(dtype);
+  const auto x32 = input.to_float32(), s32 = sin.to_float32(), c32 = cos.to_float32();
+  for (const bool interleave : {false, true}) {
+    StorageView a(input.shape(), DataType::FLOAT32), b(input.shape(), DataType::FLOAT32);
+    for (dim_t i = 0; i < input.size(); ++i) {
+      const dim_t col = i % width;
+      const dim_t time = (i / width) % 3;
+      if (col >= rotated_width) {
+        a.at<float>(i) = x32.at<float>(i);
+        b.at<float>(i) = 0;
+        continue;
+      }
+      const bool negative = interleave ? col % 2 == 0 : col < rotated_width / 2;
+      const dim_t distance = interleave ? 1 : rotated_width / 2;
+      const dim_t partner = i + (negative ? distance : -distance);
+      a.at<float>(i) = x32.at<float>(i) * c32.at<float>(time * rotated_width + col);
+      b.at<float>(i) = (negative ? -x32.at<float>(partner) : x32.at<float>(partner))
+        * s32.at<float>(time * rotated_width + col);
+    }
+    const auto ar = a.to(dtype).to_float32(), br = b.to(dtype).to_float32();
+    StorageView expected(input.shape(), DataType::FLOAT32);
+    for (dim_t i = 0; i < input.size(); ++i)
+      expected.at<float>(i) = ar.at<float>(i) + br.at<float>(i);
+    StorageView output(dtype, device);
+    ops::Rotary(rotated_width, interleave, /*round_products=*/true)(
+      input.to(device), sin.to(device), cos.to(device), output);
+    expect_storage_eq(output.to_float32(), expected.to(dtype).to_float32(), 1e-6);
+  }
+}
+
 TEST_P(OpDeviceFPTest, DequantizeGemmOutputBiasReLU) {
   const Device device = GetParam().device;
   const DataType dtype = GetParam().dtype;
