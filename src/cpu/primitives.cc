@@ -373,6 +373,17 @@ namespace ctranslate2 {
     CPU_ISA_DISPATCH((cpu::log<ISA>(x, y, size)));
   }
 
+
+  template<>
+  template<>
+  void primitives<Device::CPU>::sqr(const float* x, float* y, dim_t size) {
+#ifdef CT2_WITH_MKL
+    if (cpu::mayiuse_mkl())
+      return vsSqr(size, x, y);
+#endif
+    CPU_ISA_DISPATCH((cpu::sqr<ISA>(x, y, size)));
+  }
+
   template<>
   template<>
   void primitives<Device::CPU>::cos(const float* x, float* y, dim_t size) {
@@ -423,6 +434,22 @@ namespace ctranslate2 {
           const auto score = previous_scores[read_index];
           scores[write_index] = (score < T(0) ? score * penalty : score / penalty);
         }
+      }
+    });
+  }
+
+  template<>
+  template <typename T>
+  void primitives<Device::CPU>::mask_attention_window(T* scores, const int32_t* lengths, dim_t rows,
+                                                       dim_t queries, dim_t keys,
+                                                       dim_t offset, dim_t window) {
+    cpu::parallel_for(0, rows, 1, [&](dim_t begin, dim_t end) {
+      for (dim_t row = begin; row < end; ++row) {
+        dim_t position = offset + row % queries + 1;
+        if (lengths)
+          position = std::min(position, dim_t(std::max(0, lengths[row])));
+        const dim_t first = std::min(keys, std::max<dim_t>(0, position - window));
+        std::fill_n(scores + row * keys, first, T(-std::numeric_limits<float>::infinity()));
       }
     });
   }
@@ -1216,6 +1243,8 @@ namespace ctranslate2 {
                                         T* b);
 
   DECLARE_ALL_TYPES(DECLARE_IMPL)
+
+  template void primitives<Device::CPU>::mask_attention_window(float*, const int32_t*, dim_t, dim_t, dim_t, dim_t, dim_t);
 
 #define DECLARE_IMPL_NO_FLOAT(T)                                        \
   template T                                                            \

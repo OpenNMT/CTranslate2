@@ -2,8 +2,48 @@
 #include "ctranslate2/primitives.h"
 #include "dispatch.h"
 
+#include <cmath>
+
 class PrimitiveTest : public ::testing::TestWithParam<Device> {
 };
+
+TEST_P(PrimitiveTest, AttentionWindowMask) {
+  const Device device = GetParam();
+  for (DataType dtype : {DataType::FLOAT32, DataType::FLOAT16, DataType::BFLOAT16})
+    for (dim_t queries : {1, 3})
+      for (dim_t offset : {0, 3, 4097})
+        for (dim_t window : {1, 4, 8192})
+          for (bool with_lengths : {false, true}) {
+            if (device == Device::CPU && dtype != DataType::FLOAT32)
+              continue;
+            SCOPED_TRACE(::testing::Message() << dtype_name(dtype) << ' '
+                         << queries << ' ' << offset << ' ' << window);
+            const dim_t rows = 4 * queries, keys = 7;
+            std::vector<int32_t> limits(rows);
+            for (dim_t row = 0; row < rows; ++row)
+              limits[row] = row % (keys + 1);
+            StorageView lengths({rows}, limits, device);
+            // Leave a sentinel row on either side to catch out-of-range writes.
+            auto scores = StorageView({rows + 2, keys}, 1.f).to(dtype).to(device);
+            DEVICE_AND_FLOAT_DISPATCH("AttentionWindow", device, dtype,
+              (primitives<D>::mask_attention_window(scores.data<T>() + keys,
+                 with_lengths ? lengths.data<int32_t>() : nullptr,
+                 rows, queries, keys, offset, window)));
+            const auto actual = scores.to_float32().to_vector<float>();
+            for (dim_t row = 0; row < rows + 2; ++row)
+              for (dim_t key = 0; key < keys; ++key) {
+                dim_t position = offset + (row - 1) % queries + 1;
+                if (with_lengths && row > 0 && row <= rows)
+                  position = std::min(position, dim_t(limits[row - 1]));
+                const bool masked = row > 0 && row <= rows && key < position - window;
+                const float value = actual[row * keys + key];
+                if (masked)
+                  EXPECT_TRUE(std::isinf(value) && value < 0);
+                else
+                  EXPECT_EQ(value, 1.f);
+              }
+        }
+}
 
 TEST_P(PrimitiveTest, StridedFill) {
   const Device device = GetParam();
@@ -20,6 +60,14 @@ TEST_P(PrimitiveTest, IndexedFill) {
   StorageView expected({6}, std::vector<float>{1, 0, 1, 0, 0, 1}, device);
   DEVICE_DISPATCH(device, primitives<D>::indexed_fill(x.data<float>(), 1.f, ids.data<int32_t>(), 3));
   expect_storage_eq(x, expected);
+}
+
+TEST(CPUPrimitiveTest, Sqr) {
+  StorageView x({1}, std::vector<float>{25});
+  StorageView y(x.shape(), float(0));
+  StorageView expected({1}, std::vector<float>{625});
+  primitives<Device::CPU>::sqr(x.data<float>(), y.data<float>(), x.size());
+  expect_storage_eq(y, expected);
 }
 
 TEST_P(PrimitiveTest, LogSumExp) {
@@ -81,14 +129,16 @@ TEST(MPSPrimitiveTest, PenalizePreviousTokensFloat16OddLength) {
                                                      scores.dim(1));
   expect_storage_eq(scores, expected);
 }
+#endif
 
-// The integer primitives run on the host. Building each operand queues a fill on
-// the device, so unless they wait for it the fill lands after their result, and
-// in the in-place case overwrites it.
-TEST(MPSPrimitiveTest, IntegerHostLoopsWaitForPendingWork) {
-  using P = primitives<Device::MPS>;
-  const auto queued = [](int32_t value, const Shape& shape = {6}) {
-    return StorageView(shape, value, Device::MPS);
+// Correctness of the integer primitives on every device. On MPS they run on the
+// host and building each operand queues a fill on the device, so unless they
+// wait for it the fill lands after their result, and in the in-place case
+// overwrites it. This also guards that synchronization.
+TEST_P(PrimitiveTest, IntegerPrimitives) {
+  const Device device = GetParam();
+  const auto queued = [device](int32_t value, const Shape& shape = {6}) {
+    return StorageView(shape, value, device);
   };
   const auto check = [](const char* name, const StorageView& got, int32_t expected) {
     SCOPED_TRACE(name);
@@ -96,6 +146,8 @@ TEST(MPSPrimitiveTest, IntegerHostLoopsWaitForPendingWork) {
   };
   const dim_t size = 6;
 
+  DEVICE_DISPATCH(device, SINGLE_ARG(
+  using P = primitives<D>;
   {
     StorageView x = queued(1);
     P::add(int32_t(1), x.data<int32_t>(), x.data<int32_t>(), size);
@@ -181,8 +233,8 @@ TEST(MPSPrimitiveTest, IntegerHostLoopsWaitForPendingWork) {
     P::transpose_4d(a.data<int32_t>(), dims, perm, b.data<int32_t>());
     check("transpose_4d", b, 7);
   }
+  ));
 }
-#endif
 
 INSTANTIATE_TEST_SUITE_P(CPU, PrimitiveTest, ::testing::Values(Device::CPU));
 #if defined(CT2_WITH_CUDA) || defined(CT2_USE_HIP)
