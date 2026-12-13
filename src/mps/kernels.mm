@@ -22,6 +22,7 @@
 #include "mps/kernels.h"
 #include "mps/utils.h"
 #include "ctranslate2/random.h"
+#include "ctranslate2/storage_view.h"
 
 namespace ctranslate2 {
   namespace mps {
@@ -2841,7 +2842,9 @@ IM2COL_KERNEL(im2col_conv1d_f32, float)
 IM2COL_KERNEL(im2col_conv1d_f16, half)
 IM2COL_KERNEL(im2col_conv1d_bf16, ushort)
 
-)METAL";
+)METAL"
+#include "omnivoice_metal.inc"
+;
 
       struct ElementwiseArgs {
         uint64_t size;
@@ -6216,6 +6219,7 @@ IM2COL_KERNEL(im2col_conv1d_bf16, ushort)
              3);
     }
 
+#include "omnivoice_kernels.inc"
   }
 }
 

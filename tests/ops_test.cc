@@ -7,6 +7,7 @@
 #include "test_utils.h"
 #include "ctranslate2/layers/attention.h"
 #include "ctranslate2/ops/ops.h"
+#include "ctranslate2/ops/omnivoice_unmask.h"
 #include "ctranslate2/primitives.h"
 #include "ctranslate2/random.h"
 #ifdef CT2_WITH_MPS
@@ -2740,6 +2741,27 @@ void expect_snake_reference(const StorageView& x, const StorageView& alpha,
 }
 }
 
+TEST_P(OpDeviceTest, OmniVoiceUnmaskReportsNonFiniteLogits) {
+  const auto device = GetParam();
+  for (float invalid : {std::numeric_limits<float>::quiet_NaN(),
+                        std::numeric_limits<float>::infinity()}) {
+    StorageView logits({2, 1, 3, 5}, 0.f);
+    logits.data<float>()[1 * 5 + 2] = invalid;
+    StorageView metadata({1, 3}, std::vector<int32_t>{1, 2, 2}, device);
+    StorageView ids({2, 1, 3}, int32_t(4), device);
+    StorageView status({1}, int32_t(0), device);
+    ops::OmniVoiceUnmask(4, 2.f, 5.f, 5.f, 17, 0)(logits.to(device), metadata, ids, status);
+    expect_storage_eq(status, StorageView({1}, int32_t(1)));
+  }
+  // Unconditional logits are unused when guidance is disabled.
+  StorageView logits({2, 1, 3, 5}, 0.f);
+  logits.data<float>()[3 * 5 + 2] = std::numeric_limits<float>::quiet_NaN();
+  StorageView metadata({1, 3}, std::vector<int32_t>{1, 2, 2}, device);
+  StorageView ids({2, 1, 3}, int32_t(4), device), status({1}, int32_t(0), device);
+  ops::OmniVoiceUnmask(4, 0.f, 5.f, 0.f, 17, 0)(logits.to(device), metadata, ids, status);
+  expect_storage_eq(status, StorageView({1}, int32_t(0)));
+}
+
 TEST(OpTest, SnakeAnalyticalAndChannelBroadcast) {
   const float pi = std::acos(-1.f);
   StorageView x({2, 2, 2}, std::vector<float>{0, pi / 2, 0, pi / 4, -pi / 2, pi, -pi / 4, pi / 2});
@@ -2994,8 +3016,6 @@ TEST(OpTest, Pad1DRejectsNonFloat32) {
 
 TEST_P(OpDeviceTest, SnakeMatchesCpuAcrossBatchesAlphaLayoutsAndEmptyTime) {
   const Device device = GetParam();
-  if (device == Device::MPS)
-    GTEST_SKIP() << "Snake is not implemented for MPS.";
   for (dim_t time : {0, 11, 10001}) {
     for (const Shape& shape : {Shape{3}, Shape{1, 3, 1}}) {
       StorageView x({2, 3, time});
@@ -3013,8 +3033,6 @@ TEST_P(OpDeviceTest, SnakeMatchesCpuAcrossBatchesAlphaLayoutsAndEmptyTime) {
 
 TEST_P(OpDeviceTest, SnakeMatchesCpuBeyondCappedGrid) {
   const Device device = GetParam();
-  if (device == Device::MPS)
-    GTEST_SKIP() << "Snake is not implemented for MPS.";
   // More elements than 65535 blocks of 256 threads, with a partial final block.
   StorageView x({1, 2, 65535 * 128 + 17}, 0.1f);
   StorageView alpha({2}, std::vector<float>{1.f, -1.5f});
@@ -3504,8 +3522,6 @@ namespace {
 
 TEST_P(OpDeviceTest, ConvTranspose1DGemmSizedInputsMatchScalarAcrossGroupsAndBoundaryParameters) {
   const Device device = GetParam();
-  if (device == Device::MPS)
-    GTEST_SKIP() << "ConvTranspose1D is not implemented for MPS.";
   for (dim_t groups : {1, 2})
     for (dim_t dilation : {1, 2})
       for (dim_t output_padding : {0, 1})
@@ -3514,8 +3530,6 @@ TEST_P(OpDeviceTest, ConvTranspose1DGemmSizedInputsMatchScalarAcrossGroupsAndBou
 
 TEST_P(OpDeviceTest, ConvTranspose1DGemmTimeTilesPreserveOverlapsAndBiasAcrossTileBoundary) {
   const Device device = GetParam();
-  if (device == Device::MPS)
-    GTEST_SKIP() << "ConvTranspose1D is not implemented for MPS.";
   // Contributions alone exceed the 16 MiB workspace bound, forcing multiple
   // input tiles whose overlapping output regions must accumulate, not reset.
   compare_transpose_with_scalar(device, 1, 8, 256, 4096, 5, 2, 1, 1, 2, 1);
@@ -3927,8 +3941,6 @@ TEST_P(OpDeviceTest, GatedDeltaNetValidationPreservesState) {
 
 TEST_P(OpDeviceTest, ConvTranspose1DMatchesScalarAcrossParameters) {
   const Device device = GetParam();
-  if (device == Device::MPS)
-    GTEST_SKIP() << "ConvTranspose1D is not implemented for MPS.";
   for (dim_t groups : {1, 2})
     for (dim_t dilation : {1, 2})
       for (dim_t output_padding : {0, 1})
@@ -3939,8 +3951,6 @@ TEST_P(OpDeviceTest, ConvTranspose1DMatchesScalarAcrossParameters) {
 
 TEST_P(OpDeviceTest, ConvTranspose1DBoundaryCases) {
   const Device device = GetParam();
-  if (device == Device::MPS)
-    GTEST_SKIP() << "ConvTranspose1D is not implemented for MPS.";
   StorageView x({1, 2, 1}, std::vector<float>{2, 3}, device);
   StorageView w({2, 2, 1}, std::vector<float>{1, 10, 100, 1000}, device);
   StorageView bias({2}, std::vector<float>{-1, 2}, device);

@@ -9,6 +9,7 @@ namespace ctranslate2 {
 
     void register_encoder(py::module& m);
     void register_drama3(py::module& m);
+    void register_omnivoice(py::module& m);
     void register_generation_result(py::module& m);
     void register_generator(py::module& m);
     void register_logging(py::module& m);

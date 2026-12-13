@@ -1,5 +1,9 @@
 # Speech synthesis
 
+An experimental native OmniVoice path is also available on the development
+branch. See the [OmniVoice guide](guides/omnivoice.md) for its supported scope,
+conversion, synthesis and qualification status.
+
 CTranslate2 integrates experimental Drama 3 text-to-speech inference.
 It generates mono speech from text using a converted local checkpoint.
 

@@ -112,14 +112,6 @@ namespace ctranslate2 {
     }
 
     template<>
-    void ConvTranspose1D::compute<Device::MPS, float>(const StorageView&,
-                                                      const StorageView&,
-                                                      const StorageView*,
-                                                      StorageView&) const {
-      THROW_MPS(ConvTranspose1D)
-    }
-
-    template<>
     void CausalDepthwiseConv1D::compute<Device::MPS, float>(const StorageView&,
                                                             const StorageView&,
                                                             const StorageView*,
@@ -139,13 +131,6 @@ namespace ctranslate2 {
                                                StorageView&,
                                                StorageView&) const {
       THROW_MPS(LSTMCell)
-    }
-
-    template<>
-    void Snake::compute<Device::MPS, float>(const StorageView&,
-                                            const StorageView&,
-                                            StorageView&) const {
-      THROW_MPS(Snake)
     }
 
     template<>

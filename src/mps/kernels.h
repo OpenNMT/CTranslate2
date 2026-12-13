@@ -6,6 +6,23 @@
 
 namespace ctranslate2 {
   namespace mps {
+    void snake(const float* x, const float* alpha, float* y,
+               dim_t size, dim_t channels, dim_t time);
+    void convtranspose_pack(const float* x, float* y, dim_t channels, dim_t time,
+                             dim_t start, dim_t count);
+    void convtranspose_col2im(const float* columns, const float* bias, float* y,
+                              dim_t channels, dim_t length, dim_t kernel, dim_t stride,
+                              dim_t padding, dim_t dilation, dim_t start, dim_t count);
+
+    void omnivoice_unmask(const float* logits, const int32_t* metadata, int32_t* ids,
+                          dim_t batch, dim_t books, dim_t time, dim_t vocab,
+                          int32_t mask_id, float guidance, float penalty, float temperature,
+                          uint32_t seed, uint32_t step, int32_t* invalid_logits);
+
+    void audio_embedding(DataType dtype, const int32_t* ids, const int32_t* mask,
+                          const void* text, const void* audio, void* output,
+                          dim_t batch, dim_t books, dim_t time, dim_t text_vocab,
+                          dim_t audio_vocab, dim_t depth);
 
     enum class UnaryOp {
       EXP,
