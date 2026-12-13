@@ -269,6 +269,78 @@ jobs:
           export PATH="$PWD/openblas-install/bin:$PWD/Release:$PWD/bin/Release:$PATH"
           tests/Release/ctranslate2_test.exe tests/data
 
+  # Source builds of options the production wheels do not enable. They run on master, tags,
+  # manual runs and pull requests with the "full_ci" label. The runners have no GPU: the CUDA
+  # builds verify that the code compiles and run the CPU tests only.
+  build-and-test-optional-options:
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full_ci')
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    env:
+      CT2_VERBOSE: 1
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: ruy-windows
+            os: windows-2022
+          - name: flash-attention
+            os: ubuntu-22.04
+            cmake_options: -DWITH_FLASH_ATTN=ON
+          - name: cudnn
+            os: ubuntu-22.04
+            cmake_options: -DWITH_CUDNN=ON
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+
+      - name: Install CUDA
+        if: matrix.cmake_options
+        run: |
+          wget https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2204/x86_64/cuda-keyring_1.1-1_all.deb
+          sudo dpkg -i cuda-keyring_1.1-1_all.deb
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cuda-nvcc-12-8 cuda-cudart-dev-12-8 libcublas-dev-12-8 libcurand-dev-12-8 libcudnn9-dev-cuda-12
+          echo "CUDACXX=/usr/local/cuda-12.8/bin/nvcc" >> "$GITHUB_ENV"
+
+      - name: Build with CUDA (Linux)
+        if: matrix.cmake_options
+        env:
+          CT2_USE_MKL: 1
+        run: |
+          python/tools/install_mkl.sh "$MKL_VERSION"
+          cmake -DCMAKE_INSTALL_PREFIX=$PWD/install -DBUILD_TESTS=ON -DWITH_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=80 -DCUDAToolkit_ROOT=/usr/local/cuda-12.8 ${{ matrix.cmake_options }} .
+          make -j $(nproc) install
+
+      - name: Build with Ruy (Windows)
+        if: matrix.name == 'ruy-windows'
+        shell: bash
+        run: |
+          cmake -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DWITH_MKL=OFF -DWITH_RUY=ON -DOPENMP_RUNTIME=COMP -DBUILD_TESTS=ON .
+          cmake --build . --config Release --parallel
+
+      - name: Download test data
+        shell: bash
+        working-directory: tests/data/models
+        run: |
+          curl -L -O https://opennmt-models.s3.amazonaws.com/pi_lm_step_5000.pt
+          curl -L -O https://opennmt-models.s3.amazonaws.com/transliteration-aren-all.tar.gz
+          tar xf transliteration-aren-all.tar.gz
+
+      - name: Test (Linux)
+        if: runner.os == 'Linux'
+        env:
+          CT2_USE_MKL: 1
+        run: tests/ctranslate2_test tests/data
+
+      - name: Test (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          export PATH="$PWD/Release:$PWD/bin/Release:$PATH"
+          tests/Release/ctranslate2_test.exe tests/data
+
   build-and-test-mps:
     if: github.event.action != 'labeled' || github.event.label.name == 'full_ci'
     runs-on: macos-15
