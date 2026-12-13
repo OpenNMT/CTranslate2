@@ -288,6 +288,7 @@ class ModelLoader(abc.ABC):
     def __call__(self, model, tokenizer):
         spec = self.get_model_spec(model)
         self.set_config(spec.config, model, tokenizer)
+        spec.config.add_attribute("loader", type(self).__name__)
 
         tokens = self.get_vocabulary(model, tokenizer)
         self.set_vocabulary(spec, tokens)

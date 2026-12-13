@@ -9,6 +9,7 @@
 #include "ctranslate2/ops/flash_attention.h"
 #include "ctranslate2/ops/gated_delta_net.h"
 #include "ctranslate2/ops/moe_topk.h"
+#include "ctranslate2/ops/lstm_cell.h"
 #include "ctranslate2/ops/nccl_ops.h"
 #include "ctranslate2/ops/snake.h"
 #include "type_dispatch.h"
@@ -125,6 +126,19 @@ namespace ctranslate2 {
                                                             StorageView&,
                                                             StorageView&) const {
       THROW_MPS(CausalDepthwiseConv1D)
+    }
+
+    template<>
+    void LSTMCell::compute<Device::MPS, float>(const StorageView&,
+                                               const StorageView&,
+                                               const StorageView&,
+                                               const StorageView&,
+                                               const StorageView&,
+                                               const StorageView&,
+                                               const StorageView&,
+                                               StorageView&,
+                                               StorageView&) const {
+      THROW_MPS(LSTMCell)
     }
 
     template<>
