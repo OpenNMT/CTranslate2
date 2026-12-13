@@ -361,7 +361,11 @@ jobs:
             python-mps-results.xml
 
   build-python-wheels:
-    runs-on: ${{ matrix.os }}
+    # The Intel macOS wheel is the slowest build and no pull request test uses it:
+    # on pull requests its job runs on a cheap runner and skips every step.
+    runs-on: ${{ matrix.os == 'macos-15-intel' && github.event_name == 'pull_request' && 'ubuntu-22.04' || matrix.os }}
+    env:
+      SKIP_BUILD: ${{ matrix.os == 'macos-15-intel' && github.event_name == 'pull_request' }}
     strategy:
       matrix:
         os: [ubuntu-22.04, windows-2022]
@@ -378,6 +382,7 @@ jobs:
 
     steps:
       - uses: actions/checkout@v5
+        if: env.SKIP_BUILD != 'true'
         with:
           submodules: recursive
 
@@ -391,6 +396,7 @@ jobs:
           key: windows-mkl-onednn-${{ hashFiles('python/tools/prepare_build_environment_windows.sh') }}
 
       - name: Build wheels
+        if: env.SKIP_BUILD != 'true'
         uses: pypa/cibuildwheel@v4.2.1
         with:
           package-dir: python
@@ -411,6 +417,7 @@ jobs:
           CIBW_SKIP: "*-musllinux_*"
 
       - name: Upload Python wheels
+        if: env.SKIP_BUILD != 'true'
         uses: actions/upload-artifact@v6
         with:
           name: python-wheels-${{ runner.os }}-${{ matrix.arch }}
