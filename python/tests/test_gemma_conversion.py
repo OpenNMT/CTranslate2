@@ -227,6 +227,12 @@ def test_gemma2_softcap_and_window_scores_and_cached_decode(
         "bfloat16": 3e-2,
         "int8_float32": 3e-2,
     }.get(compute_type)
+    # Tolerance of the quantized logits against the FP32 reference.
+    logits_tolerance = tolerance
+    if compute_type == "int8_float32" and test_utils.cpu_may_use_avx2_int8_kernels():
+        # AVX2 INT8 kernels (oneDNN on AMD CPUs without AVX-512) are less
+        # accurate on this random model: observed max error is 0.169.
+        logits_tolerance = 0.25
     # Odd prompt lengths before/after the window, in a mixed-length batch.
     prompts = [[2] + [4 + (i * 7) % 60 for i in range(n - 1)] for n in (3, 5, 13)]
     if not quantized:
@@ -273,7 +279,7 @@ def test_gemma2_softcap_and_window_scores_and_cached_decode(
                 _generation_logits(result, steps)[:, non_eos],
                 expected_logits[:, non_eos],
                 rtol=0,
-                atol=tolerance,
+                atol=logits_tolerance,
             )
 
 
