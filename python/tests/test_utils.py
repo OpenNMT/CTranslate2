@@ -45,6 +45,7 @@ only_on_linux_and_intel = pytest.mark.skipif(
     reason="Test case only running on Linux with Intel CPU",
 )
 
+
 def cpu_may_use_avx2_int8_kernels():
     """Returns True if the CPU INT8 GEMM may run on an AVX2 (not AVX-512) kernel.
 
