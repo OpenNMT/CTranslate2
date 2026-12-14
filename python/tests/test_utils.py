@@ -45,28 +45,6 @@ only_on_linux_and_intel = pytest.mark.skipif(
     reason="Test case only running on Linux with Intel CPU",
 )
 
-
-def cpu_may_use_avx2_int8_kernels():
-    """Returns True if the CPU INT8 GEMM may run on an AVX2 (not AVX-512) kernel.
-
-    On x86 CPUs without AVX-512 (e.g. AMD EPYC 7763), oneDNN selects an AVX2
-    INT8 kernel whose logits differ from the AVX-512 and MKL kernels by up to
-    ~0.17 on the tiny random Gemma2 test model. Where the CPU features cannot
-    be detected (non-Linux x86) we conservatively assume AVX2.
-    """
-    if platform.machine().lower() not in ("x86_64", "amd64", "i386", "i686", "x86"):
-        return False
-    if sys.platform.startswith("linux"):
-        try:
-            with open("/proc/cpuinfo") as f:
-                for line in f:
-                    if line.startswith("flags"):
-                        return "avx512f" not in line.split()
-        except OSError:
-            pass
-    return True
-
-
 require_cuda = pytest.mark.skipif(
     ctranslate2.get_cuda_device_count() == 0, reason="Test case requires a CUDA device"
 )
