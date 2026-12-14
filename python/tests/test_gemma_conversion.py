@@ -225,7 +225,9 @@ def test_gemma2_softcap_and_window_scores_and_cached_decode(
         "float32": 1e-5,
         "float16": 3e-3,
         "bfloat16": 3e-2,
-        "int8_float32": 3e-2,
+        # Loose: AVX2 INT8 kernels (e.g. oneDNN on AMD CPUs without AVX-512)
+        # reach ~0.17 max error on this tiny random model.
+        "int8_float32": 0.25,
     }.get(compute_type)
     # Odd prompt lengths before/after the window, in a mixed-length batch.
     prompts = [[2] + [4 + (i * 7) % 60 for i in range(n - 1)] for n in (3, 5, 13)]
