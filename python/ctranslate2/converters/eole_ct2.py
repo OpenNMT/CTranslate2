@@ -7,7 +7,7 @@ from eole.inputters.inputter import vocabs_to_dict
 
 try:
     from eole.models import get_model_class
-except ImportError:  # eole < 0.7.0
+except ImportError:
     from eole.models.model import get_model_class
 
 from ctranslate2.converters import utils
