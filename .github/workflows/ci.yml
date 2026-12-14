@@ -79,6 +79,16 @@ jobs:
         if: matrix.backend == 'mkl'
         env:
           CT2_USE_MKL: 0
+          CT2_CPU_ALLOCATOR_CACHE_MB: 64
+        run: |
+          tests/ctranslate2_test tests/data --gtest_filter='AllocatorTest.*'
+      # Also check the allocator type through the caching wrapper, which hides
+      # the MKL allocator from a plain dynamic_cast.
+      - name: Test the allocator with the caching layer
+        if: matrix.backend == 'mkl'
+        env:
+          CT2_USE_MKL: 1
+          CT2_CPU_ALLOCATOR_CACHE_MB: 64
         run: |
           tests/ctranslate2_test tests/data --gtest_filter='AllocatorTest.*'
       - name: Test DNNL

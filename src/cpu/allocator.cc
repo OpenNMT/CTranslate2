@@ -187,7 +187,11 @@ namespace ctranslate2 {
 
     bool allocator_uses_mkl() {
 #ifdef CT2_WITH_MKL
-      return dynamic_cast<MklAllocator*>(&get_allocator<Device::CPU>()) != nullptr;
+      auto& allocator = get_allocator<Device::CPU>();
+      // The caching allocator wraps the allocator selected at runtime.
+      if (auto* caching_allocator = dynamic_cast<CachingAllocator*>(&allocator))
+        return dynamic_cast<MklAllocator*>(&caching_allocator->base_allocator()) != nullptr;
+      return dynamic_cast<MklAllocator*>(&allocator) != nullptr;
 #else
       return false;
 #endif
