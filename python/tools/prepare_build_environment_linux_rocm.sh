@@ -45,13 +45,16 @@ export PYTORCH_ROCM_ARCH="gfx1030;gfx1031;gfx1032;gfx1035;gfx1100;gfx1101;gfx110
 pip install "cmake==3.24.*"
 
 "$(dirname "$0")/install_mkl.sh" 2025.3
-"$(dirname "$0")/build_onednn.sh" 3.10.2 uxlfoundation/oneDNN
-"$(dirname "$0")/build_openmpi.sh" 4.1.6
+# oneDNN is installed in a directory that the CI workflow mounts from the host and caches.
+ONEDNN_PREFIX=/onednn
+if [ ! -f "$ONEDNN_PREFIX/lib64/libdnnl.a" ]; then
+    "$(dirname "$0")/build_onednn.sh" 3.10.2 uxlfoundation/oneDNN "$ONEDNN_PREFIX"
+fi
 export LD_LIBRARY_PATH="/usr/local/lib/:$LD_LIBRARY_PATH"
 
 mkdir build-release && cd build-release
 
-cmake -DCMAKE_C_COMPILER=amdclang -DCMAKE_CXX_COMPILER=amdclang++ -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS="-msse4.1 -Wno-deprecated-literal-operator" -DCMAKE_HIP_FLAGS="-Wno-deprecated-literal-operator" -DBUILD_CLI=OFF -DWITH_DNNL=ON -DOPENMP_RUNTIME=COMP -DWITH_HIP=ON -DCMAKE_HIP_ARCHITECTURES="$PYTORCH_ROCM_ARCH" ..
+cmake -DCMAKE_C_COMPILER=amdclang -DCMAKE_CXX_COMPILER=amdclang++ -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS="-msse4.1 -Wno-deprecated-literal-operator" -DCMAKE_HIP_FLAGS="-Wno-deprecated-literal-operator" -DBUILD_CLI=OFF -DWITH_DNNL=ON -DOPENMP_RUNTIME=COMP -DWITH_HIP=ON -DCMAKE_HIP_ARCHITECTURES="$PYTORCH_ROCM_ARCH" -DCMAKE_PREFIX_PATH="$ONEDNN_PREFIX" ..
 
 VERBOSE=1 make -j$(nproc) install
 cd ..
