@@ -36,6 +36,25 @@ namespace ctranslate2 {
       , _w_hh(model->get_variable("lstm/weight_hh"))
       , _b_ih(model->get_variable("lstm/bias_ih"))
       , _b_hh(model->get_variable("lstm/bias_hh")) {
+      // The forward pass indexes raw buffers, so reject model files with unexpected weights.
+      const std::pair<const char*, Shape> expected_weights[] = {
+        {"stft/weight", {stft_channels, 1, 2 * pad_size}},
+        {"encoder_0/weight", {128, stft_bins, 3}}, {"encoder_0/bias", {128}},
+        {"encoder_1/weight", {64, 128, 3}}, {"encoder_1/bias", {64}},
+        {"encoder_2/weight", {64, 64, 3}}, {"encoder_2/bias", {64}},
+        {"encoder_3/weight", {hidden_size, 64, 3}}, {"encoder_3/bias", {hidden_size}},
+        {"lstm/weight_ih", {4 * hidden_size, hidden_size}},
+        {"lstm/weight_hh", {4 * hidden_size, hidden_size}},
+        {"lstm/bias_ih", {4 * hidden_size}}, {"lstm/bias_hh", {4 * hidden_size}},
+        {"decoder/weight", {1, hidden_size, 1}}, {"decoder/bias", {1}},
+      };
+      for (const auto& [name, shape] : expected_weights) {
+        const StorageView& weight = model->get_variable(name);
+        if (weight.dtype() != DataType::FLOAT32 || weight.shape() != shape)
+          throw std::runtime_error(std::string("Invalid Silero VAD model: unexpected shape or type for ")
+                                   + name);
+      }
+
       const dim_t strides[] = {1, 2, 2, 1};
       for (int i = 0; i < 4; ++i)
         _encoder.emplace_back(*model, "encoder_" + std::to_string(i), strides[i], /*padding=*/1,
