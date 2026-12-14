@@ -1071,6 +1071,47 @@ TEST_P(OpDeviceFPTest, RMSNorm) {
   expect_storage_eq(y.to_float32(), expected, error);
 }
 
+TEST_P(OpDeviceFPTest, RMSNormWidthsAndInPlace) {
+  const auto device = GetParam().device;
+  const auto dtype = GetParam().dtype;
+  for (const dim_t depth : {1, 7, 31, 32, 33, 64, 127, 128, 129, 255, 256, 257, 1024, 4096}) {
+    for (const dim_t rows : {1, 3, 5, 33, 511, 512, 513}) {
+      for (const bool residual : {false, true}) {
+        for (const float epsilon : {1e-6f, 0.1f}) {
+          SCOPED_TRACE(::testing::Message() << "depth=" << depth << " rows=" << rows
+                       << " residual=" << residual << " epsilon=" << epsilon);
+          std::vector<float> data(rows * depth), scale(depth);
+          for (dim_t i = 0; i < rows * depth; ++i)
+            data[i] = float((i * 17) % 53 - 26) / 16;
+          for (dim_t i = 0; i < depth; ++i)
+            scale[i] = float(i % 11 - 5) / 8;
+          // Include a zero row to exercise epsilon and avoid hiding NaNs.
+          std::fill_n(data.begin(), depth, 0.f);
+          auto x = StorageView({rows, depth}, data).to(dtype).to(device);
+          auto gamma = StorageView({depth}, scale).to(dtype).to(device);
+          std::vector<float> expected(data.size());
+          for (dim_t row = 0; row < rows; ++row) {
+            double sum = 0;
+            for (dim_t col = 0; col < depth; ++col)
+              sum += double(data[row * depth + col]) * data[row * depth + col];
+            const double inverse_rms = 1 / std::sqrt(sum / depth + epsilon);
+            for (dim_t col = 0; col < depth; ++col)
+              expected[row * depth + col] = data[row * depth + col] * inverse_rms
+                * (scale[col] + (residual ? 1 : 0));
+          }
+          const StorageView reference({rows, depth}, expected);
+          const ops::RMSNorm op(epsilon, residual);
+          StorageView output(dtype, device);
+          op(gamma, x, output);
+          expect_storage_eq(output.to_float32().to(Device::CPU), reference, GetParam().error);
+          op(gamma, x, x);
+          expect_storage_eq(x.to_float32().to(Device::CPU), reference, GetParam().error);
+        }
+      }
+    }
+  }
+}
+
 TEST_P(OpDeviceFPTest, DequantizeGemmOutputBiasReLU) {
   const Device device = GetParam().device;
   const DataType dtype = GetParam().dtype;
