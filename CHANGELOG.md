@@ -1,9 +1,5 @@
 ## Unreleased
 
-### New features
-
-* Add `ctranslate2.models.SileroVAD`, a CPU implementation of the Silero VAD v6 voice activity detection model, with a `ct2-silero-vad-converter` for the official ONNX file. Its output can replace `faster_whisper.vad.SileroVADModel`, see the [Silero VAD guide](https://opennmt.net/CTranslate2/guides/silero_vad.html). CPU and `float32` only
-
 ### Fixes and improvements
 
 * Preserve Gemma 2 attention softcapping and per-layer sliding windows (#2211) by [@TBO22](https://github.com/TBO22). Existing models require reconversion. These settings use generic attention instead of fused/FlashAttention kernels, which can reduce throughput
