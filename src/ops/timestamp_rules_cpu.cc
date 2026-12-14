@@ -1,5 +1,6 @@
 #include "ctranslate2/ops/timestamp_rules.h"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 
@@ -20,7 +21,9 @@ namespace ctranslate2 {
           const int32_t* rule = rules.data<int32_t>() + b * rule_size;
 
           for (dim_t r = 0; r < max_ranges; ++r) {
-            for (dim_t i = rule[2 * r]; i < rule[2 * r + 1]; ++i)
+            const dim_t range_begin = std::max<dim_t>(rule[2 * r], 0);
+            const dim_t range_end = std::min<dim_t>(rule[2 * r + 1], vocabulary_size);
+            for (dim_t i = range_begin; i < range_end; ++i)
               x[i] = mask;
           }
 

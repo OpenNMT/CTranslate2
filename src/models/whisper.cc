@@ -332,7 +332,9 @@ namespace ctranslate2 {
       if (prompts[0][prompt_length - 1] != _no_timestamps_id) {
         const size_t timestamp_begin_id = _no_timestamps_id + 1;
         const size_t timestamp_end_id = vocabulary.size() - 1;
-        const size_t max_initial_timestamp_id = timestamp_begin_id + options.max_initial_timestamp_index;
+        const size_t max_initial_timestamp_id = (
+          timestamp_begin_id + std::min(options.max_initial_timestamp_index,
+                                        timestamp_end_id - timestamp_begin_id));
         decoding_options.logits_processors.emplace_back(
           std::make_shared<ApplyTimestampRules>(_eot_id,
                                                 _no_timestamps_id,
@@ -798,9 +800,13 @@ namespace ctranslate2 {
           const dim_t sample_begin = get_sample_begin(batch_size, batch_id, batch_offset, prefix);
           int32_t* rule = rules.data() + batch_id * rule_size;
           dim_t num_ranges = 0;
-          const auto mask = [&rule, &num_ranges](const size_t begin, const size_t end) {
-            rule[2 * num_ranges] = static_cast<int32_t>(begin);
-            rule[2 * num_ranges + 1] = static_cast<int32_t>(end);
+          // A range past the vocabulary (e.g. a large max_initial_timestamp_index) is
+          // clamped to it, so it ends up empty instead of wrapping when cast to int32.
+          const size_t vocabulary_size = _timestamp_end_id + 1;
+          const auto mask = [&rule, &num_ranges, vocabulary_size](const size_t begin,
+                                                                  const size_t end) {
+            rule[2 * num_ranges] = static_cast<int32_t>(std::min(begin, vocabulary_size));
+            rule[2 * num_ranges + 1] = static_cast<int32_t>(std::min(end, vocabulary_size));
             ++num_ranges;
           };
 
