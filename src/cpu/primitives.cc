@@ -829,24 +829,21 @@ namespace ctranslate2 {
       float *tmp_c = nullptr;
 
       ruy::MulParams<float, float> mul_params;
-      
+
       if (beta != 0.0f) {
-        // this block sets `(beta / alpha) * c` as bias
-        // and multiplication by `alpha` below generates correct value:
-        // C <- alpha * (AB + (beta/alpha) * C)
-        //   <- alpha * AB + beta * C
-        // there is no guard for alpha = 0.0 case, as it is unlikely to
-        // call this function with that value.
-        auto beta_prime = beta / alpha;
+        // ruy::Mul overwrites C and a ruy bias is a per-row vector, so keep beta * C aside.
         tmp_c = static_cast<float*>(allocator.allocate(m * n * sizeof (float)));
-        mul(beta_prime, c, tmp_c, m * n);
-        mul_params.set_bias(tmp_c);
+        mul(beta, c, tmp_c, m * n);
       }
 
       ruy::Mul(lhs, rhs, mul_params, context, &dst);
 
       if (alpha != 1.0f) {
         mul(alpha, c, m * n);
+      }
+
+      if (tmp_c) {
+        add(tmp_c, c, m * n);
       }
 
       if (tmp_c) {

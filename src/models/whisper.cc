@@ -694,6 +694,9 @@ namespace ctranslate2 {
                       std::vector<std::vector<std::string>> prompts,
                       WhisperOptions options) {
       const size_t batch_size = features.dim(0);
+      if (prompts.size() != batch_size)
+        throw std::invalid_argument("The number of prompts must match the audio batch size");
+
       return post_batch<WhisperGenerationResult>(
         [features = features.sync_copy(),
          prompts = std::move(prompts),
@@ -709,6 +712,9 @@ namespace ctranslate2 {
                       std::vector<std::vector<size_t>> prompts,
                       WhisperOptions options) {
       const size_t batch_size = features.dim(0);
+      if (prompts.size() != batch_size)
+        throw std::invalid_argument("The number of prompts must match the audio batch size");
+
       return post_batch<WhisperGenerationResult>(
         [features = features.sync_copy(),
          prompts = std::move(prompts),

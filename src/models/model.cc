@@ -389,7 +389,11 @@ namespace ctranslate2 {
         const std::string& name = variable_pair.first;
         const StorageView& variable = *variable_pair.second;
         if (is_quantizable(name)) {
-          weight_type = variable.dtype();
+          // Models can mix quantized and float weights (e.g. Drama3 keeps some matrices in
+          // float). The iteration order of _variable_index is unspecified, so prefer the
+          // quantized type to get the same result on every standard library.
+          if (is_float_type(weight_type) || !is_float_type(variable.dtype()))
+            weight_type = variable.dtype();
         } else if (is_convertible(variable, name)) {
           other_type = variable.dtype();
         }
