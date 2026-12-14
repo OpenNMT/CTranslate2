@@ -2392,6 +2392,7 @@ kernel void NAME(device const TYPE4* a [[buffer(0)]],                           
 }
 
 TRANSPOSE_0213_VEC4_KERNEL(transpose_0213_vec4_f16, half4)
+TRANSPOSE_0213_VEC4_KERNEL(transpose_0213_vec4_f32, float4)
 
 #define SOFTMAX_KERNEL(NAME, TYPE, LOAD, STORE)                                        \
 kernel void NAME(device const TYPE* x [[buffer(0)]],                                   \
@@ -2776,17 +2777,17 @@ RMS_NORM_KERNEL(rms_norm_f32, float, load_value<float>, store_value<float>)
 RMS_NORM_KERNEL(rms_norm_f16, half, load_value<half>, store_value<half>)
 RMS_NORM_KERNEL(rms_norm_bf16, ushort, load_value_bf16, store_value_bf16)
 
-#define ROTARY_KERNEL(NAME, TYPE, LOAD, STORE)                                         \
+#define ROTARY_KERNEL(NAME, TYPE, LOAD, STORE, INDEX)                                 \
 kernel void NAME(device const TYPE* input [[buffer(0)]],                               \
                  device const TYPE* sinv [[buffer(1)]],                                \
                  device const TYPE* cosv [[buffer(2)]],                                \
                  device TYPE* output [[buffer(3)]],                                    \
                  constant RotaryArgs& args [[buffer(4)]],                              \
                  uint gid [[thread_position_in_grid]]) {                               \
-  ulong idx = (ulong)gid;                                                              \
+  INDEX idx = INDEX(gid);                                                             \
   if (idx >= args.size) return;                                                        \
-  ulong i = idx % args.depth;                                                          \
-  ulong t = (idx / args.depth) % args.max_time;                                        \
+  INDEX i = idx % INDEX(args.depth);                                                  \
+  INDEX t = (idx / INDEX(args.depth)) % INDEX(args.max_time);                         \
   if (i >= args.ndims) {                                                               \
     output[idx] = input[idx];                                                          \
     return;                                                                            \
@@ -2809,23 +2810,29 @@ kernel void NAME(device const TYPE* input [[buffer(0)]],                        
   STORE(output, idx, LOAD(input, idx) * c + rotated * s);                              \
 }
 
-ROTARY_KERNEL(rotary_f32, float, load_value<float>, store_value<float>)
-ROTARY_KERNEL(rotary_f16, half, load_value<half>, store_value<half>)
-ROTARY_KERNEL(rotary_bf16, ushort, load_value_bf16, store_value_bf16)
+ROTARY_KERNEL(rotary_f32, float, load_value<float>, store_value<float>, ulong)
+ROTARY_KERNEL(rotary_f16, half, load_value<half>, store_value<half>, ulong)
+ROTARY_KERNEL(rotary_bf16, ushort, load_value_bf16, store_value_bf16, ulong)
 
-#define IM2COL_KERNEL(NAME, TYPE)                                                      \
+ROTARY_KERNEL(rotary_f32_u32, float, load_value<float>, store_value<float>, uint)
+ROTARY_KERNEL(rotary_f16_u32, half, load_value<half>, store_value<half>, uint)
+ROTARY_KERNEL(rotary_bf16_u32, ushort, load_value_bf16, store_value_bf16, uint)
+
+#define IM2COL_KERNEL(NAME, TYPE, INDEX)                                               \
 kernel void NAME(device const TYPE* input [[buffer(0)]],                               \
                  device TYPE* output [[buffer(1)]],                                    \
                  constant Im2Col1DArgs& args [[buffer(2)]],                            \
                  uint gid [[thread_position_in_grid]]) {                               \
-  ulong idx = (ulong)gid;                                                              \
+  INDEX idx = INDEX(gid);                                                              \
   if (idx >= args.total) return;                                                       \
-  ulong c = idx % args.k;                                                              \
-  ulong t = (idx / args.k) % args.output_length;                                       \
-  ulong g = (idx / (args.k * args.output_length)) % args.groups;                       \
-  ulong b = idx / (args.groups * args.output_length * args.k);                         \
-  ulong c_offset = c / args.kernel_size;                                               \
-  ulong k_offset = c - c_offset * args.kernel_size;                                    \
+  const INDEX width = INDEX(args.k), length = INDEX(args.output_length);              \
+  const INDEX groups = INDEX(args.groups), kernel_width = INDEX(args.kernel_size);    \
+  INDEX c = idx % width;                                                              \
+  INDEX t = (idx / width) % length;                                                    \
+  INDEX g = (idx / (width * length)) % groups;                                        \
+  INDEX b = idx / (groups * length * width);                                          \
+  INDEX c_offset = c / kernel_width;                                                  \
+  INDEX k_offset = c - c_offset * kernel_width;                                       \
   long in_t = long(t) * long(args.stride) - long(args.padding) +                       \
               long(args.dilation) * long(k_offset);                                    \
   TYPE v = TYPE(0);                                                                    \
@@ -2837,9 +2844,12 @@ kernel void NAME(device const TYPE* input [[buffer(0)]],                        
   output[idx] = v;                                                                     \
 }
 
-IM2COL_KERNEL(im2col_conv1d_f32, float)
-IM2COL_KERNEL(im2col_conv1d_f16, half)
-IM2COL_KERNEL(im2col_conv1d_bf16, ushort)
+IM2COL_KERNEL(im2col_conv1d_f32, float, ulong)
+IM2COL_KERNEL(im2col_conv1d_f16, half, ulong)
+IM2COL_KERNEL(im2col_conv1d_bf16, ushort, ulong)
+IM2COL_KERNEL(im2col_conv1d_f32_u32, float, uint)
+IM2COL_KERNEL(im2col_conv1d_f16_u32, half, uint)
+IM2COL_KERNEL(im2col_conv1d_bf16_u32, ushort, uint)
 
 )METAL";
 
@@ -3733,16 +3743,27 @@ IM2COL_KERNEL(im2col_conv1d_bf16, ushort)
 
     static bool mps_matrix_layout_supported(dim_t rows,
                                             dim_t columns,
-                                            dim_t leading_dimension,
-                                            size_t element_size) {
-      if (rows <= 0 || columns <= 0 || leading_dimension < columns)
-        return false;
-      const size_t row_bytes = static_cast<size_t>(leading_dimension) * element_size;
-      return row_bytes % 16 == 0;
+                                            dim_t leading_dimension) {
+      // MPSMatrixDescriptor requires element-aligned rows. The stride returned
+      // by rowBytesForColumns is a performance recommendation, not a minimum
+      // alignment: tightly packed odd widths are valid too.
+      return rows > 0 && columns > 0 && leading_dimension >= columns;
     }
 
     static bool fits_u32(dim_t value) {
       return value >= 0 && static_cast<uint64_t>(value) <= UINT32_MAX;
+    }
+
+    static bool mps_matrix_shape_preferred(dim_t m, dim_t n,
+                                            dim_t lda, dim_t ldb, dim_t ldc,
+                                            size_t element_size) {
+      // Newly admitted odd row strides help prefill, but MPSMatrix is slower
+      // than the generic kernel for narrow beam-search attention matrices.
+      // Preserve the previous dispatch for small, already aligned matrices.
+      return std::min(m, n) >= 32
+        || ((static_cast<size_t>(lda) * element_size) % 16 == 0
+            && (static_cast<size_t>(ldb) * element_size) % 16 == 0
+            && (static_cast<size_t>(ldc) * element_size) % 16 == 0);
     }
 
     static bool small_m5_gemm_layout_supported(const void* a,
@@ -4582,9 +4603,10 @@ IM2COL_KERNEL(im2col_conv1d_bf16, ushort)
       const dim_t b_rows = transpose_b ? n : k;
       const dim_t b_cols = transpose_b ? k : n;
 
-      if (!mps_matrix_layout_supported(a_rows, a_cols, lda, element_size)
-          || !mps_matrix_layout_supported(b_rows, b_cols, ldb, element_size)
-          || !mps_matrix_layout_supported(m, n, ldc, element_size)) {
+      if (!mps_matrix_shape_preferred(m, n, lda, ldb, ldc, element_size)
+          || !mps_matrix_layout_supported(a_rows, a_cols, lda)
+          || !mps_matrix_layout_supported(b_rows, b_cols, ldb)
+          || !mps_matrix_layout_supported(m, n, ldc)) {
         log_gemm(dtype, transpose_a, transpose_b, m, n, k, lda, ldb, ldc,
                  1, 0, 0, 0, "generic_unaligned");
         generic_gemm(dtype, transpose_a, transpose_b, m, n, k, alpha,
@@ -4779,14 +4801,16 @@ IM2COL_KERNEL(im2col_conv1d_bf16, ushort)
           || (strideb > 0 && static_cast<size_t>(strideb) < b_elements)
           || static_cast<size_t>(stridec) < c_elements;
       const bool unsupported_mps_layout =
-        !mps_matrix_layout_supported(a_rows, a_cols, lda, element_size)
-        || !mps_matrix_layout_supported(b_rows, b_cols, ldb, element_size)
-        || !mps_matrix_layout_supported(m, n, ldc, element_size)
+        !mps_matrix_shape_preferred(m, n, lda, ldb, ldc, element_size)
+        || !mps_matrix_layout_supported(a_rows, a_cols, lda)
+        || !mps_matrix_layout_supported(b_rows, b_cols, ldb)
+        || !mps_matrix_layout_supported(m, n, ldc)
         || stridea == 0
         || strideb == 0
-        || (static_cast<size_t>(stridea) * element_size) % 16 != 0
-        || (static_cast<size_t>(strideb) * element_size) % 16 != 0
-        || (static_cast<size_t>(stridec) * element_size) % 16 != 0;
+        // MPSMatrixDescriptor's matrixBytes must be a multiple of rowBytes.
+        || stridea % lda != 0
+        || strideb % ldb != 0
+        || stridec % ldc != 0;
       if (invalid_dense_stride || unsupported_mps_layout) {
         log_gemm(dtype, transpose_a, transpose_b, m, n, k, lda, ldb, ldc,
                  batch_size, stridea, strideb, stridec, "generic_batched");
@@ -5655,11 +5679,12 @@ IM2COL_KERNEL(im2col_conv1d_bf16, ushort)
                                    * static_cast<uint64_t>(dims[2]);
       const bool swap_middle_dimensions = perm[0] == 0 && perm[1] == 2
                                           && perm[2] == 1 && perm[3] == 3;
-      if (dtype == DataType::FLOAT16
+      if ((dtype == DataType::FLOAT16 || dtype == DataType::FLOAT32)
           && swap_middle_dimensions
           && dims[0] > 0 && dims[1] > 0 && dims[2] > 0 && dims[3] > 0
           && dims[3] % 4 == 0
           && block_count <= UINT32_MAX
+          && size / 4 <= UINT32_MAX
           && fits_u32(dims[1]) && fits_u32(dims[2]) && fits_u32(dims[3] / 4)
           && reinterpret_cast<uintptr_t>(a) % vector_bytes == 0
           && reinterpret_cast<uintptr_t>(b) % vector_bytes == 0) {
@@ -5963,7 +5988,8 @@ IM2COL_KERNEL(im2col_conv1d_bf16, ushort)
                             static_cast<uint64_t>(ndims),
                             static_cast<uint64_t>(depth),
                             interleave ? 1u : 0u};
-      run_1d(kernel_name("rotary", dtype),
+      const bool narrow = size <= UINT32_MAX && fits_u32(depth) && fits_u32(max_time);
+      run_1d(kernel_name("rotary", dtype) + (narrow ? "_u32" : ""),
              size,
              {{input, static_cast<size_t>(size) * element_size},
               {sin, static_cast<size_t>(max_time * ndims) * element_size},
@@ -6003,7 +6029,14 @@ IM2COL_KERNEL(im2col_conv1d_bf16, ushort)
                               static_cast<uint64_t>(k),
                               static_cast<uint64_t>(in_batch_stride),
                               static_cast<uint64_t>(in_group_stride)};
-      run_1d(kernel_name("im2col_conv1d", dtype),
+      // Integer division on 64-bit indices is expensive on Apple GPUs. Keep
+      // the wide-address fallback, but use 32-bit division when every index
+      // decomposition fits (including strides of empty batches).
+      const bool narrow = total <= UINT32_MAX && fits_u32(k) && fits_u32(output_length)
+        && fits_u32(groups) && fits_u32(kernel_size)
+        && uint64_t(k) * uint64_t(output_length) <= UINT32_MAX
+        && uint64_t(k) * uint64_t(output_length) * uint64_t(groups) <= UINT32_MAX;
+      run_1d(kernel_name("im2col_conv1d", dtype) + (narrow ? "_u32" : ""),
              total,
              {{input, static_cast<size_t>(batch_size * in_batch_stride) * element_size},
               {output, static_cast<size_t>(total) * element_size}},
