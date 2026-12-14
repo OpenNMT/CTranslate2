@@ -16,9 +16,38 @@ namespace ctranslate2 {
       }
 
       template <typename T>
+      auto bidirectional_kernel() {
+        using Traits = Flash_fwd_kernel_traits<128, 64, 64, 4, false, false, T>;
+        return &flash_fwd_kernel<Traits, false, false, false, false, true, false>;
+      }
+
+      template <typename T>
+      bool supports_bidirectional_kernel() {
+        int device;
+        CUDA_CHECK(cudaGetDevice(&device));
+        static thread_local int cached_device = -1;
+        static thread_local bool supported = false;
+        if (device != cached_device) {
+          cudaFuncAttributes attributes{};
+          const auto status = cudaFuncGetAttributes(&attributes, bidirectional_kernel<T>());
+          if (status == cudaErrorInvalidDeviceFunction || status == cudaErrorNoKernelImageForDevice) {
+            cudaGetLastError();
+            supported = false;
+          } else {
+            CUDA_CHECK(status);
+            // SM75 PTX can JIT on an SM80+ device, but the kernel body was
+            // compiled out by __CUDA_ARCH__. binaryVersion alone is not enough.
+            supported = attributes.ptxVersion >= 80 && attributes.binaryVersion >= 80;
+          }
+          cached_device = device;
+        }
+        return supported;
+      }
+
+      template <typename T>
       void launch_bidirectional(Flash_fwd_params& params) {
         using Traits = Flash_fwd_kernel_traits<128, 64, 64, 4, false, false, T>;
-        auto kernel = &flash_fwd_kernel<Traits, false, false, false, false, true, false>;
+        auto kernel = bidirectional_kernel<T>();
         constexpr size_t shared_bytes = Traits::kSmemSize;
         if (shared_bytes >= 48 * 1024)
           CUDA_CHECK(cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, shared_bytes));
@@ -52,6 +81,10 @@ namespace ctranslate2 {
           || (values_lengths && (values_lengths->dtype() != DataType::INT32
               || values_lengths->device() != queries.device()
               || values_lengths->size() != batch * heads * query_time)))
+        return false;
+      if (queries.dtype() == DataType::BFLOAT16
+            ? !supports_bidirectional_kernel<cutlass::bfloat16_t>()
+            : !supports_bidirectional_kernel<cutlass::half_t>())
         return false;
       output.resize_as(queries);
       StorageView lengths({batch}, DataType::INT32, Device::CUDA);

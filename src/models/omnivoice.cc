@@ -124,6 +124,13 @@ namespace ctranslate2 {
       validate_inputs(ids, mask, lengths);
       const auto setter = _model->get_scoped_device_setter();
       const auto device = _model->device();
+#if defined(CT2_WITH_CUDA) && !defined(CT2_USE_HIP) && CUDART_VERSION >= 11040
+      // A longer forward can grow the lazy RoPE buffers. Destroy the graph
+      // before those buffers are replaced, since its kernels retain pointers
+      // to the buffers used during capture.
+      if (_cuda_graph && ids.dim(2) > _cuda_graph->ids.dim(2))
+        _cuda_graph.reset();
+#endif
       auto output = forward_device(ids.to(device), mask.to(device), lengths.to(device));
       if (to_cpu)
         output = output.to(Device::CPU);
@@ -178,7 +185,7 @@ namespace ctranslate2 {
 #if defined(CT2_WITH_CUDA) && !defined(CT2_USE_HIP) && CUDART_VERSION >= 11040
       const bool use_graph = device == Device::CUDA
         && read_bool_from_env("CT2_OMNIVOICE_CUDA_GRAPH", true)
-        && read_string_from_env("CT2_CUDA_ALLOCATOR", "cuda_malloc_async") == "cuda_malloc_async";
+        && cuda::uses_async_allocator();
       if (use_graph) {
         if (!_cuda_graph || !_cuda_graph->executable || _cuda_graph->ids.shape() != device_ids.shape()) {
           _cuda_graph = std::make_unique<OmniVoiceCudaGraph>();

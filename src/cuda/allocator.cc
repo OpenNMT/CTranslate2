@@ -189,13 +189,20 @@ namespace ctranslate2 {
       return allocator;
     }
 
+    static CudaAllocator get_cuda_allocator() {
+      static const CudaAllocator allocator = resolve_cuda_allocator();
+      return allocator;
+    }
+
+    bool uses_async_allocator() {
+      return get_cuda_allocator() == CudaAllocator::MallocAsync;
+    }
+
   }
 
   template<>
   Allocator& get_allocator<Device::CUDA>() {
-    static const cuda::CudaAllocator cuda_allocator = cuda::resolve_cuda_allocator();
-
-    if (cuda_allocator == cuda::CudaAllocator::CubCaching) {
+    if (cuda::get_cuda_allocator() == cuda::CudaAllocator::CubCaching) {
       // Initialize the stream first so it outlives the thread's allocator reference.
       cuda::get_cuda_stream();
       // Use 1 allocator per thread for performance.

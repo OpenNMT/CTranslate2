@@ -339,6 +339,34 @@ def test_omnivoice_cuda_graph_reuses_changed_inputs_and_options(omnivoice_case):
             np.testing.assert_array_equal(np.asarray(output), reference)
 
 
+@test_utils.require_cuda
+def test_omnivoice_cuda_graph_after_rope_cache_growth(omnivoice_case):
+    _, path, _, _ = omnivoice_case
+    model = ctranslate2.models.OmniVoice(path, device="cuda", compute_type="float32")
+    ids, mask, lengths = inputs()
+    ids[mask[:, None, :].repeat(3, axis=1).astype(bool)] = 12
+    views = [ctranslate2.StorageView.from_array(x) for x in (ids, mask, lengths)]
+    options = dict(num_steps=4, position_temperature=5, seed=17)
+    expected = model.generate_tokens(*views, [4, 3], **options)
+
+    # RoPE initially caches 2048 positions. A direct forward with 2049 positions
+    # replaces those buffers while generation's captured shape stays the same.
+    long_ids = np.ones((1, 3, 2049), dtype=np.int32)
+    long_mask = np.zeros((1, 2049), dtype=np.int32)
+    long_lengths = np.array([2049], dtype=np.int32)
+    logits = model.forward(
+        *[
+            ctranslate2.StorageView.from_array(x)
+            for x in (long_ids, long_mask, long_lengths)
+        ]
+    )
+    assert np.isfinite(np.asarray(logits)).all()
+    for _ in range(2):
+        actual = model.generate_tokens(*views, [4, 3], **options)
+        for output, reference in zip(actual, expected):
+            np.testing.assert_array_equal(np.asarray(output), np.asarray(reference))
+
+
 @pytest.fixture(scope="module")
 def audio_decoder_case(omnivoice_case, tmp_path_factory):
     pytest.importorskip("transformers", minversion="5.3")
