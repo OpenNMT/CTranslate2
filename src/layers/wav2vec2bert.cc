@@ -160,7 +160,7 @@ namespace ctranslate2 {
       residual.copy_from(buffer2);
       _ffn_layer_norm(buffer2, buffer1);
       _ffn(buffer1, buffer2);
-      ops::Add()(buffer1, residual, output);
+      ops::Add()(buffer2, residual, output);
     }
 
     Wav2Vec2BertEncoder::Wav2Vec2BertEncoder(const models::Model& model, const std::string& scope)

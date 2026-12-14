@@ -1273,6 +1273,40 @@ class TestWav2Vec2Bert:
 
         assert transcription == expected_transcription[0]
 
+    @test_utils.only_on_linux
+    def test_transformers_wav2vec2bert_logits(self, tmp_dir):
+        import torch
+        import transformers
+
+        model_name = "hf-audio/wav2vec2-bert-CV16-en"
+        output_dir = str(tmp_dir.join("ctranslate2_model"))
+        ctranslate2.converters.TransformersConverter(model_name).convert(
+            output_dir, quantization="float32"
+        )
+
+        processor = transformers.AutoProcessor.from_pretrained(model_name)
+        speech_array = np.load(
+            os.path.join(test_utils.get_data_dir(), "audio", "mr_quilter.npy")
+        )
+        features = processor(
+            [speech_array], return_tensors="pt", sampling_rate=16000
+        ).input_features
+
+        hf_model = transformers.Wav2Vec2BertForCTC.from_pretrained(model_name).eval()
+        with torch.no_grad():
+            expected = hf_model(input_features=features).logits[0].numpy()
+
+        model = ctranslate2.models.Wav2Vec2Bert(
+            output_dir, device="cpu", compute_type="float32"
+        )
+        output = model.encode(
+            ctranslate2.StorageView.from_array(np.ascontiguousarray(features))
+        )
+        logits = np.array(output)[0]
+
+        relative_diff = np.linalg.norm(logits - expected) / np.linalg.norm(expected)
+        assert relative_diff < 1e-3
+
 
 @test_utils.only_on_linux
 @pytest.mark.parametrize(
