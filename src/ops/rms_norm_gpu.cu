@@ -16,7 +16,6 @@ namespace ctranslate2 {
 
     constexpr dim_t num_threads = 512;
 
-#ifndef CT2_USE_HIP
     // Give each row a warp and process four rows per block. Small rows do not
     // need the shared memory and block-wide synchronization of BlockReduce.
     template <typename T>
@@ -37,9 +36,16 @@ namespace ctranslate2 {
       float sum_squares = 0;
       for (cuda::index_t i = lane; i < depth; i += 32)
         sum_squares += float(input[i]) * float(input[i]);
+#ifdef CT2_USE_HIP
+      // width = 32 keeps each row in its own 32-lane group on 64-wide wavefronts.
+      for (int offset = 16; offset > 0; offset /= 2)
+        sum_squares += __shfl_down(sum_squares, offset, 32);
+      const float inverse_rms = rsqrtf(__shfl(sum_squares, 0, 32) / depth + epsilon);
+#else
       for (int offset = 16; offset > 0; offset /= 2)
         sum_squares += __shfl_down_sync(0xffffffffu, sum_squares, offset);
       const float inverse_rms = rsqrtf(__shfl_sync(0xffffffffu, sum_squares, 0) / depth + epsilon);
+#endif
 
       for (cuda::index_t i = lane; i < depth; i += 32) {
         if (use_residual)
@@ -48,7 +54,6 @@ namespace ctranslate2 {
           output[i] = float(input[i]) * inverse_rms * float(gamma[i]);
       }
     }
-#endif
 
     template <typename T>
     __global__ void rms_norm_kernel(const T* input,
@@ -87,7 +92,6 @@ namespace ctranslate2 {
                           StorageView& output) const {
       const dim_t depth = input.dim(-1);
       const dim_t batch_size = input.size() / depth;
-#ifndef CT2_USE_HIP
       // Fewer rows cannot amortize the extra per-warp work at larger depths.
       if (depth <= 256 && batch_size >= 512) {
         rms_norm_warp_kernel<<<(batch_size + 3) / 4, 128, 0, cuda::get_cuda_stream()>>>(
@@ -97,7 +101,6 @@ namespace ctranslate2 {
           batch_size, depth, _epsilon, _use_residual);
         return;
       }
-#endif
       rms_norm_kernel<<<batch_size, num_threads, 0, cuda::get_cuda_stream()>>>(
         cuda::device_cast(input.data<T>()),
         cuda::device_cast(gamma.data<T>()),
