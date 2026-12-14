@@ -1278,34 +1278,44 @@ class TestWav2Vec2Bert:
         import torch
         import transformers
 
-        model_name = "hf-audio/wav2vec2-bert-CV16-en"
+        # The depthwise convolution is hardcoded to 1024 channels, so the
+        # hidden size must stay 1024; everything else is kept small.
+        config = transformers.Wav2Vec2BertConfig(
+            hidden_size=1024,
+            output_hidden_size=1024,
+            num_hidden_layers=1,
+            num_attention_heads=16,
+            intermediate_size=64,
+            vocab_size=32,
+            add_adapter=True,
+            num_adapter_layers=1,
+            position_embeddings_type="relative_key",
+        )
+        torch.manual_seed(0)
+        hf_model = transformers.Wav2Vec2BertForCTC(config).eval()
+        model_dir = str(tmp_dir.join("hf_model"))
+        hf_model.save_pretrained(model_dir)
+
+        tokens = ["<pad>", "<s>", "</s>", "<unk>"] + list("abcdefghijklmnopqrstuvwxyz'")
+        vocab_file = tmp_dir.join("vocab.json")
+        vocab_file.write(json.dumps({t: i for i, t in enumerate(tokens)}))
+        transformers.Wav2Vec2CTCTokenizer(str(vocab_file)).save_pretrained(model_dir)
+
         output_dir = str(tmp_dir.join("ctranslate2_model"))
-        ctranslate2.converters.TransformersConverter(model_name).convert(
+        ctranslate2.converters.TransformersConverter(model_dir).convert(
             output_dir, quantization="float32"
         )
-
-        processor = transformers.AutoProcessor.from_pretrained(model_name)
-        speech_array = np.load(
-            os.path.join(test_utils.get_data_dir(), "audio", "mr_quilter.npy")
-        )
-        features = processor(
-            [speech_array], return_tensors="pt", sampling_rate=16000
-        ).input_features
-
-        hf_model = transformers.Wav2Vec2BertForCTC.from_pretrained(model_name).eval()
+        features = torch.randn(1, 40, config.feature_projection_input_dim)
         with torch.no_grad():
             expected = hf_model(input_features=features).logits[0].numpy()
 
         model = ctranslate2.models.Wav2Vec2Bert(
             output_dir, device="cpu", compute_type="float32"
         )
-        output = model.encode(
-            ctranslate2.StorageView.from_array(np.ascontiguousarray(features))
-        )
+        output = model.encode(ctranslate2.StorageView.from_array(features.numpy()))
         logits = np.array(output)[0]
 
-        relative_diff = np.linalg.norm(logits - expected) / np.linalg.norm(expected)
-        assert relative_diff < 1e-3
+        np.testing.assert_allclose(logits, expected, rtol=1e-3, atol=1e-4)
 
 
 @test_utils.only_on_linux
