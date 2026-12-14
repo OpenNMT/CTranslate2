@@ -84,7 +84,9 @@ def _reference(spec, audio):
 
     for start in range(0, len(audio), CHUNK):
         context = audio[start - CONTEXT : start] if start else np.zeros(CONTEXT)
-        x = np.pad(np.concatenate([context, audio[start : start + CHUNK]]), 128, mode="reflect")
+        x = np.pad(
+            np.concatenate([context, audio[start : start + CHUNK]]), 128, mode="reflect"
+        )
 
         # STFT: strided convolution, real part then imaginary part, first frame dropped.
         stft = _conv1d(x[None, :], var["stft/weight"], None, stride=128, padding=0)
@@ -112,14 +114,18 @@ def _reference(spec, audio):
         c = _sigmoid(f) * c + _sigmoid(i) * np.tanh(g)
         h = _sigmoid(o) * np.tanh(c)
 
-        logit = var["decoder/weight"][0, :, 0] @ np.maximum(h, 0) + var["decoder/bias"][0]
+        logit = (
+            var["decoder/weight"][0, :, 0] @ np.maximum(h, 0) + var["decoder/bias"][0]
+        )
         probs.append(_sigmoid(logit))
 
     return np.array(probs)
 
 
 def _audio(num_samples, seed=1):
-    return (np.random.default_rng(seed).standard_normal(num_samples) * 0.1).astype("float32")
+    return (np.random.default_rng(seed).standard_normal(num_samples) * 0.1).astype(
+        "float32"
+    )
 
 
 @pytest.mark.parametrize("num_samples", [CHUNK, 1000, 5 * CHUNK + 77, 16000])
@@ -140,7 +146,9 @@ def test_probabilities_depend_only_on_previous_audio(model):
     np.testing.assert_allclose(full[:4], prefix, atol=1e-6)
 
 
-@pytest.mark.parametrize("num_samples,num_chunks", [(0, 0), (1, 1), (100, 1), (CHUNK + 1, 2)])
+@pytest.mark.parametrize(
+    "num_samples,num_chunks", [(0, 0), (1, 1), (100, 1), (CHUNK + 1, 2)]
+)
 def test_output_length(model, num_samples, num_chunks):
     probs = model.predict(np.zeros(num_samples, dtype="float32"))
     assert probs.shape == (num_chunks,)
@@ -154,7 +162,9 @@ def test_input_validation(model):
         model.predict(audio.reshape(2, -1))
 
     # Other array types are converted to float32.
-    np.testing.assert_allclose(model.predict(audio.astype("float64")), model.predict(audio))
+    np.testing.assert_allclose(
+        model.predict(audio.astype("float64")), model.predict(audio)
+    )
 
 
 def test_call_is_compatible_with_faster_whisper(model):
@@ -201,7 +211,9 @@ def test_matches_onnx_runtime(tmp_dir):
 
     audio = _audio(20 * CHUNK + 33)
     padded = np.pad(audio, (0, -len(audio) % CHUNK)).reshape(-1, CHUNK)
-    context = np.concatenate([np.zeros((1, CONTEXT), "float32"), padded[:-1, -CONTEXT:]])
+    context = np.concatenate(
+        [np.zeros((1, CONTEXT), "float32"), padded[:-1, -CONTEXT:]]
+    )
     state = np.zeros((1, 1, 128), "float32")
     expected, _, _ = session.run(
         None, {"input": np.concatenate([context, padded], 1), "h": state, "c": state}

@@ -7,6 +7,7 @@ from ctranslate2.specs.model_spec import (
     ModelSpec,
     SequenceToSequenceModelSpec,
 )
+from ctranslate2.specs.silero_vad_spec import SileroVADSpec
 from ctranslate2.specs.transformer_spec import (
     TransformerDecoderModelSpec,
     TransformerDecoderSpec,
@@ -14,7 +15,6 @@ from ctranslate2.specs.transformer_spec import (
     TransformerEncoderSpec,
     TransformerSpec,
 )
-from ctranslate2.specs.silero_vad_spec import SileroVADSpec
 from ctranslate2.specs.wav2vec2_spec import Wav2Vec2Spec
 from ctranslate2.specs.wav2vec2bert_spec import Wav2Vec2BertSpec
 from ctranslate2.specs.whisper_spec import WhisperSpec
