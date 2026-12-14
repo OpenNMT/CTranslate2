@@ -341,6 +341,10 @@ namespace ctranslate2 {
                  dim_t depth,
                  bool log);
 
+    // Hardware capability only; tiled_attention also validates shapes and flags.
+    // Paravirtual Metal devices may not expose the required simdgroup matrices.
+    bool supports_tiled_attention(DataType dtype, dim_t depth);
+
     // Computes softmax(scale * Q * K^T) * V for contiguous FP16 attention
     // matrices. Returns false when the shape is outside the specialized
     // decoder path so callers can use the generic operators.

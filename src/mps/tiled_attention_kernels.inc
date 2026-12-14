@@ -1,3 +1,26 @@
+    static const char* tiled_attention_kernel_name(DataType dtype, dim_t depth) {
+      if (dtype == DataType::FLOAT32)
+        return depth <= 64 ? "tiled_attention_f32_64" : "tiled_attention_f32_128";
+      return depth <= 64 ? "tiled_attention_f16_64" : "tiled_attention_f16_128";
+    }
+
+    static id<MTLComputePipelineState> tiled_attention_pipeline(DataType dtype, dim_t depth) {
+      if ((dtype != DataType::FLOAT32 && dtype != DataType::FLOAT16)
+          || depth <= 0 || depth > 128)
+        return nil;
+      auto device = (__bridge id<MTLDevice>)get_device();
+      if (![device supportsFamily:MTLGPUFamilyApple7])
+        return nil;
+      auto state = pipeline(tiled_attention_kernel_name(dtype, depth));
+      return state.threadExecutionWidth == 32 && state.maxTotalThreadsPerThreadgroup >= 128
+        ? state : nil;
+    }
+
+    bool supports_tiled_attention(DataType dtype, dim_t depth) {
+      StreamGuard guard;
+      return tiled_attention_pipeline(dtype, depth) != nil;
+    }
+
     bool tiled_attention(DataType dtype, const void* queries, const void* keys,
                          const void* values, const int32_t* lengths, void* output,
                          dim_t matrix_batch, dim_t queries_length, dim_t keys_length,
@@ -26,13 +49,8 @@
       if (overlaps(keys, kbytes) || overlaps(values, kbytes)
           || (queries != output && overlaps(queries, qbytes)))
         return false;
-      auto device = (__bridge id<MTLDevice>)get_device();
-      if (![device supportsFamily:MTLGPUFamilyApple7])
-        return false;
-      const std::string name = std::string(dtype == DataType::FLOAT32
-        ? "tiled_attention_f32_" : "tiled_attention_f16_") + (depth <= 64 ? "64" : "128");
-      auto state = pipeline(name.c_str());
-      if (state.threadExecutionWidth != 32 || state.maxTotalThreadsPerThreadgroup < 128)
+      auto state = tiled_attention_pipeline(dtype, depth);
+      if (!state)
         return false;
       struct Args {
         uint32_t queries, keys, depth, has_lengths;
@@ -53,6 +71,6 @@
       [encoder dispatchThreadgroups:MTLSizeMake((queries_length + 31) / 32, matrix_batch, 1)
               threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
       [encoder memoryBarrierWithScope:MTLBarrierScopeBuffers];
-      record_compute_dispatch(name.c_str());
+      record_compute_dispatch(tiled_attention_kernel_name(dtype, depth));
       return true;
     }

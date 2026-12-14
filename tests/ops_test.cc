@@ -2836,6 +2836,12 @@ TEST(MPSBackendTest, BatchedDecodeGemmBroadcastAndInteriorOffsets) {
 TEST(MPSBackendTest, TiledAttentionMatchesScalarSoftmaxAcrossTailsAndMasks) {
   for (DataType dtype : {DataType::FLOAT32, DataType::FLOAT16})
     for (dim_t depth : {7, 64, 128})
+      if (!mps::supports_tiled_attention(dtype, depth))
+        GTEST_SKIP() << "Tiled attention requires Apple GPU family 7 and a 32-lane, "
+                       "128-thread simdgroup-matrix pipeline";
+
+  for (DataType dtype : {DataType::FLOAT32, DataType::FLOAT16})
+    for (dim_t depth : {7, 64, 128})
       for (dim_t queries : {33, 65}) {
         const dim_t keys = queries == 33 ? 37 : 178;
         StorageView q({2, 1, queries, depth}), k({2, 1, keys, depth}), v(k.shape());
@@ -2888,9 +2894,12 @@ TEST(MPSBackendTest, TiledAttentionMatchesScalarSoftmaxAcrossTailsAndMasks) {
 TEST(MPSBackendTest, TiledAttentionRejectsUnsupportedParameters) {
   StorageView q({1, 1, 2, 130}, .1f, Device::MPS), output(Device::MPS);
   EXPECT_FALSE(ops::FusedAttention(true)(q, q, q, nullptr, 1.f, false, output));
-  for (dim_t depth : {0, 129})
+  for (dim_t depth : {0, 129}) {
+    EXPECT_FALSE(mps::supports_tiled_attention(DataType::FLOAT32, depth));
     EXPECT_FALSE(mps::tiled_attention(DataType::FLOAT32, q.buffer(), q.buffer(), q.buffer(),
       nullptr, output.buffer(), 1, 2, 2, depth, 1.f));
+  }
+  EXPECT_FALSE(mps::supports_tiled_attention(DataType::BFLOAT16, 64));
   EXPECT_FALSE(mps::tiled_attention(DataType::BFLOAT16, q.buffer(), q.buffer(), q.buffer(),
     nullptr, output.buffer(), 1, 2, 2, 64, 1.f));
   EXPECT_FALSE(mps::tiled_attention(DataType::FLOAT32, q.buffer(), q.buffer(), q.buffer(),
