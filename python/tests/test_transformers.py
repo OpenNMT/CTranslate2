@@ -1287,9 +1287,9 @@ class TestWav2Vec2Bert:
         model.save_pretrained(str(tmp_dir))
         vocab = {t: i for i, t in enumerate("<pad> <s> </s> <unk> a b c d".split())}
         tmp_dir.join("vocab.json").write(json.dumps(vocab))
-        transformers.Wav2Vec2CTCTokenizer(str(tmp_dir.join("vocab.json"))).save_pretrained(
-            str(tmp_dir)
-        )
+        transformers.Wav2Vec2CTCTokenizer(
+            str(tmp_dir.join("vocab.json"))
+        ).save_pretrained(str(tmp_dir))
 
         output_dir = str(tmp_dir.join("ct2"))
         ctranslate2.converters.TransformersConverter(str(tmp_dir)).convert(
