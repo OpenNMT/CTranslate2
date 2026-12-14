@@ -70,6 +70,14 @@ def omnivoice_case(request, tmp_path_factory):
             )
 
     source = Reference().eval()
+    # Opposite signs in each weight pair avoid the 16-bit intermediate
+    # saturation of pre-VNNI u8*s8 kernels. Keep random magnitudes so this
+    # fixture tests model/converter parity across CPU backends at the same tolerance.
+    with torch.no_grad():
+        for module in source.modules():
+            if isinstance(module, torch.nn.Linear):
+                module.weight[:, 0::2].abs_()
+                module.weight[:, 1::2].abs_().neg_()
     state = {k: v.detach().numpy().copy() for k, v in source.state_dict().items()}
     spec = make_spec(config, state.__getitem__)
     spec.validate()

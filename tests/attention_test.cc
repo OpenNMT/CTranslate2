@@ -1,4 +1,5 @@
 #include "test_utils.h"
+#include "ctranslate2/devices.h"
 #include "ctranslate2/layers/attention.h"
 #include "ctranslate2/ops/fused_attention.h"
 #include "layers/attention_utils.h"
@@ -96,6 +97,8 @@ TEST(AttentionTest, LowPrecisionAlignmentWithCachedAlibi) {
 
 #ifdef CT2_WITH_CUDA
 TEST(AttentionTest, BidirectionalPrefixDispatchAndFallback) {
+  if (get_device_count(Device::CUDA) == 0)
+    GTEST_SKIP() << "Requires a CUDA device";
   for (const auto dtype : {DataType::FLOAT16, DataType::BFLOAT16}) {
     constexpr dim_t batch = 3, heads = 2, query_time = 65, key_time = 69, depth = 128;
     const auto q = StorageView({batch, heads, query_time, depth}, 0.125f).to(dtype).to(Device::CUDA);
