@@ -1279,13 +1279,14 @@ class TestWav2Vec2Bert:
         import transformers
 
         # The hidden size (1024 by default) is fixed by the depthwise convolution.
-        # vocab_size counts the 8 tokens below plus the word delimiter.
+        # vocab_size counts the 9 tokens below, including the word delimiter "|".
         config = transformers.Wav2Vec2BertConfig(
             num_hidden_layers=1, intermediate_size=64, vocab_size=9, add_adapter=True
         )
         model = transformers.Wav2Vec2BertForCTC(config).eval()
         model.save_pretrained(str(tmp_dir))
-        vocab = {t: i for i, t in enumerate("<pad> <s> </s> <unk> a b c d".split())}
+        tokens = "<pad> <s> </s> <unk> | a b c d".split()
+        vocab = {t: i for i, t in enumerate(tokens)}
         tmp_dir.join("vocab.json").write(json.dumps(vocab))
         transformers.Wav2Vec2CTCTokenizer(
             str(tmp_dir.join("vocab.json"))
