@@ -193,6 +193,9 @@ namespace ctranslate2 {
                                   dim_t batch_size,
                                   dim_t length,
                                   dim_t vocabulary_size);
+    void mask_attention_window(DataType dtype, void* scores, const int32_t* lengths, dim_t rows,
+                                dim_t queries, dim_t keys, dim_t offset, dim_t window);
+
     void prepare_length_mask(const int32_t* lengths,
                              dim_t batch_size,
                              dim_t num_heads,
@@ -325,6 +328,13 @@ namespace ctranslate2 {
                  dim_t depth,
                  bool log);
 
+    void mask_merged_attention(DataType dtype, void* scores,
+                               const int32_t* self_lengths,
+                               const int32_t* memory_lengths, dim_t rows,
+                               dim_t self_size, dim_t memory_size,
+                               dim_t query_size, dim_t offset, dim_t window,
+                               dim_t right_window);
+
     // Computes softmax(scale * Q * K^T) * V for contiguous FP16 attention
     // matrices. Returns false when the shape is outside the specialized
     // decoder path so callers can use the generic operators.
@@ -427,6 +437,13 @@ namespace ctranslate2 {
                        dim_t rows,
                        dim_t depth,
                        dim_t width);
+
+    void pad1d(const float* input,
+               float* output,
+               dim_t rows,
+               dim_t length,
+               dim_t left,
+               dim_t right);
 
     void top_p_mask(DataType dtype,
                     const void* input,

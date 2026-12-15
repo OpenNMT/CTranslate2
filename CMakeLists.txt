@@ -194,6 +194,10 @@ set(SOURCES
   src/ops/moe_topk_cpu.cc
   src/ops/snake.cc
   src/ops/snake_cpu.cc
+  src/ops/pad.cc
+  src/ops/pad_cpu.cc
+  src/ops/lstm_cell.cc
+  src/ops/lstm_cell_cpu.cc
   src/ops/conv1d_cpu.cc
   src/ops/cos.cc
   src/ops/dequantize.cc
@@ -271,6 +275,8 @@ set(CUDA_SOURCES
   src/ops/dequantize_fp8_gpu.cu
   src/ops/moe_topk_gpu.cu
   src/ops/snake_gpu.cu
+  src/ops/lstm_cell_gpu.cu
+  src/ops/pad_gpu.cu
   src/cuda/allocator.cc
   src/cuda/primitives.cu
   src/cuda/random.cu
@@ -318,7 +324,7 @@ macro(ct2_compile_kernels_for_isa isa flag)
   list(APPEND SOURCES ${CMAKE_CURRENT_BINARY_DIR}/kernels_${isa}.cc)
 endmacro()
 
-if(CMAKE_SYSTEM_PROCESSOR MATCHES "(arm64)|(aarch64)"
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "(arm64)|(aarch64)|(ARM64)"
     OR (APPLE AND CMAKE_OSX_ARCHITECTURES STREQUAL "arm64"))
   add_definitions(-DCT2_ARM64_BUILD)
   set(CT2_BUILD_ARCH "arm64")
@@ -870,6 +876,7 @@ if(WITH_MPS)
     src/ops/layer_norm_mps.mm
     src/ops/mean_mps.mm
     src/ops/median_filter_mps.mm
+    src/ops/pad_mps.mm
     src/ops/multinomial_mps.mm
     src/ops/quantize_mps.mm
     src/ops/rms_norm_mps.mm

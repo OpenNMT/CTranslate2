@@ -23,12 +23,15 @@ CTranslate2 supports selected models from Hugging Face's [Transformers](https://
 * GPT-NeoX
 * OPT
 * Pegasus
+* Phi-3
+* Phi-4
 * Qwen 2.5
 * Qwen 3
 * T5
 * T5Gemma
 * T5Gemma2
 * UMT5
+* Wav2Vec2 (CTC models with a layer-norm feature extractor, see below)
 * Whisper
 * XLM-RoBERTa
 
@@ -46,6 +49,8 @@ the following models with the indicated converter version:
 * **Gemma 2 and Gemma 3:** If converted before CTranslate2 4.9.1, reconvert with
   4.9.1 or later to apply the query-scaling and output-logit fixes. Gemma 3 also
   receives the RoPE fix.
+* **Llama 3.1, 3.2 and 3.3:** If converted before CTranslate2 4.9.3, reconvert with
+  4.9.3 or later to apply the RoPE scaling fix.
 * **T5Gemma and T5Gemma2:** Reconvert with the first release containing the
   [RMSNorm conversion fix](https://github.com/OpenNMT/CTranslate2/pull/2174).
   T5Gemma also receives the output-logit fix introduced in 4.9.1. T5Gemma2
@@ -540,6 +545,33 @@ output = tokenizer.decode(results[0].sequences_ids[0])
 print(output)
 ```
 
+## Phi-3 and Phi-4
+
+[Phi-3 and Phi-4](https://huggingface.co/microsoft/Phi-4-mini-instruct) are Microsoft's family of small language models. They use the `Phi3ForCausalLM` architecture.
+
+To convert a model:
+
+```bash
+ct2-transformers-converter --model microsoft/Phi-4-mini-instruct --quantization int8 --output_dir phi-4-mini-instruct-ct2
+```
+
+Usage sample:
+
+```python
+import ctranslate2
+import transformers
+
+generator = ctranslate2.Generator("phi-4-mini-instruct-ct2")
+tokenizer = transformers.AutoTokenizer.from_pretrained("microsoft/Phi-4-mini-instruct")
+
+messages = [{"role": "user", "content": "Translate to Catalan: Good morning, how are you?"}]
+prompt = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+tokens = tokenizer.convert_ids_to_tokens(tokenizer.encode(prompt, add_special_tokens=False))
+
+results = generator.generate_batch([tokens], max_length=256, sampling_topk=1, end_token="<|end|>", include_prompt_in_result=False)
+print(tokenizer.decode(results[0].sequences_ids[0]))
+```
+
 ## Qwen 3
 
 [Qwen 3](https://github.com/QwenLM/Qwen3) are a collection of large language models developed by the Alibaba Group. A key feature is allows switching between "thinking mode" for complex reasoning and a "non-thinking mode" for efficient general chat.
@@ -751,6 +783,46 @@ CTranslate2 output matches Hugging Face for the same inputs in either case.
 ```{attention}
 On GPU, large T5-family models can overflow the float16 dynamic range. Use
 `compute_type="float32"` if the output degrades.
+```
+
+
+## Wav2Vec2
+
+[Wav2Vec2](https://huggingface.co/docs/transformers/model_doc/wav2vec2) is a speech recognition model (CTC) published by Meta.
+
+```{important}
+Only checkpoints with `feat_extract_norm="layer"`, `do_stable_layer_norm=True` and `conv_bias=True` can be converted,
+for example `facebook/wav2vec2-large-960h-lv60-self`. Checkpoints with a group-norm feature extractor, such as
+`facebook/wav2vec2-base-960h`, and Wav2Vec2-Conformer models are not supported.
+```
+
+```bash
+ct2-transformers-converter --model facebook/wav2vec2-large-960h-lv60-self --output_dir wav2vec2-ct2
+```
+
+The model takes the raw waveform with the shape `(batch, 1, time)` and returns the CTC logits:
+
+```python
+import ctranslate2
+import librosa
+import numpy as np
+import transformers
+
+audio, _ = librosa.load("audio.wav", sr=16000, mono=True)
+
+processor = transformers.AutoProcessor.from_pretrained("facebook/wav2vec2-large-960h-lv60-self")
+inputs = processor(audio, sampling_rate=16000, return_tensors="np")
+features = ctranslate2.StorageView.from_array(inputs.input_values[:, None, :])
+
+model = ctranslate2.models.Wav2Vec2("wav2vec2-ct2")
+logits = model.encode(features)
+
+# On GPU, copy the output to the CPU before using NumPy.
+if logits.device != "cpu":
+    logits = logits.to_device(ctranslate2.Device.cpu)
+
+predicted_ids = np.array(logits).argmax(axis=-1)
+print(processor.batch_decode(predicted_ids)[0])
 ```
 
 

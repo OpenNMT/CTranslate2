@@ -150,6 +150,13 @@ namespace ctranslate2 {
                                          dim_t length,
                                          dim_t vocabulary_size);
 
+    // Mask keys older than a causal window in [batch, heads, queries, keys].
+    // Lengths anchor padded queries to their valid prefix; SoftMax still applies
+    // the existing causal and padding upper bounds.
+    template <typename T>
+    static void mask_attention_window(T* scores, const int32_t* lengths, dim_t rows, dim_t queries,
+                                       dim_t keys, dim_t offset, dim_t window);
+
     static void prepare_length_mask(const int32_t* lengths,
                                     dim_t batch_size,
                                     dim_t num_heads,
@@ -157,6 +164,16 @@ namespace ctranslate2 {
                                     bool mask_future,
                                     bool multi_query,
                                     int32_t* mask);
+
+    // Mask [self keys | memory keys], whose valid ranges are disjoint.
+    // right_window optionally bounds bidirectional self attention
+    // (memory_size=0).
+    template <typename T>
+    static void mask_merged_attention(T* scores, const int32_t* self_lengths,
+                                      const int32_t* memory_lengths, dim_t rows,
+                                      dim_t self_size, dim_t memory_size,
+                                      dim_t query_size, dim_t offset,
+                                      dim_t window, dim_t right_window = 0);
 
     template <typename T>
     static void transpose_2d(const T* a, const dim_t* dims, T* b);
@@ -172,6 +189,9 @@ namespace ctranslate2 {
     static void exp(const T* x, T* y, dim_t size);
     template <typename T>
     static void log(const T* x, T* y, dim_t size);
+
+    template <typename T>
+    static void sqr(const T* x, T* y, dim_t size);
 
     template <typename T>
     static void cos(const T* x, T* y, dim_t size);

@@ -25,7 +25,11 @@ namespace ctranslate2 {
                                dim_t beam_size = 1,
                                Alibi* alibi = nullptr,
                                StorageView* position_bias = nullptr,
-                               bool interleaved_queries = false);
+                               bool interleaved_queries = false,
+                               dim_t window = 0,
+                               dim_t offset = 0,
+                               float attn_logit_softcapping = 0,
+                               dim_t bidirectional_window = 0);
 
   }
 }

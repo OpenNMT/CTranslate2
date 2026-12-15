@@ -5,6 +5,7 @@ option(INSTALL_GTEST "" OFF)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../third_party/googletest ${CMAKE_CURRENT_BINARY_DIR}/googletest)
 
 add_executable(ctranslate2_test
+  allocator_test.cc
   attention_test.cc
   batching_test.cc
   decoding_test.cc
@@ -28,6 +29,7 @@ add_executable(ctranslate2_test
   fish_dac_transformer_test.cc
   fish_dac_upsample_test.cc
   conv1d_dilation_test.cc
+  cpu_allocator_test.cc
   layers_test.cc
   model_test.cc
   storage_view_test.cc

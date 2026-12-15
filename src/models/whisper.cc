@@ -437,6 +437,20 @@ namespace ctranslate2 {
       if (num_frames.size() != size_t(batch_size))
         throw std::invalid_argument("Invalid batch size for argument num_frames");
 
+      if (features.rank() == 3
+          && (_encoder->is_encoded(features) || size_t(features.dim(1)) == _n_mels)) {
+        const size_t max_num_frames = _encoder->is_encoded(features)
+          ? size_t(features.dim(1)) * 2
+          : size_t(features.dim(2));
+        for (const size_t frames : num_frames) {
+          if (frames > max_num_frames)
+            throw std::invalid_argument(
+              "Invalid num_frames value (" + std::to_string(frames)
+              + "): expected at most " + std::to_string(max_num_frames)
+              + " frames for the given features");
+        }
+      }
+
       const auto alignment_heads = _model->config.find("alignment_heads");
       if (alignment_heads == _model->config.end())
         throw std::runtime_error("The model configuration does not contain the field "
@@ -680,6 +694,9 @@ namespace ctranslate2 {
                       std::vector<std::vector<std::string>> prompts,
                       WhisperOptions options) {
       const size_t batch_size = features.dim(0);
+      if (prompts.size() != batch_size)
+        throw std::invalid_argument("The number of prompts must match the audio batch size");
+
       return post_batch<WhisperGenerationResult>(
         [features = features.sync_copy(),
          prompts = std::move(prompts),
@@ -695,6 +712,9 @@ namespace ctranslate2 {
                       std::vector<std::vector<size_t>> prompts,
                       WhisperOptions options) {
       const size_t batch_size = features.dim(0);
+      if (prompts.size() != batch_size)
+        throw std::invalid_argument("The number of prompts must match the audio batch size");
+
       return post_batch<WhisperGenerationResult>(
         [features = features.sync_copy(),
          prompts = std::move(prompts),
