@@ -1,37 +1,12 @@
 #include "ctranslate2/ops/flash_attention.h"
 
-#include <algorithm>
 #include <limits>
-#include <map>
-#include <mutex>
 
+#include "aiter_whisper_jit.h"
 #include "cuda/utils.h"
-#include "whisper_attention.h"
 
 namespace ctranslate2 {
   namespace ops {
-    static hipFunction_t get_aiter_kernel(const aiter_aot::KernelImage& image) {
-      // HIP modules are device-specific. Keep the code loaded for the lifetime of
-      // the process because a previously launched kernel can still be in flight.
-      static std::mutex mutex;
-      static std::map<std::pair<int, int>, hipFunction_t> functions;
-      const auto key = std::make_pair(get_device_index(Device::CUDA), image.heads);
-      const std::lock_guard<std::mutex> lock(mutex);
-      const auto it = functions.find(key);
-      if (it != functions.end())
-        return it->second;
-
-      hipModule_t module;
-      CUDA_CHECK(hipModuleLoadData(&module, image.code));
-      hipFunction_t function;
-      const auto status = hipModuleGetFunction(&function, module, image.name);
-      if (status != hipSuccess) {
-        (void)hipModuleUnload(module);
-        CUDA_CHECK(status);
-      }
-      return functions.emplace(key, function).first->second;
-    }
-
     template<>
     void FlashAttention::compute<Device::CUDA>(StorageView& queries,
                                                StorageView& keys,
@@ -60,27 +35,9 @@ namespace ctranslate2 {
       if (queries.empty())
         return;
 
-      const int heads = queries.dim(2);
-      const auto* image = std::find_if(std::begin(aiter_aot::kernels), std::end(aiter_aot::kernels),
-                                      [heads](const auto& kernel) { return kernel.heads == heads; });
-      TENSOR_CHECK((image != std::end(aiter_aot::kernels)),
-                   "AITER FlashAttention has no kernel for this Whisper encoder head count");
-
-      auto* q = queries.buffer();
-      auto* k = keys.buffer();
-      auto* v = values.buffer();
-      auto* out = output.buffer();
-      int sequence = queries.dim(1);
-      int batch = queries.dim(0);
-      float scale = _queries_scale;
-      void* global_scratch = nullptr;
-      void* profile_scratch = nullptr;
-      void* args[] = {&q, &k, &v, &out, &sequence, &batch, &scale,
-                      &global_scratch, &profile_scratch};
-      const unsigned blocks = batch * heads * ((sequence + aiter_aot::block_m - 1) / aiter_aot::block_m);
-      CUDA_CHECK(hipModuleLaunchKernel(get_aiter_kernel(*image), blocks, 1, 1,
-                                       aiter_aot::threads, 1, 1, image->shared,
-                                       cuda::get_cuda_stream(), args, nullptr));
+      CUDA_CHECK(aiter_whisper_jit_fwd(queries.buffer(), keys.buffer(), values.buffer(),
+                                      output.buffer(), queries.dim(0), queries.dim(1),
+                                      queries.dim(2), _queries_scale, cuda::get_cuda_stream()));
     }
   }
 }
