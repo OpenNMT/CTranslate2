@@ -13,7 +13,9 @@ namespace ctranslate2 {
     static constexpr dim_t pad_size = 128;     // reflect padding on each side
     static constexpr dim_t stft_channels = 258;  // 129 real + 129 imaginary
     static constexpr dim_t stft_bins = stft_channels / 2;
-    static constexpr dim_t stft_frames = 4;    // 5 frames, the first one is dropped
+    static constexpr dim_t stft_frames = 4;    // the model drops the first of 5 frames
+    static constexpr dim_t window_size = context_size + chunk_size;
+    static constexpr dim_t block_size = 512;   // chunks processed at once
     static constexpr dim_t hidden_size = 128;
 
     static const ops::ActivationType relu = ops::ActivationType::ReLU;
@@ -67,66 +69,73 @@ namespace ctranslate2 {
 
       const dim_t num_samples = audio.size();
       const dim_t steps = (num_samples + chunk_size - 1) / chunk_size;
-      if (steps == 0)
-        return StorageView({0}, DataType::FLOAT32);
+      StorageView probs({steps}, DataType::FLOAT32);
 
-      // One window per chunk: the last 64 samples of the previous chunk, then 512 new
-      // samples (zero padded at the end). The first context is zeros.
-      const dim_t window_size = context_size + chunk_size;
-      StorageView windows({steps, window_size}, 0.f);
-      const float* x = audio.data<float>();
-      float* w = windows.data<float>();
-      for (dim_t t = 0; t < steps; ++t) {
-        const dim_t start = t * chunk_size;
-        float* row = w + t * window_size;
-        if (t > 0)
-          std::copy_n(x + start - context_size, context_size, row);
-        std::copy_n(x + start, std::min(chunk_size, num_samples - start), row + context_size);
-      }
-
-      // Windowed DFT as a strided convolution over the reflect-padded window.
-      StorageView padded, stft;
-      ops::Pad1D(pad_size, pad_size)(windows, padded);
-      padded.reshape({steps, 1, window_size + 2 * pad_size});
-      _stft(padded, stft);
-
-      // Magnitude of the last 4 frames: sqrt(real^2 + imag^2).
-      const dim_t stft_len = stft.dim(2);
-      StorageView features({steps, stft_bins, stft_frames});
-      const float* s = stft.data<float>();
-      float* m = features.data<float>();
-      for (dim_t t = 0; t < steps; ++t)
-        for (dim_t c = 0; c < stft_bins; ++c)
-          for (dim_t f = 0; f < stft_frames; ++f) {
-            const float re = s[(t * stft_channels + c) * stft_len + f + 1];
-            const float im = s[(t * stft_channels + stft_bins + c) * stft_len + f + 1];
-            m[(t * stft_bins + c) * stft_frames + f] = std::sqrt(re * re + im * im);
-          }
-
-      StorageView buffer;
-      for (const auto& conv : _encoder) {
-        conv(features, buffer);
-        std::swap(features, buffer);
-      }
-      features.reshape({steps, hidden_size});
-
-      // The LSTM runs over the chunks in order, batch of 1.
+      // The LSTM state is carried across blocks. Processing the audio in blocks of chunks keeps
+      // the activations in cache and the memory usage independent of the audio length.
       StorageView h({1, hidden_size}, 0.f);
       StorageView c({1, hidden_size}, 0.f);
-      StorageView hidden({steps, hidden_size});
       const ops::LSTMCell lstm;
-      for (dim_t t = 0; t < steps; ++t) {
-        StorageView input({1, hidden_size}, features.data<float>() + t * hidden_size);
-        lstm(input, h, c, _w_ih, _w_hh, _b_ih, _b_hh, h, c);
-        std::copy_n(h.data<float>(), hidden_size, hidden.data<float>() + t * hidden_size);
-      }
+      const ops::Pad1D pad(0, pad_size);
 
-      ops::ReLU()(hidden, hidden);
-      hidden.reshape({steps, hidden_size, 1});
-      _decoder(hidden, buffer);
-      ops::Sigmoid()(buffer, buffer);
-      buffer.reshape({steps});
-      return buffer;
+      const float* x = audio.data<float>();
+      for (dim_t first = 0; first < steps; first += block_size) {
+        const dim_t n = std::min(block_size, steps - first);
+
+        // One window per chunk: the last 64 samples of the previous chunk, then 512 new
+        // samples (zero padded at the end). The first context is zeros.
+        StorageView windows({n, window_size}, 0.f);
+        float* w = windows.data<float>();
+        for (dim_t t = 0; t < n; ++t) {
+          const dim_t start = (first + t) * chunk_size;
+          float* row = w + t * window_size;
+          if (start > 0)
+            std::copy_n(x + start - context_size, context_size, row);
+          std::copy_n(x + start, std::min(chunk_size, num_samples - start), row + context_size);
+        }
+
+        // Windowed DFT as a strided convolution. The model drops the first of the 5 frames,
+        // which is the only one that reads the left reflect padding, so only the right side
+        // is padded and 4 frames are computed.
+        StorageView padded, stft;
+        pad(windows, padded);
+        padded.reshape({n, 1, window_size + pad_size});
+        _stft(padded, stft);
+
+        // Magnitude: sqrt(real^2 + imag^2).
+        StorageView features({n, stft_bins, stft_frames});
+        const float* s = stft.data<float>();
+        float* m = features.data<float>();
+        for (dim_t t = 0; t < n; ++t)
+          for (dim_t k = 0; k < stft_bins; ++k)
+            for (dim_t f = 0; f < stft_frames; ++f) {
+              const float re = s[(t * stft_channels + k) * stft_frames + f];
+              const float im = s[(t * stft_channels + stft_bins + k) * stft_frames + f];
+              m[(t * stft_bins + k) * stft_frames + f] = std::sqrt(re * re + im * im);
+            }
+
+        StorageView buffer;
+        for (const auto& conv : _encoder) {
+          conv(features, buffer);
+          std::swap(features, buffer);
+        }
+        features.reshape({n, hidden_size});
+
+        // The LSTM runs over the chunks in order, batch of 1.
+        StorageView hidden({n, hidden_size});
+        for (dim_t t = 0; t < n; ++t) {
+          const StorageView input({1, hidden_size}, features.data<float>() + t * hidden_size);
+          lstm(input, h, c, _w_ih, _w_hh, _b_ih, _b_hh, h, c);
+          std::copy_n(h.data<float>(), hidden_size, hidden.data<float>() + t * hidden_size);
+        }
+
+        ops::ReLU()(hidden, hidden);
+        hidden.reshape({n, hidden_size, 1});
+        _decoder(hidden, buffer);
+        ops::Sigmoid()(buffer, buffer);
+        std::copy_n(buffer.data<float>(), n, probs.data<float>() + first);
+      }
+      return probs;
     }
 
     std::future<StorageView> SileroVAD::predict(const StorageView& audio) {

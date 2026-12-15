@@ -128,7 +128,10 @@ def _audio(num_samples, seed=1):
     )
 
 
-@pytest.mark.parametrize("num_samples", [CHUNK, 1000, 5 * CHUNK + 77, 16000])
+# 514 chunks: the audio is processed in blocks of 512 chunks, with the LSTM state carried over.
+@pytest.mark.parametrize(
+    "num_samples", [CHUNK, 1000, 5 * CHUNK + 77, 16000, 513 * CHUNK + 77]
+)
 def test_matches_reference_implementation(spec, model, num_samples):
     audio = _audio(num_samples)
     probs = model.predict(audio)
@@ -209,7 +212,7 @@ def test_matches_onnx_runtime(tmp_dir):
     )
     session = onnxruntime.InferenceSession(path, providers=["CPUExecutionProvider"])
 
-    audio = _audio(20 * CHUNK + 33)
+    audio = _audio(600 * CHUNK + 33)  # more than one block of 512 chunks
     padded = np.pad(audio, (0, -len(audio) % CHUNK)).reshape(-1, CHUNK)
     context = np.concatenate(
         [np.zeros((1, CONTEXT), "float32"), padded[:-1, -CONTEXT:]]
