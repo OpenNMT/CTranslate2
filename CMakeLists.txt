@@ -793,6 +793,8 @@ elseif(WITH_HIP)
     if(NOT EXISTS "${AITER_TRITON_INCLUDE_DIR}/whisper_attention.h")
       message(FATAL_ERROR "HIP FlashAttention requires AITER_TRITON_INCLUDE_DIR with whisper_attention.h")
     endif()
+    list(REMOVE_ITEM CUDA_SOURCES src/ops/flash_attention_gpu.cu)
+    list(APPEND CUDA_SOURCES src/ops/flash_attention_aiter.cu)
   endif()
 
   set_source_files_properties(${CUDA_SOURCES} PROPERTIES LANGUAGE HIP)

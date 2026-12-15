@@ -885,7 +885,7 @@ namespace ctranslate2 {
       }
 
       bool supports_flash_attention = false;
-      if (device == Device::CUDA) {
+      if (use_flash_attention && device == Device::CUDA) {
 #ifdef CT2_WITH_AITER_FLASH_ATTN
         supports_flash_attention = std::all_of(device_indices.begin(), device_indices.end(),
                                               [](size_t index) {
