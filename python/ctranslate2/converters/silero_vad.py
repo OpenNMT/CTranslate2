@@ -1,16 +1,44 @@
 import argparse
 
-import numpy as np
-
 from ctranslate2.converters.converter import Converter
 from ctranslate2.specs.silero_vad_spec import SileroVADSpec
 
+_KINDS = ("weight", "bias")
+_LSTM_KINDS = ("weight_ih", "weight_hh", "bias_ih", "bias_hh")
+
+# Spec variable -> tensor name in each supported file. Both files use torch's layout,
+# including the LSTM gate order (i, f, g, o), which is also CTranslate2's.
+SAFETENSORS_NAMES = {
+    "stft/weight": "stft_conv.weight",
+    **{"decoder/%s" % k: "final_conv.%s" % k for k in _KINDS},
+    **{
+        "encoder_%d/%s" % (i, k): "conv%d.%s" % (i + 1, k)
+        for i in range(4)
+        for k in _KINDS
+    },
+    **{"lstm/%s" % k: "lstm_cell.%s" % k for k in _LSTM_KINDS},
+}
+ONNX_NAMES = {
+    "stft/weight": "model.stft.forward_basis_buffer",
+    **{"decoder/%s" % k: "model.decoder.decoder.2.%s" % k for k in _KINDS},
+    **{
+        "encoder_%d/%s" % (i, k): "model.encoder.%d.reparam_conv.%s" % (i, k)
+        for i in range(4)
+        for k in _KINDS
+    },
+    **{"lstm/%s" % k: "model.decoder.rnn.%s" % k for k in _LSTM_KINDS},
+}
+
 
 class SileroVADConverter(Converter):
-    """Converts faster-whisper's silero_vad_v6.onnx file (requires the onnx package)."""
+    """Converts the 16 kHz model from snakers4/silero-vad.
 
-    def __init__(self, onnx_path: str):
-        self._onnx_path = onnx_path
+    Accepts silero_vad_16k.safetensors (requires the safetensors package) or
+    silero_vad_16k_op15.onnx (requires the onnx package).
+    """
+
+    def __init__(self, model_path: str):
+        self._model_path = model_path
 
     def convert(self, output_dir, vmap=None, quantization=None, force=False):
         """Converts the model using float32 weights only."""
@@ -19,45 +47,37 @@ class SileroVADConverter(Converter):
         return super().convert(output_dir, vmap, quantization, force)
 
     def _load(self):
-        import onnx
+        if self._model_path.endswith(".onnx"):
+            import onnx
 
-        from onnx import numpy_helper
+            from onnx import numpy_helper
 
-        weights = {
-            i.name: numpy_helper.to_array(i)
-            for i in onnx.load(self._onnx_path).graph.initializer
-        }
+            weights = {
+                i.name: numpy_helper.to_array(i)
+                for i in onnx.load(self._model_path).graph.initializer
+            }
+            names = ONNX_NAMES
+        else:
+            from safetensors.numpy import load_file
+
+            weights = load_file(self._model_path)
+            names = SAFETENSORS_NAMES
 
         try:
-            return self._build_spec(weights)
+            return self._build_spec(weights, names)
         except KeyError as error:
             raise ValueError(
-                "Unsupported Silero VAD ONNX export (missing initializer %r). "
-                "Use silero_vad_v6.onnx from faster-whisper." % error.args[0]
+                "Unsupported Silero VAD file (missing tensor %r). Use "
+                "silero_vad_16k.safetensors or silero_vad_16k_op15.onnx from "
+                "snakers4/silero-vad." % error.args[0]
             ) from None
 
     @staticmethod
-    def _build_spec(weights):
+    def _build_spec(weights, names):
         spec = SileroVADSpec()
-        spec.stft.weight = weights["encoder.feature_extractor.forward_basis_buffer"]
-        for i in range(4):
-            layer = getattr(spec, "encoder_%d" % i)
-            layer.weight = weights["encoder.conv_layers.%d.weight" % i]
-            layer.bias = weights["encoder.conv_layers.%d.bias" % i]
-        spec.decoder.weight = weights["decoder.conv1d.weight"]
-        spec.decoder.bias = weights["decoder.conv1d.bias"]
-
-        # ONNX LSTM: gate blocks are (i, o, f, c) and B = [Wb (4H), Rb (4H)].
-        # CTranslate2 LSTMCell: gate blocks are (i, f, g=c, o), like torch.nn.LSTMCell.
-        def reorder(a):
-            i, o, f, c = np.split(a, 4)
-            return np.concatenate([i, f, c, o])
-
-        bias = weights["onnx::LSTM_211"][0]
-        spec.lstm.weight_ih = reorder(weights["onnx::LSTM_209"][0])
-        spec.lstm.weight_hh = reorder(weights["onnx::LSTM_210"][0])
-        spec.lstm.bias_ih = reorder(bias[:512])
-        spec.lstm.bias_hh = reorder(bias[512:])
+        for variable, name in names.items():
+            layer, attribute = variable.split("/")
+            setattr(getattr(spec, layer), attribute, weights[name])
         return spec
 
 
@@ -66,7 +86,9 @@ def main():
         formatter_class=argparse.ArgumentDefaultsHelpFormatter
     )
     parser.add_argument(
-        "--model", required=True, help="Path to faster-whisper's silero_vad_v6.onnx."
+        "--model",
+        required=True,
+        help="Path to silero_vad_16k.safetensors or silero_vad_16k_op15.onnx.",
     )
     Converter.declare_arguments(parser, quantization_choices=["float32"])
     args = parser.parse_args()

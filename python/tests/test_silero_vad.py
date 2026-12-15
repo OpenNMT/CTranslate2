@@ -199,44 +199,92 @@ def test_rejects_unexpected_weight_shapes(spec, tmp_dir, layer, attribute, shape
 
 @pytest.mark.parametrize("quantization", ["int8", "int16", "float16", "bfloat16"])
 def test_rejects_unsupported_quantization(tmp_dir, quantization):
-    converter = ctranslate2.converters.SileroVADConverter("unused.onnx")
+    converter = ctranslate2.converters.SileroVADConverter("unused.safetensors")
     with pytest.raises(ValueError, match="only supports float32"):
         converter.convert(str(tmp_dir.join("model")), quantization=quantization)
 
 
-def test_rejects_incompatible_onnx_export(tmp_dir):
+def test_rejects_incompatible_safetensors_file(tmp_dir):
+    safetensors_numpy = pytest.importorskip("safetensors.numpy")
+    path = str(tmp_dir.join("other.safetensors"))
+    safetensors_numpy.save_file({"other": np.zeros(1, "float32")}, path)
+
+    converter = ctranslate2.converters.SileroVADConverter(path)
+    with pytest.raises(ValueError, match="missing tensor.*snakers4/silero-vad"):
+        converter.convert(str(tmp_dir.join("model")))
+
+
+def test_rejects_incompatible_onnx_file(tmp_dir):
     onnx = pytest.importorskip("onnx")
     path = str(tmp_dir.join("other.onnx"))
     onnx.save(onnx.helper.make_model(onnx.helper.make_graph([], "other", [], [])), path)
 
     converter = ctranslate2.converters.SileroVADConverter(path)
-    with pytest.raises(ValueError, match="missing initializer.*faster-whisper"):
+    with pytest.raises(ValueError, match="missing tensor.*snakers4/silero-vad"):
         converter.convert(str(tmp_dir.join("model")))
 
 
+def test_converts_onnx_and_safetensors_identically(tmp_dir):
+    onnx = pytest.importorskip("onnx")
+    safetensors_numpy = pytest.importorskip("safetensors.numpy")
+
+    from ctranslate2.converters import SileroVADConverter
+    from ctranslate2.converters.silero_vad import ONNX_NAMES, SAFETENSORS_NAMES
+
+    values = _random_spec().variables()
+
+    onnx_path = str(tmp_dir.join("model.onnx"))
+    initializers = [
+        onnx.numpy_helper.from_array(values[k], name) for k, name in ONNX_NAMES.items()
+    ]
+    graph = onnx.helper.make_graph([], "silero", [], [], initializer=initializers)
+    onnx.save(onnx.helper.make_model(graph), onnx_path)
+
+    safetensors_path = str(tmp_dir.join("model.safetensors"))
+    safetensors_numpy.save_file(
+        {name: values[k] for k, name in SAFETENSORS_NAMES.items()}, safetensors_path
+    )
+
+    for path in (onnx_path, safetensors_path):
+        variables = SileroVADConverter(path)._load().variables()
+        for key, value in values.items():
+            np.testing.assert_array_equal(variables[key], value)
+
+
 def test_matches_onnx_runtime(tmp_dir):
-    # Needs the official Silero VAD v6 file, e.g. SILERO_VAD_ONNX=.../silero_vad_v6.onnx
-    path = os.environ.get("SILERO_VAD_ONNX")
-    if not path:
-        pytest.skip("SILERO_VAD_ONNX is not set")
+    # Needs the official files from snakers4/silero-vad (src/silero_vad/data), e.g.
+    # SILERO_VAD_MODEL=.../silero_vad_16k.safetensors (or the 16k_op15.onnx)
+    # SILERO_VAD_ONNX=.../silero_vad_16k_op15.onnx
+    weights = os.environ.get("SILERO_VAD_MODEL")
+    onnx_path = os.environ.get("SILERO_VAD_ONNX")
+    if not weights or not onnx_path:
+        pytest.skip("SILERO_VAD_MODEL and SILERO_VAD_ONNX are not both set")
     onnxruntime = pytest.importorskip("onnxruntime")
-    pytest.importorskip("onnx")
+    pytest.importorskip("safetensors" if weights.endswith(".safetensors") else "onnx")
 
     from ctranslate2.converters import SileroVADConverter
 
     model = ctranslate2.models.SileroVAD(
-        SileroVADConverter(path).convert(str(tmp_dir.join("model")))
+        SileroVADConverter(weights).convert(str(tmp_dir.join("model")))
     )
-    session = onnxruntime.InferenceSession(path, providers=["CPUExecutionProvider"])
+    session = onnxruntime.InferenceSession(
+        onnx_path, providers=["CPUExecutionProvider"]
+    )
 
     audio = _audio(600 * CHUNK + 33)  # more than one block of 512 chunks
     padded = np.pad(audio, (0, -len(audio) % CHUNK)).reshape(-1, CHUNK)
-    context = np.concatenate(
-        [np.zeros((1, CONTEXT), "float32"), padded[:-1, -CONTEXT:]]
-    )
-    state = np.zeros((1, 1, 128), "float32")
-    expected, _, _ = session.run(
-        None, {"input": np.concatenate([context, padded], 1), "h": state, "c": state}
-    )
+    sample_rate = np.array(16000, dtype=np.int64)
 
-    np.testing.assert_allclose(model.predict(audio), expected.ravel(), atol=1e-5)
+    # This export keeps h and c in one state array and takes one chunk at a time.
+    state = np.zeros((2, 1, 128), "float32")
+    context = np.zeros((1, CONTEXT), "float32")
+    expected = []
+    for chunk in padded:
+        window = np.concatenate([context, chunk[None]], 1)
+        output, state = session.run(
+            None, {"input": window, "state": state, "sr": sample_rate}
+        )
+        context = window[:, -CONTEXT:]
+        expected.append(output.ravel()[0])
+
+    np.testing.assert_allclose(model.predict(audio), np.array(expected), atol=1e-5)

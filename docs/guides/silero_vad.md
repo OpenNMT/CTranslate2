@@ -1,19 +1,20 @@
 # Silero VAD
 
-[Silero VAD](https://github.com/snakers4/silero-vad) is a small voice activity detection model (about 300k parameters). CTranslate2 supports the version 6 model (16 kHz) on CPU.
-
-Only `float32` is supported and the model always runs on the CPU.
+[Silero VAD](https://github.com/snakers4/silero-vad) is a small voice activity detection model (about 300k parameters). CTranslate2 supports the version 6 model (16 kHz).
 
 ## Conversion
 
-The converter expects the `silero_vad_v6.onnx` export bundled with [faster-whisper](https://github.com/SYSTRAN/faster-whisper) in `faster_whisper/assets/`. Other Silero v6 exports may use different weight names. Only `float32` weights are supported.
+The converter reads the 16 kHz model published in the [Silero VAD repository](https://github.com/snakers4/silero-vad), either as a `.safetensors` file (requires `safetensors`) or as an `.onnx` file (requires `onnx`). The weights differ between Silero releases, so choose the file that matches the behavior you need:
 
-Download the tested export and convert it with the `onnx` package installed:
+| File | Weights | Used by |
+|---|---|---|
+| [`silero_vad_16k_op15.onnx` at tag `v6.0`](https://raw.githubusercontent.com/snakers4/silero-vad/v6.0/src/silero_vad/data/silero_vad_16k_op15.onnx) | v6.0 | faster-whisper (same weights as its `silero_vad_v6.onnx`) |
+| [`silero_vad_16k.safetensors` at tag `v6.3`](https://raw.githubusercontent.com/snakers4/silero-vad/v6.3/src/silero_vad/data/silero_vad_16k.safetensors) | v6.3 (latest) | |
 
 ```bash
 pip install onnx
-curl -fLO https://raw.githubusercontent.com/SYSTRAN/faster-whisper/2eeafe05de1ec8d5e63b2a858cce4f4c6530da0d/faster_whisper/assets/silero_vad_v6.onnx
-ct2-silero-vad-converter --model silero_vad_v6.onnx --output_dir silero_vad_ct2
+curl -fLO https://raw.githubusercontent.com/snakers4/silero-vad/v6.0/src/silero_vad/data/silero_vad_16k_op15.onnx
+ct2-silero-vad-converter --model silero_vad_16k_op15.onnx --output_dir silero_vad_ct2
 ```
 
 The converted model is a single 1.2 MB file. The Silero VAD weights are released under the MIT license.
@@ -47,10 +48,9 @@ model = SileroVADModel("silero_vad_ct2")
 speech_probs = model(padded_audio)
 ```
 
-The model directory replaces `silero_vad_v6.onnx` in the faster-whisper assets, and `onnxruntime` is no longer needed.
+The model directory replaces `silero_vad_v6.onnx` in the faster-whisper assets, and `onnxruntime` is no longer needed. Converting the v6.0 file gives the same probabilities and speech segments as faster-whisper; newer weights can produce different segments.
 
 ## Limitations
 
-* CPU and `float32` only.
 * The whole waveform is processed in one call, starting from a zero state. There is no streaming API that keeps the state between calls.
 * The input must be 16 kHz audio.
