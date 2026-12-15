@@ -28,7 +28,8 @@ namespace ctranslate2 {
                                bool interleaved_queries = false,
                                dim_t window = 0,
                                dim_t offset = 0,
-                               float attn_logit_softcapping = 0);
+                               float attn_logit_softcapping = 0,
+                               dim_t bidirectional_window = 0);
 
   }
 }
