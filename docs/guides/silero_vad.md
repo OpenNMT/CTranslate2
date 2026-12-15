@@ -1,6 +1,6 @@
 # Silero VAD
 
-[Silero VAD](https://github.com/snakers4/silero-vad) is a small voice activity detection model (about 300k parameters). CTranslate2 supports the version 6 model (16 kHz).
+[Silero VAD](https://github.com/snakers4/silero-vad) is a small voice activity detection (VAD) model (about 300k parameters). It estimates whether each 32 ms of audio contains speech, which is used to skip silence and noise before speech recognition, for example by [faster-whisper](https://github.com/SYSTRAN/faster-whisper). CTranslate2 supports the version 6 model (16 kHz).
 
 ## Conversion
 
