@@ -11,7 +11,18 @@ namespace ctranslate2 {
 
     class SileroVADWrapper : public ReplicaPoolHelper<models::SileroVAD> {
     public:
-      using ReplicaPoolHelper::ReplicaPoolHelper;
+      SileroVADWrapper(const std::string& model_path,
+                       const std::string& device,
+                       const std::variant<int, std::vector<int>>& device_index,
+                       const StringOrMap& compute_type,
+                       size_t inter_threads,
+                       size_t intra_threads,
+                       long max_queued_batches,
+                       py::object files)
+        : ReplicaPoolHelper(model_path, device, device_index, compute_type,
+                            inter_threads, intra_threads, max_queued_batches,
+                            /*flash_attention=*/false, /*tensor_parallel=*/false, files) {
+      }
 
       py::array_t<float> predict(py::array_t<float, py::array::c_style | py::array::forcecast> audio) {
         if (audio.ndim() != 1)
@@ -35,7 +46,7 @@ namespace ctranslate2 {
         m, "SileroVAD",
         "Silero VAD v6 voice activity detection model (CPU, float32, 16 kHz).")
 
-        .def(py::init<const std::string&, const std::string&, const std::variant<int, std::vector<int>>&, const StringOrMap&, size_t, size_t, long, bool, bool, py::object>(),
+        .def(py::init<const std::string&, const std::string&, const std::variant<int, std::vector<int>>&, const StringOrMap&, size_t, size_t, long, py::object>(),
              py::arg("model_path"),
              py::arg("device")="cpu",
              py::kw_only(),
@@ -44,8 +55,6 @@ namespace ctranslate2 {
              py::arg("inter_threads")=1,
              py::arg("intra_threads")=0,
              py::arg("max_queued_batches")=0,
-             py::arg("flash_attention")=false,
-             py::arg("tensor_parallel")=false,
              py::arg("files")=py::none(),
              "Loads a converted Silero VAD model from a CTranslate2 model directory.")
 
