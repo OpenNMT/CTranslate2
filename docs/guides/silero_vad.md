@@ -39,16 +39,21 @@ The probabilities are the raw model output. Turning them into speech segments (t
 
 ## Use with faster-whisper
 
-`ctranslate2.models.SileroVAD` has the same constructor and call signature as `faster_whisper.vad.SileroVADModel`, so it can replace it without changing the rest of `faster_whisper/vad.py` (`get_speech_timestamps`, `collect_chunks`, ...):
+`ctranslate2.models.SileroVAD` has the same call signature as `faster_whisper.vad.SileroVADModel`. faster-whisper loads its VAD model with `faster_whisper.vad.get_vad_model()`, so replacing that function is enough to use CTranslate2 for the `vad_filter` option, without changing anything else:
 
 ```python
-from ctranslate2.models import SileroVAD as SileroVADModel
+import faster_whisper.vad
+from ctranslate2.models import SileroVAD
+from faster_whisper import WhisperModel
 
-model = SileroVADModel("silero_vad_ct2")
-speech_probs = model(padded_audio)
+vad_model = SileroVAD("silero_vad_ct2")
+faster_whisper.vad.get_vad_model = lambda: vad_model
+
+model = WhisperModel("small")
+segments, info = model.transcribe("audio.wav", vad_filter=True)
 ```
 
-The model directory replaces `silero_vad_v6.onnx` in the faster-whisper assets, and `onnxruntime` is no longer needed. Converting the v6.0 file gives the same probabilities and speech segments as faster-whisper; newer weights can produce different segments.
+`onnxruntime` is no longer used for the VAD. Converting the v6.0 file gives the same probabilities and speech segments as faster-whisper; newer weights can produce different segments.
 
 ## Limitations
 
