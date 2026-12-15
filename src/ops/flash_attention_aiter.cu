@@ -35,9 +35,13 @@ namespace ctranslate2 {
       if (queries.empty())
         return;
 
-      CUDA_CHECK(aiter_whisper_jit_fwd(queries.buffer(), keys.buffer(), values.buffer(),
-                                      output.buffer(), queries.dim(0), queries.dim(1),
-                                      queries.dim(2), _queries_scale, cuda::get_cuda_stream()));
+      const auto status = aiter_whisper_jit_fwd(queries.buffer(), keys.buffer(), values.buffer(),
+                                                output.buffer(), queries.dim(0), queries.dim(1),
+                                                queries.dim(2), _queries_scale, cuda::get_cuda_stream());
+      if (status == hipErrorNotSupported)
+        throw std::invalid_argument("AITER does not provide a Whisper encoder attention kernel for "
+                                    "this GPU or input shape");
+      CUDA_CHECK(status);
     }
   }
 }

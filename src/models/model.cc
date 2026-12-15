@@ -887,12 +887,7 @@ namespace ctranslate2 {
       bool supports_flash_attention = false;
       if (use_flash_attention && device == Device::CUDA) {
 #ifdef CT2_WITH_AITER_FLASH_ATTN
-        supports_flash_attention = std::all_of(device_indices.begin(), device_indices.end(),
-                                              [](size_t index) {
-          const auto& props = cuda::get_device_properties(index);
-          const std::string arch(props.gcnArchName);
-          return arch.substr(0, arch.find(':')) == "gfx90a";
-        });
+        supports_flash_attention = true;
 #elif !defined(CT2_USE_HIP)
         int device_id = ctranslate2::get_device_index(ctranslate2::Device::CUDA);
         auto dprops = ctranslate2::cuda::get_device_properties(device_id);
@@ -901,7 +896,7 @@ namespace ctranslate2 {
       }
       if (use_flash_attention && !supports_flash_attention) {
 #ifdef CT2_WITH_AITER_FLASH_ATTN
-        throw std::invalid_argument("AITER FlashAttention requires an AMD gfx90a GPU");
+        throw std::invalid_argument("AITER FlashAttention is available only on the ROCm device backend");
 #elif defined(CT2_USE_HIP)
         throw std::invalid_argument("FlashAttention not supported on ROCm.");
 #else
