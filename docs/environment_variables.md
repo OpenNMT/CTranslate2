@@ -60,6 +60,13 @@ export CT2_CUDA_CACHING_ALLOCATOR_CONFIG=8,3,7,6291455
 
 See the description of each parameter in the [allocator implementation](https://github.com/NVIDIA/cub/blob/main/cub/util_allocator.cuh).
 
+## `CT2_USE_FUSED_TIMESTAMP_RULES`
+
+Use the optimized Whisper timestamp rules on CPU, CUDA and Metal. Enabled by
+default (`1`). Set to `0` to use the common implementation based on token
+masking and log-softmax, for troubleshooting or numerical comparisons.
+This setting is read once per timestamp-enabled generation request.
+
 ```{attention}
 **Apple Metal (experimental).** The `CT2_MPS_*` variables below configure the experimental Apple Metal (MPS) backend. It is included in Apple Silicon Python wheels and can be enabled in source builds with `-DWITH_MPS=ON`. It remains an explicit runtime opt-in with `device="mps"`; `device="auto"` continues to select CPU. The variables and their defaults may change.
 ```

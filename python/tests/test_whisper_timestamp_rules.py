@@ -70,17 +70,31 @@ def timestamp_whisper(tmp_path_factory):
 @pytest.mark.parametrize("beam", [1, 5])
 @pytest.mark.parametrize("timestamps", [False, True])
 @pytest.mark.parametrize("initial_timestamp", [0, 3, 2**31])
+@pytest.mark.parametrize("fused_timestamp_rules", [None, "1", "0"])
 @pytest.mark.parametrize(
     "device,compute_type",
     [
         ("cpu", "float32"),
         pytest.param("mps", "float32", marks=test_utils.require_mps),
         pytest.param("mps", "float16", marks=test_utils.require_mps),
+        pytest.param("cuda", "float32", marks=test_utils.require_cuda),
+        pytest.param("cuda", "float16", marks=test_utils.require_cuda),
     ],
 )
 def test_whisper_timestamp_rules_batch_and_beams(
-    timestamp_whisper, device, compute_type, beam, timestamps, initial_timestamp
+    timestamp_whisper,
+    device,
+    compute_type,
+    beam,
+    timestamps,
+    initial_timestamp,
+    fused_timestamp_rules,
+    monkeypatch,
 ):
+    if fused_timestamp_rules is None:
+        monkeypatch.delenv("CT2_USE_FUSED_TIMESTAMP_RULES", raising=False)
+    else:
+        monkeypatch.setenv("CT2_USE_FUSED_TIMESTAMP_RULES", fused_timestamp_rules)
     model = ctranslate2.models.Whisper(
         timestamp_whisper, device=device, compute_type=compute_type, intra_threads=2
     )
