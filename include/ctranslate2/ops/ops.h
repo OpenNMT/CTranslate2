@@ -26,6 +26,7 @@
 #include "sigmoid.h"
 #include "swish.h"
 #include "tile.h"
+#include "timestamp_rules.h"
 #include "topk.h"
 #include "topp_mask.h"
 #include "transpose.h"

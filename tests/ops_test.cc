@@ -926,6 +926,40 @@ TEST_P(OpDeviceFPTest, TopPMask) {
   expect_storage_eq(y.to_float32(), expected, error);
 }
 
+TEST_P(OpDeviceFPTest, TimestampRules) {
+  const Device device = GetParam().device;
+  if (device == Device::MPS)
+    GTEST_SKIP() << "Whisper applies its timestamp rules through DisableTokens on MPS";
+  const DataType dtype = GetParam().dtype;
+  const float error = GetParam().error;
+  constexpr float inf = std::numeric_limits<float>::infinity();
+
+  // Text tokens 0-4, timestamp tokens 5-7. Each rule: 3 [begin, end) ranges, then the check.
+  StorageView logits = StorageView({5, 8}, std::vector<float>{
+      0, 1, 2, 3, 4, 5, 6, 7,
+      0, 0, 0, 0, 1, 0.5, 0.5, 0.5,
+      0, 0, 0, 0, 1.2, 1, 1, 1,
+      0, 0, 0, 0, 1.2, 1, 1, 1,
+      0, 1, 2, 3, 4, 5, 6, 7}, device).to(dtype);
+  const StorageView rules({5, 7}, std::vector<int32_t>{
+      1, 3, 0, 0, 0, 0, 0,   // masked range, no check
+      0, 0, 0, 0, 0, 0, 1,   // timestamps (0.5 + log 3) beat text (1): text masked
+      6, 8, 0, 0, 0, 0, 1,   // masked first, the timestamps left (1) lose to text (1.2)
+      0, 0, 0, 0, 0, 0, 1,   // unmasked, the timestamps (1 + log 3) win
+      -5, 2, 6, 1000, 2000, 3000, 0},  // ranges past the vocabulary: clamped to it
+    device);
+  const StorageView expected({5, 8}, std::vector<float>{
+      0, -inf, -inf, 3, 4, 5, 6, 7,
+      -inf, -inf, -inf, -inf, -inf, 0.5, 0.5, 0.5,
+      0, 0, 0, 0, 1.2, 1, -inf, -inf,
+      -inf, -inf, -inf, -inf, -inf, 1, 1, 1,
+      -inf, -inf, 2, 3, 4, 5, -inf, -inf}, device);
+
+  ops::TimestampRules(5, 7, -inf)(logits, rules);
+
+  expect_storage_eq(logits.to_float32(), expected, error);
+}
+
 TEST_P(OpDeviceFPTest, SoftMax) {
   const Device device = GetParam().device;
   const DataType dtype = GetParam().dtype;
