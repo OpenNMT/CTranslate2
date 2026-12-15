@@ -536,7 +536,11 @@ namespace ctranslate2 {
       , _project_in(build_optional_layer<Dense>(model, scope + "/project_in"))
       , _project_out(build_optional_layer<Dense>(model, scope + "/project_out"))
       , _alibi(make_alibi(model, scope))
+#ifdef CT2_WITH_AITER_FLASH_ATTN
+      , _use_flash_attention(false)
+#else
       , _use_flash_attention(model.use_flash_attention())
+#endif
       , _layers(build_layers_list<const TransformerDecoderLayer>(
                   model,
                   scope + "/layer",

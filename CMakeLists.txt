@@ -789,7 +789,10 @@ elseif(WITH_HIP)
     src/ops/awq/dequantize_gpu.cu
   )
   if(WITH_FLASH_ATTN)
-    message(FATAL_ERROR "WITH_HIP=ON incompatible with WITH_FLASH_ATTN=ON")
+    set(AITER_TRITON_INCLUDE_DIR "" CACHE PATH "Directory containing the AITER Triton AOT header")
+    if(NOT EXISTS "${AITER_TRITON_INCLUDE_DIR}/whisper_attention.h")
+      message(FATAL_ERROR "HIP FlashAttention requires AITER_TRITON_INCLUDE_DIR with whisper_attention.h")
+    endif()
   endif()
 
   set_source_files_properties(${CUDA_SOURCES} PROPERTIES LANGUAGE HIP)
@@ -838,6 +841,10 @@ elseif(WITH_HIP)
   add_compile_definitions(__HIP_PLATFORM_HCC__)
   target_include_directories(${PROJECT_NAME} PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/include ${ROCM_PATH}/include /include)
   target_link_libraries(${PROJECT_NAME} PRIVATE hiprand roc::hipblas roc::rocprim roc::rocthrust hip::hipcub)
+  if(WITH_FLASH_ATTN)
+    target_compile_definitions(${PROJECT_NAME} PRIVATE CT2_WITH_AITER_FLASH_ATTN)
+    target_include_directories(${PROJECT_NAME} PRIVATE "${AITER_TRITON_INCLUDE_DIR}")
+  endif()
 
   set_target_properties(${PROJECT_NAME} PROPERTIES LINKER_LANGUAGE CXX)
 
