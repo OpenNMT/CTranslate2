@@ -14,6 +14,7 @@
 #  include "cuda/utils.h"
 #endif
 
+#include "cpu/allocator.h"
 #include "cpu/backend.h"
 #include "env.h"
 
@@ -437,7 +438,11 @@ namespace ctranslate2 {
         const std::string& name = variable_pair.first;
         const StorageView& variable = *variable_pair.second;
         if (is_quantizable(name)) {
-          weight_type = variable.dtype();
+          // Models can mix quantized and float weights (e.g. Drama3 keeps some matrices in
+          // float). The iteration order of _variable_index is unspecified, so prefer the
+          // quantized type to get the same result on every standard library.
+          if (is_float_type(weight_type) || !is_float_type(variable.dtype()))
+            weight_type = variable.dtype();
         } else if (is_convertible(variable, name)) {
           other_type = variable.dtype();
         }
@@ -622,6 +627,7 @@ namespace ctranslate2 {
     Model::load(ModelReader& model_reader, Device device, int device_index,
                 ComputeType compute_type, bool use_flash_attention,
                 bool tensor_parallel, const std::string& kv_cache_type) {
+      const cpu::ScopedDisableCacheOnFree disable_cache_on_free;
       const std::string cache_type =
           kv_cache_type == "fp16" ? "float16" : kv_cache_type;
       if (cache_type != "auto" && cache_type != "float16" &&
@@ -878,6 +884,7 @@ namespace ctranslate2 {
     }
 
     std::shared_ptr<const Model> Model::copy_to(Device device, int device_index) const {
+      const cpu::ScopedDisableCacheOnFree disable_cache_on_free;
       auto model = clone();
 
       // We should consider and keep aliased variables in the new model.

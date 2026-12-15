@@ -3,7 +3,7 @@
 These measurements use an Apple M1 MacBook Air with seven GPU cores, 8 GB
 unified memory, macOS 27.0.1 and native arm64 Release builds. They are recorded
 development measurements, not a benchmark of every supported checkpoint or of
-the final draft integration commit. Source revisions and measured library
+the final integration commit. Source revisions and measured library
 hashes are retained in the linked reports. Correctness checks run separately
 from timing; large-model checks with constrained command submission do not
 provide throughput figures.
@@ -257,10 +257,13 @@ gap. See [corpus protocol](mps_qualification.md#weight-quantization-quality).
 Real Qwen3 INT8/INT5/INT4 **cache** quality gates fail independently of weight
 quantization. Those modes are not recommended. Gemma2 softcapped attention is
 still materialized on the GPU; sliding-window caches do not evict old history.
-The current integration still needs real FP16 MoE cold/warm requalification:
-an earlier issue-validation snapshot diverged at a 128-token prompt without
-logit capture, while the older qualified build and instrumented requests were
-stable. The historical FP16 table does not close that qualification item.
+The December 15 refresh passes real FP16 MoE first and warm requests at
+32/128/512/2048 prompt tokens: all 12 sequences match the pre-refresh build.
+Logit capture preserves the 128-token sequence and produces finite logits.
+At its difference from an older snapshot, the current token agrees with an
+independent CPU FP32 source reference. See the
+[refresh qualification](mps_qualification.md#december-15-upstream-refresh)
+for the scope and logit errors; these are regression checks, not new timings.
 Whole-model BF16, broader checkpoints, matching llama.cpp Q4 comparisons,
 isolated prefill/routing profiles and total peak unified memory remain to be
 qualified. Unsupported attention configurations retain guarded generic paths

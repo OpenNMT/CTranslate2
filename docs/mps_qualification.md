@@ -1,8 +1,48 @@
-# MPS decoder qualification: November 2026
+# MPS decoder qualification
 
 These results use an Apple M1 MacBook Air, 7-core GPU, 8 GB unified memory and
 an arm64 Release build. Operator parity, model regressions, quantization quality
 and throughput are separate requirements.
+
+## December 15 upstream refresh
+
+The integration was refreshed against upstream `513676e5`, including the merged
+converter, merged-attention masking and Gemma2 fixes. Fresh local checks pass:
+
+| Check | Passed | Skipped |
+|---|---:|---:|
+| Native CPU and Metal | 707 | 33 |
+| CPU-only build | 400 | 16 |
+| Focused Python, Transformers 4.57.6 | 332 | 108 |
+| Focused Python, Transformers 5.24.0 | 405 | 35 |
+| Forced portable MoE prefill | 2 | 0 |
+| Real Qwen3-0.6B regression | 8 | 0 |
+
+The real dense checks cover repeated 33/2048/2051-token requests with native
+compact attention enabled and disabled, finite captured logits and mixed-length
+greedy CPU parity. Skips include unavailable devices and architectures absent
+from older Transformers. CUDA, ROCm and Windows execution requires CI.
+
+The real Writing-Thunder MoE was reconverted with the current converter and
+tested with FP16 weights and cache, prompts of 32/128/512/2048 tokens and 32
+generated tokens. All 12 first and warm requests match the pre-refresh
+`804a9faa` build. Three additional 128-token requests with logit capture produce
+the same tokens and finite vocabulary logits at every generated position.
+
+The 128-token case differs from an older issue-validation snapshot at generated
+token 12. An independent CPU FP32 source reference at that shared prefix selects
+token 279, matching the current MPS output rather than the historical token 369.
+The maximum absolute logit error is 0.019269 and RMS error is 0.004720. This
+checks the disputed decision, not a complete source-reference greedy sequence.
+The difference predates this refresh and is unchanged by logit capture. These
+runs qualify the refresh for the tested shapes; they do not replace the
+historical performance tables with new speedup claims.
+
+Window-attention adapter tests compare every valid query at their existing
+tolerances and require all outputs to be finite. Discarded padded-query values
+may differ: generic attention retains nonempty rows to avoid NaNs, whereas
+native attention may return zero. The upstream generic masking behavior is
+preserved.
 
 ## MoE discrepancies
 

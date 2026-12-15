@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <spdlog/spdlog.h>
 
 #ifdef CT2_WITH_MPS
 #  include "mps/kernels.h"
@@ -15,7 +16,10 @@ namespace ctranslate2 {
                                         bool requested) {
       if (!requested || !model.get_attribute_with_default<float>(
                              scope + "/attn_logit_softcapping", 0.f))
-        return requested;
+        return requested
+          && (model.device() == Device::MPS
+              || model.get_attribute_with_default<int32_t>(scope + "/sliding_window", 0) == 0
+              || !model.get_flag_with_default(scope + "/absolute_window", false));
       // Current fused kernels have no softcap parameter. Preserve the model's
       // semantics with the generic GPU path, rather than dropping its cap.
       const auto& cache = model.kv_cache_type();
@@ -249,7 +253,7 @@ namespace ctranslate2 {
                                      model, scope + "/external_post_encoder_attention_layer_norm"))
       , _layer_scalar(model.get_attribute_with_default<float>(scope + "/layer_scalar", 1.f))
       , _has_merged_encoder_attention(
-          !use_flash_attention
+          !use_flash_for_attention(model, scope + "/self_attention", use_flash_attention)
           && static_cast<MultiHeadAttention*>(_self_attention.get())->has_merged_encoder_attention())
       {
     }
@@ -619,6 +623,20 @@ namespace ctranslate2 {
       , _tensor_parallel(model.tensor_parallel())
       , _final_logit_softcapping(model.get_attribute_with_default<float>(scope + "/final_logit_softcapping", 0.f))
       , _shared_position_bias(has_shared_position_bias(model, scope, _layers.size())) {
+
+      size_t flash_fallback_layers = 0;
+      for (size_t i = 0; i < _layers.size(); ++i) {
+        const auto attention_scope = scope + "/layer_" + std::to_string(i) + "/self_attention";
+        if (_sliding_window > 0
+            && model.get_flag_with_default(attention_scope + "/absolute_window", false))
+          throw std::invalid_argument(
+            "Decoder sliding_window cannot be combined with absolute layer windows");
+        if (_use_flash_attention && !use_flash_for_attention(model, attention_scope, true))
+          ++flash_fallback_layers;
+      }
+      if (flash_fallback_layers)
+        spdlog::warn("FlashAttention was requested but {} decoder layer(s) require generic "
+                     "attention for softcapping or absolute sliding windows.", flash_fallback_layers);
 
       dim_t alignment_layer = (
         model.get_attribute_with_default<int32_t>(scope + "/alignment_layer", -1));

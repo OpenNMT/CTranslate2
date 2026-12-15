@@ -60,7 +60,12 @@ namespace ctranslate2 {
 
       if (start_tokens.empty())
         return {};
-      return run_generation(start_tokens, options);
+      auto results = run_generation(start_tokens, options);
+      // Returned logits can be read from another thread. Finish their copies
+      // on the producing stream before handing them to the caller.
+      if (options.return_logits_vocab)
+        synchronize_stream(model()->device());
+      return results;
     }
 
     StorageView

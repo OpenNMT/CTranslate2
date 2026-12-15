@@ -84,6 +84,8 @@ TEST(Conv1DDilationTest, QuantizedWeightsRetainDilatedGroupedBehavior) {
 #ifdef CT2_WITH_DNNL
   GTEST_SKIP() << "Quantized convolution is not implemented for oneDNN.";
 #else
+  if (!mayiuse_int8(Device::CPU))
+    GTEST_SKIP() << "CPU INT8 GEMM is unavailable in this build";
   for (const dim_t dilation : {1, 3, 9}) {
     for (const dim_t groups : {1, 2, 4}) {
       SCOPED_TRACE(::testing::Message() << "dilation=" << dilation << " groups=" << groups);

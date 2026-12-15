@@ -132,6 +132,28 @@ TEST(StorageViewTest, ExpandDimsAndSqueeze) {
 class StorageViewDeviceTest : public ::testing::TestWithParam<Device> {
 };
 
+TEST_P(StorageViewDeviceTest, ToDeviceReturnsIndependentStorage) {
+  const Device device = GetParam();
+  const StorageView original({2, 2}, std::vector<int32_t>{1, 2, 3, 4});
+  StorageView source = original.to(device);
+  StorageView copy = source.to(device);
+  EXPECT_EQ(copy.device(), device);
+  EXPECT_TRUE(copy.owns_data());
+  EXPECT_NE(copy.buffer(), source.buffer());
+  source.zero();
+  expect_storage_eq(copy, original);
+}
+
+TEST_P(StorageViewDeviceTest, ToDevicePreservesEmptyStorage) {
+  const StorageView empty(DataType::INT32);
+  const StorageView copy = empty.to(GetParam());
+  EXPECT_EQ(copy.device(), GetParam());
+  EXPECT_EQ(copy.dtype(), DataType::INT32);
+  EXPECT_EQ(copy.rank(), 0);
+  EXPECT_TRUE(copy.empty());
+  EXPECT_EQ(copy.reserved_memory(), 0);
+}
+
 TEST_P(StorageViewDeviceTest, StorageOutlivesAllocatingThread) {
   const Device device = GetParam();
   StorageView storage(device);

@@ -26,6 +26,7 @@
 #include "sigmoid.h"
 #include "swish.h"
 #include "tile.h"
+#include "timestamp_rules.h"
 #include "topk.h"
 #include "topp_mask.h"
 #include "transpose.h"
@@ -54,3 +55,5 @@
 #include "gated_delta_net.h"
 #include "moe_topk.h"
 #include "snake.h"
+#include "pad.h"
+#include "lstm_cell.h"

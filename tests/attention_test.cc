@@ -5,6 +5,46 @@
 #include <algorithm>
 #include <cmath>
 
+class WindowAttentionTest : public ::testing::TestWithParam<Device> {};
+
+TEST_P(WindowAttentionTest, SoftcapPrecedesWindowAndCausalMask) {
+  const Device device = GetParam();
+  const std::vector<float> q{3, 7, 11}, k{10, -3, 2, -9, 5}, v{1, 3, 5, 7, 9};
+  StorageView queries({1, 1, 3, 1}, q, device), keys({1, 1, 5, 1}, k, device),
+    values({1, 1, 5, 1}, v, device), lengths({3}, std::vector<int32_t>{3, 4, 5}, device);
+  std::vector<float> expected(3), weights(15, 0);
+  for (size_t row = 0; row < q.size(); ++row) {
+    double sum = 0;
+    for (size_t key = row + 1; key < row + 3; ++key) {
+      const double p = std::exp(0.5 * std::tanh(double(q[row]) * k[key] / 0.5));
+      weights[row * 5 + key] = p;
+      sum += p;
+    }
+    for (size_t key = row + 1; key < row + 3; ++key) {
+      weights[row * 5 + key] /= sum;
+      expected[row] += weights[row * 5 + key] * v[key];
+    }
+  }
+  for (bool return_attention : {false, true}) {
+    StorageView output(DataType::FLOAT32, device), attention(DataType::FLOAT32, device);
+    layers::dot_product_attention(queries, keys, values, &lengths,
+      nullptr, nullptr, nullptr, nullptr, 0, 0, 0, output,
+      return_attention ? &attention : nullptr, true, 1.f, true, true, 1,
+      nullptr, nullptr, false, 2, 2, 0.5f);
+    expect_storage_eq(output, StorageView({1, 1, 3, 1}, expected), 1e-5f);
+    if (return_attention)
+      expect_storage_eq(attention, StorageView({1, 1, 3, 5}, weights), 1e-5f);
+  }
+}
+
+INSTANTIATE_TEST_SUITE_P(CPU, WindowAttentionTest, ::testing::Values(Device::CPU));
+#ifdef CT2_WITH_CUDA
+INSTANTIATE_TEST_SUITE_P(CUDA, WindowAttentionTest, ::testing::Values(Device::CUDA));
+#endif
+#ifdef CT2_WITH_MPS
+INSTANTIATE_TEST_SUITE_P(MPS, WindowAttentionTest, ::testing::Values(Device::MPS));
+#endif
+
 #ifdef CT2_WITH_CUDA
 #  include "cuda/utils.h"
 
@@ -295,6 +335,70 @@ TEST_P(MergedAttentionTest, PaddedBatchWithBeams) {
     EXPECT_EQ(mem_k.shape(), (Shape{B, NUM_HEADS, MEM_LEN, D_HEAD}));
     EXPECT_EQ(self_k.shape(), (Shape{B * BEAM, NUM_HEADS, step + 1, D_HEAD}));
   }
+}
+
+TEST_P(MergedAttentionTest, PaddedCausalPrefixWithWindow) {
+  const Device device = GetParam();
+  constexpr dim_t HEADS = 2, WIDTH = 6, BATCH = 2, BEAM = 3, QUERIES = 3, MEMORY = 5;
+  class UniformMergedModel : public models::Model {
+  public:
+    UniformMergedModel(Device device) {
+      std::vector<float> qkv(3 * WIDTH * WIDTH, 0.f);
+      std::vector<float> memory_kv(2 * WIDTH * WIDTH, 0.f);
+      std::vector<float> out(WIDTH * WIDTH, 0.f);
+      for (dim_t i = 0; i < WIDTH; ++i) {
+        qkv[2 * WIDTH * WIDTH + i * WIDTH + i] = 1.f;
+        memory_kv[WIDTH * WIDTH + i * WIDTH + i] = 1.f;
+        out[i * WIDTH + i] = 1.f;
+      }
+      register_variable("attn/linear_0/weight", StorageView({3 * WIDTH, WIDTH}, qkv));
+      register_variable("attn/linear_1/weight", StorageView({WIDTH, WIDTH}, out));
+      register_variable("attn/memory_kv/weight", StorageView({2 * WIDTH, WIDTH}, memory_kv));
+      register_variable("attn/sliding_window", StorageView(int32_t(2)));
+      set_compute_type(ComputeType::FLOAT32, device, 0, false);
+      set_device(device);
+    }
+  protected:
+    std::unique_ptr<Model> clone() const override { return nullptr; }
+  };
+  UniformMergedModel model(device);
+  layers::MultiHeadAttention attention(model, "attn", HEADS, /*self_attention=*/true);
+  std::vector<float> query_data(BATCH * BEAM * QUERIES * WIDTH);
+  std::vector<float> memory_data(BATCH * MEMORY * WIDTH);
+  std::vector<float> expected_data;
+  for (dim_t b = 0; b < BATCH; ++b) {
+    for (dim_t m = 0; m < MEMORY; ++m)
+      for (dim_t d = 0; d < WIDTH; ++d)
+        memory_data[(b * MEMORY + m) * WIDTH + d] =
+          (b == 0 ? (m < 2 ? float(2 * (m + 1)) : 1000.f) : float(10 * (m + 1)))
+          + 10 * d;
+    for (dim_t beam = 0; beam < BEAM; ++beam)
+      for (dim_t q = 0; q < QUERIES; ++q) {
+        float sum = b == 0 ? 6.f : 150.f;
+        const dim_t memory_count = b == 0 ? 2 : MEMORY;
+        dim_t count = memory_count;
+        for (dim_t key = std::max<dim_t>(0, q - 1); key <= q; ++key) {
+          sum += key + 1;
+          ++count;
+        }
+        for (dim_t d = 0; d < WIDTH; ++d) {
+          query_data[((b * BEAM + beam) * QUERIES + q) * WIDTH + d] = float(q + 1 + d);
+          expected_data.push_back((sum + d * (10 * memory_count + count - memory_count)) / count);
+        }
+      }
+  }
+  StorageView queries({BATCH * BEAM, QUERIES, WIDTH}, query_data, device);
+  StorageView memory({BATCH, MEMORY, WIDTH}, memory_data, device);
+  StorageView query_lengths({BATCH * BEAM}, int32_t(QUERIES), device);
+  StorageView memory_lengths({BATCH}, std::vector<int32_t>{2, 5}, device);
+  auto self_mask = layers::MultiHeadAttention::prepare_length_mask(
+    query_lengths, HEADS, QUERIES, /*mask_future=*/true);
+  auto memory_mask = layers::MultiHeadAttention::prepare_length_mask(
+    memory_lengths, HEADS, BEAM * QUERIES);
+  StorageView output(device);
+  attention.forward_merged(queries, &memory, &memory_mask, &self_mask, output,
+                           nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, 0);
+  expect_storage_eq(output, StorageView({BATCH * BEAM, QUERIES, WIDTH}, expected_data, device), 1e-5);
 }
 
 INSTANTIATE_TEST_SUITE_P(CPU, MergedAttentionTest, ::testing::Values(Device::CPU));

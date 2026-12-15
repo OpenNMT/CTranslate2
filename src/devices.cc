@@ -17,6 +17,7 @@
 
 #ifdef CT2_WITH_TENSOR_PARALLEL
 #  include <unistd.h>
+#  include <cstdio>
 #endif
 
 #include "device_dispatch.h"
@@ -208,10 +209,6 @@ namespace ctranslate2 {
     (void)device;
   }
 
-  // Initialize the static member variable
-#ifdef CT2_WITH_TENSOR_PARALLEL
-    std::vector<ncclComm_t*> ScopedMPISetter::_nccl_comms;
-#endif
   int my_rank = 0;
   int local_rank = 0;
   int n_ranks = 1;
@@ -264,32 +261,43 @@ namespace ctranslate2 {
   }
 
   ncclComm_t ScopedMPISetter::getNcclComm() {
-    static thread_local ncclComm_t comm;
+    struct Comm {
+      ncclComm_t handle = nullptr;
+      int device = 0;
+
+      ~Comm() noexcept {
+        if (!handle)
+          return;
+        try {
+          CUDA_CHECK(cudaSetDevice(device));
+          CUDA_CHECK(cudaDeviceSynchronize());
+          NCCL_CHECK(ncclCommFinalize(handle));
+          NCCL_CHECK(ncclCommDestroy(handle));
+        } catch (const std::exception& e) {
+          std::fprintf(stderr, "CTranslate2: NCCL cleanup failed: %s\n", e.what());
+        }
+      }
+    };
+    // Thread-local destructors run before process-exit CUDA/MPI cleanup.
+    static thread_local Comm comm;
     static thread_local ncclUniqueId id;
 
-    if (comm == nullptr) {
+    if (!comm.handle) {
       int nRanks = ScopedMPISetter::getNRanks();
       int myRank = ScopedMPISetter::getCurRank();
       if (myRank == 0) {
           ncclGetUniqueId(&id);
       }
       MPI_CHECK(MPI_Bcast((void *) &id, sizeof(id), STUB_MPI_BYTE, 0, STUB_MPI_COMM_WORLD));
-      NCCL_CHECK(ncclCommInitRank(&comm, nRanks, id, myRank));
-      _nccl_comms.push_back(&comm);
+      CUDA_CHECK(cudaGetDevice(&comm.device));
+      NCCL_CHECK(ncclCommInitRank(&comm.handle, nRanks, id, myRank));
     }
-    return comm;
+    return comm.handle;
   }
 #endif
 
   void ScopedMPISetter::finalize() {
 #ifdef CT2_WITH_TENSOR_PARALLEL
-    for (auto* comm : _nccl_comms) {
-        //finalizing NCCL
-        if (*comm) {
-          NCCL_CHECK(ncclCommFinalize(*comm));
-          NCCL_CHECK(ncclCommDestroy(*comm));
-        }
-    }
     MPI_CHECK(MPI_Finalize());
 #endif
   }

@@ -53,6 +53,19 @@ void benchmark_softmax(Device device) {
   BENCHMARK(softmax_op(x, y), 10000);
 }
 
+void benchmark_rms_norm(Device device, DataType dtype) {
+  for (const dim_t depth : {32, 64, 128, 256, 257, 1024, 4096}) {
+    for (const dim_t rows : {1, 128, 512, 2048}) {
+      StorageView x = StorageView({rows, depth}, 0.5f).to(dtype).to(device);
+      StorageView gamma = StorageView({depth}, 1.f).to(dtype).to(device);
+      StorageView y(dtype, device);
+      const ops::RMSNorm op;
+      std::cerr << "shape rows=" << rows << " depth=" << depth << std::endl;
+      BENCHMARK(op(gamma, x, y), 10000);
+    }
+  }
+}
+
 void benchmark_masked_softmax(Device device) {
   const dim_t batch_size = 32;
   const dim_t num_heads = 8;
@@ -184,6 +197,37 @@ void benchmark_gated_delta_net(Device device) {
   BENCHMARK(gated_delta_net_op(query, key, value, log_decay, beta, state, y), 1000);
 }
 
+// Silero VAD v5/v6 (16 kHz): 512-sample chunk + 64-sample context, reflect-padded
+// by 64 on the right before the STFT.
+void benchmark_pad1d(Device device) {
+  StorageView x({1, 1, 576}, rand_vector(576), device);
+  StorageView y(device);
+  const ops::Pad1D pad_op(0, 64);
+  BENCHMARK(pad_op(x, y), 100000);
+}
+
+void benchmark_lstm_cell(Device device) {
+  const dim_t batches[] = {1, 8};
+  const dim_t hiddens[] = {128, 512, 1024};
+  for (dim_t batch : batches) {
+    for (dim_t hidden : hiddens) {
+      const dim_t input = hidden;
+      StorageView x({batch, input}, 0.1f, device);
+      StorageView h_prev({batch, hidden}, 0.1f, device);
+      StorageView c_prev({batch, hidden}, 0.1f, device);
+      StorageView w_ih({4 * hidden, input}, 0.01f, device);
+      StorageView w_hh({4 * hidden, hidden}, 0.01f, device);
+      StorageView b_ih({4 * hidden}, 0.f, device);
+      StorageView b_hh({4 * hidden}, 0.f, device);
+      StorageView h(device);
+      StorageView c(device);
+      const ops::LSTMCell lstm_op;
+      std::cerr << "shape batch=" << batch << " hidden=" << hidden << std::endl;
+      BENCHMARK(lstm_op(x, h_prev, c_prev, w_ih, w_hh, b_ih, b_hh, h, c), 2000);
+    }
+  }
+}
+
 int main(int argc, char* argv[]) {
   if (argc < 3) {
     std::cerr << "usage: " << argv[0] << " op device [dtype]" << std::endl;
@@ -198,6 +242,10 @@ int main(int argc, char* argv[]) {
     dtype = DataType::INT16;
   else if (dtype_str == "int8")
     dtype = DataType::INT8;
+  else if (dtype_str == "float16")
+    dtype = DataType::FLOAT16;
+  else if (dtype_str == "bfloat16")
+    dtype = DataType::BFLOAT16;
 
   if (op == "gather")
     benchmark_gather(device);
@@ -207,6 +255,8 @@ int main(int argc, char* argv[]) {
     benchmark_split(device);
   else if (op == "layer_norm")
     benchmark_layer_norm(device);
+  else if (op == "rms_norm")
+    benchmark_rms_norm(device, dtype);
   else if (op == "softmax")
     benchmark_softmax(device);
   else if (op == "masked_softmax")
@@ -236,6 +286,10 @@ int main(int argc, char* argv[]) {
     benchmark_conv_transpose1d(device);
   else if (op == "gated_delta_net")
     benchmark_gated_delta_net(device);
+  else if (op == "pad1d")
+    benchmark_pad1d(device);
+  else if (op == "lstm_cell")
+    benchmark_lstm_cell(device);
 
   return 0;
 }

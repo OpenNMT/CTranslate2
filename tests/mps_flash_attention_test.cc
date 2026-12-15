@@ -214,8 +214,26 @@ TEST(MPSBackendTest, WindowAttentionAdapterMatchesReferenceAndFallbacks) {
           1.f / std::sqrt(float(depth)), true, true, 1, nullptr,
           &position_bias, false, window, offset);
         transpose(output, result);
-        expect_storage_eq(result.to_float32(),
-          reference_attention(q, k, v, length, offset, window, &bounds),
+        const auto actual = result.to_float32().to_vector<float>();
+        const auto expected = reference_attention(q, k, v, length, offset, window, &bounds)
+                                .to_float32().to_vector<float>();
+        std::vector<float> actual_valid, expected_valid;
+        // Padded query outputs are discarded by the model. Generic attention
+        // retains a nonempty window there to avoid NaNs; fused attention can
+        // return zero. Compare every valid query and require all rows finite.
+        for (dim_t b = 0; b < batch; ++b)
+          for (dim_t t = 0; t < count; ++t)
+            for (dim_t h = 0; h < heads; ++h)
+              for (dim_t d = 0; d < depth; ++d) {
+                const dim_t index = ((b * count + t) * heads + h) * depth + d;
+                EXPECT_TRUE(std::isfinite(actual[index]));
+                if (bounds[(b * heads + h) * count + t] == offset + t + 1) {
+                  actual_valid.push_back(actual[index]);
+                  expected_valid.push_back(expected[index]);
+                }
+              }
+        expect_storage_eq(StorageView({dim_t(actual_valid.size())}, actual_valid),
+          StorageView({dim_t(expected_valid.size())}, expected_valid),
           dtype == DataType::FLOAT32 ? 2e-6f : dtype == DataType::FLOAT16 ? .002f : .02f);
       }
 }

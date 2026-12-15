@@ -448,6 +448,15 @@ namespace ctranslate2 {
   }
 
   template<>
+  template <typename T>
+  void primitives<Device::MPS>::mask_attention_window(T* scores, const int32_t* lengths, dim_t rows,
+                                                       dim_t queries, dim_t keys,
+                                                       dim_t offset, dim_t window) {
+    mps::mask_attention_window(DataTypeToEnum<T>::value, scores, lengths,
+                                rows, queries, keys, offset, window);
+  }
+
+  template<>
   void primitives<Device::MPS>::prepare_length_mask(const int32_t* lengths,
                                                     dim_t batch_size,
                                                     dim_t num_heads,
@@ -602,6 +611,12 @@ namespace ctranslate2 {
     }
     for (dim_t i = 0; i < size; ++i)
       y[i] = from_float<T>(std::log(to_float(x[i])));
+  }
+
+  template<>
+  template <typename T>
+  void primitives<Device::MPS>::sqr(const T* x, T* y, dim_t size) {
+    primitives<Device::MPS>::mul(x, x, y, size);
   }
 
   template<>
@@ -1063,6 +1078,7 @@ namespace ctranslate2 {
 
   // Float-math operations (float/float16/bfloat16 only)
 #define MPS_DECLARE_FLOAT_IMPL(T) \
+  template void primitives<Device::MPS>::mask_attention_window(T*, const int32_t*, dim_t, dim_t, dim_t, dim_t, dim_t); \
   template void primitives<Device::MPS>::relu(const T*, T*, dim_t); \
   template void primitives<Device::MPS>::gelu(const T*, T*, dim_t); \
   template void primitives<Device::MPS>::gelu_tanh(const T*, T*, dim_t); \
@@ -1074,7 +1090,8 @@ namespace ctranslate2 {
   template void primitives<Device::MPS>::cos(const T*, T*, dim_t); \
   template void primitives<Device::MPS>::tanh(const T*, T*, dim_t); \
   template void primitives<Device::MPS>::exp(const T*, T*, dim_t); \
-  template void primitives<Device::MPS>::log(const T*, T*, dim_t);
+  template void primitives<Device::MPS>::log(const T*, T*, dim_t); \
+  template void primitives<Device::MPS>::sqr(const T*, T*, dim_t);
 
   MPS_DECLARE_FLOAT_IMPL(float)
   MPS_DECLARE_FLOAT_IMPL(float16_t)
