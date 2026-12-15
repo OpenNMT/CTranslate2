@@ -7,10 +7,16 @@ from ctranslate2.specs.silero_vad_spec import SileroVADSpec
 
 
 class SileroVADConverter(Converter):
-    """Converts the official silero_vad_v6.onnx file (requires the onnx package)."""
+    """Converts faster-whisper's silero_vad_v6.onnx file (requires the onnx package)."""
 
     def __init__(self, onnx_path: str):
         self._onnx_path = onnx_path
+
+    def convert(self, output_dir, vmap=None, quantization=None, force=False):
+        """Converts the model using float32 weights only."""
+        if quantization not in (None, "float32"):
+            raise ValueError("Silero VAD only supports float32 weights")
+        return super().convert(output_dir, vmap, quantization, force)
 
     def _load(self):
         import onnx
@@ -22,6 +28,16 @@ class SileroVADConverter(Converter):
             for i in onnx.load(self._onnx_path).graph.initializer
         }
 
+        try:
+            return self._build_spec(weights)
+        except KeyError as error:
+            raise ValueError(
+                "Unsupported Silero VAD ONNX export (missing initializer %r). "
+                "Use silero_vad_v6.onnx from faster-whisper." % error.args[0]
+            ) from None
+
+    @staticmethod
+    def _build_spec(weights):
         spec = SileroVADSpec()
         spec.stft.weight = weights["encoder.feature_extractor.forward_basis_buffer"]
         for i in range(4):
@@ -49,8 +65,10 @@ def main():
     parser = argparse.ArgumentParser(
         formatter_class=argparse.ArgumentDefaultsHelpFormatter
     )
-    parser.add_argument("--model", required=True, help="Path to silero_vad_v6.onnx.")
-    Converter.declare_arguments(parser)
+    parser.add_argument(
+        "--model", required=True, help="Path to faster-whisper's silero_vad_v6.onnx."
+    )
+    Converter.declare_arguments(parser, quantization_choices=["float32"])
     args = parser.parse_args()
     SileroVADConverter(args.model).convert_from_args(args)
 

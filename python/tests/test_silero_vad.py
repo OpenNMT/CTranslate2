@@ -197,6 +197,23 @@ def test_rejects_unexpected_weight_shapes(spec, tmp_dir, layer, attribute, shape
         ctranslate2.models.SileroVAD(_save(spec, tmp_dir.join("model")))
 
 
+@pytest.mark.parametrize("quantization", ["int8", "int16", "float16", "bfloat16"])
+def test_rejects_unsupported_quantization(tmp_dir, quantization):
+    converter = ctranslate2.converters.SileroVADConverter("unused.onnx")
+    with pytest.raises(ValueError, match="only supports float32"):
+        converter.convert(str(tmp_dir.join("model")), quantization=quantization)
+
+
+def test_rejects_incompatible_onnx_export(tmp_dir):
+    onnx = pytest.importorskip("onnx")
+    path = str(tmp_dir.join("other.onnx"))
+    onnx.save(onnx.helper.make_model(onnx.helper.make_graph([], "other", [], [])), path)
+
+    converter = ctranslate2.converters.SileroVADConverter(path)
+    with pytest.raises(ValueError, match="missing initializer.*faster-whisper"):
+        converter.convert(str(tmp_dir.join("model")))
+
+
 def test_matches_onnx_runtime(tmp_dir):
     # Needs the official Silero VAD v6 file, e.g. SILERO_VAD_ONNX=.../silero_vad_v6.onnx
     path = os.environ.get("SILERO_VAD_ONNX")

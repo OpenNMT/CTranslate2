@@ -6,15 +6,15 @@ Only `float32` is supported and the model always runs on the CPU.
 
 ## Conversion
 
-The converter reads the official ONNX file and requires the `onnx` package:
+The converter expects the `silero_vad_v6.onnx` export bundled with [faster-whisper](https://github.com/SYSTRAN/faster-whisper) in `faster_whisper/assets/`. Other Silero v6 exports may use different weight names. Only `float32` weights are supported.
+
+Download the tested export and convert it with the `onnx` package installed:
 
 ```bash
 pip install onnx
-
+curl -fLO https://raw.githubusercontent.com/SYSTRAN/faster-whisper/2eeafe05de1ec8d5e63b2a858cce4f4c6530da0d/faster_whisper/assets/silero_vad_v6.onnx
 ct2-silero-vad-converter --model silero_vad_v6.onnx --output_dir silero_vad_ct2
 ```
-
-The ONNX file is available in the [Silero VAD repository](https://github.com/snakers4/silero-vad). [faster-whisper](https://github.com/SYSTRAN/faster-whisper) also bundles it as `faster_whisper/assets/silero_vad_v6.onnx`.
 
 The converted model is a single 1.2 MB file. The Silero VAD weights are released under the MIT license.
 
