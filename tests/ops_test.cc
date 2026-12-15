@@ -928,6 +928,40 @@ TEST_P(OpDeviceFPTest, TopPMask) {
   expect_storage_eq(y.to_float32(), expected, error);
 }
 
+TEST_P(OpDeviceFPTest, TimestampRules) {
+  const Device device = GetParam().device;
+  if (device == Device::MPS)
+    GTEST_SKIP() << "Whisper applies its timestamp rules through DisableTokens on MPS";
+  const DataType dtype = GetParam().dtype;
+  const float error = GetParam().error;
+  constexpr float inf = std::numeric_limits<float>::infinity();
+
+  // Text tokens 0-4, timestamp tokens 5-7. Each rule: 3 [begin, end) ranges, then the check.
+  StorageView logits = StorageView({5, 8}, std::vector<float>{
+      0, 1, 2, 3, 4, 5, 6, 7,
+      0, 0, 0, 0, 1, 0.5, 0.5, 0.5,
+      0, 0, 0, 0, 1.2, 1, 1, 1,
+      0, 0, 0, 0, 1.2, 1, 1, 1,
+      0, 1, 2, 3, 4, 5, 6, 7}, device).to(dtype);
+  const StorageView rules({5, 7}, std::vector<int32_t>{
+      1, 3, 0, 0, 0, 0, 0,   // masked range, no check
+      0, 0, 0, 0, 0, 0, 1,   // timestamps (0.5 + log 3) beat text (1): text masked
+      6, 8, 0, 0, 0, 0, 1,   // masked first, the timestamps left (1) lose to text (1.2)
+      0, 0, 0, 0, 0, 0, 1,   // unmasked, the timestamps (1 + log 3) win
+      -5, 2, 6, 1000, 2000, 3000, 0},  // ranges past the vocabulary: clamped to it
+    device);
+  const StorageView expected({5, 8}, std::vector<float>{
+      0, -inf, -inf, 3, 4, 5, 6, 7,
+      -inf, -inf, -inf, -inf, -inf, 0.5, 0.5, 0.5,
+      0, 0, 0, 0, 1.2, 1, -inf, -inf,
+      -inf, -inf, -inf, -inf, -inf, 1, 1, 1,
+      -inf, -inf, 2, 3, 4, 5, -inf, -inf}, device);
+
+  ops::TimestampRules(5, 7, -inf)(logits, rules);
+
+  expect_storage_eq(logits.to_float32(), expected, error);
+}
+
 TEST_P(OpDeviceFPTest, SoftMax) {
   const Device device = GetParam().device;
   const DataType dtype = GetParam().dtype;
@@ -1078,32 +1112,45 @@ TEST_P(OpDeviceFPTest, RMSNormRoundBeforeScale) {
   const DataType dtype = GetParam().dtype;
   // Match Qwen3's cast of the normalized value before the learned scale.
   // Odd widths also exercise the reduction tail.
-  const auto x = StorageView({2, 5}, std::vector<float>{
-      -0.2, 3.0, 1.2, -1.1, 0.0, 4.6, 3.3, 0.2, -1.6, 1.0}).to(dtype);
-  const auto gamma = StorageView({5}, std::vector<float>{0.2, 2.1, 1.1, -0.6, 0.7}).to(dtype);
-  const auto x32 = x.to_float32();
-  const auto gamma32 = gamma.to_float32();
-  StorageView normalized(x.shape(), DataType::FLOAT32);
-  for (dim_t row = 0; row < 2; ++row) {
-    float sum = 0;
-    for (dim_t col = 0; col < 5; ++col) {
-      const float value = x32.at<float>(row * 5 + col);
-      sum += value * value;
+  // Dyadic inputs keep the reference square-sum exact across reduction orders.
+  const std::vector<float> pattern{-0.25, 3.0, 1.25, -1.125, 0.0, 4.5, 3.25, 0.25, -1.5, 1.0};
+  const std::vector<float> scales{0.2, 2.1, 1.1, -0.6, 0.7};
+  // The larger shape qualifies for CUDA's warp kernel, which must not bypass
+  // the requested rounding before multiplying the learned scale.
+  for (const Shape& shape : {Shape{2, 5}, Shape{513, 128}}) {
+    const dim_t rows = shape[0], depth = shape[1];
+    SCOPED_TRACE(::testing::Message() << "rows=" << rows << " depth=" << depth);
+    std::vector<float> data(rows * depth), scale(depth);
+    for (size_t i = 0; i < data.size(); ++i)
+      data[i] = pattern[i % pattern.size()];
+    for (size_t i = 0; i < scale.size(); ++i)
+      scale[i] = scales[i % scales.size()];
+    const auto x = StorageView(shape, data).to(dtype);
+    const auto gamma = StorageView({depth}, scale).to(dtype);
+    const auto x32 = x.to_float32();
+    const auto gamma32 = gamma.to_float32();
+    StorageView normalized(x.shape(), DataType::FLOAT32);
+    for (dim_t row = 0; row < rows; ++row) {
+      float sum = 0;
+      for (dim_t col = 0; col < depth; ++col) {
+        const float value = x32.at<float>(row * depth + col);
+        sum += value * value;
+      }
+      const float inv = 1.f / std::sqrt(sum / depth + 1e-6f);
+      for (dim_t col = 0; col < depth; ++col)
+        normalized.at<float>(row * depth + col) = x32.at<float>(row * depth + col) * inv;
     }
-    const float inv = 1.f / std::sqrt(sum / 5 + 1e-6f);
-    for (dim_t col = 0; col < 5; ++col)
-      normalized.at<float>(row * 5 + col) = x32.at<float>(row * 5 + col) * inv;
-  }
-  const auto rounded = normalized.to(dtype).to_float32();
-  for (const bool residual : {false, true}) {
-    StorageView expected(x.shape(), DataType::FLOAT32);
-    for (dim_t i = 0; i < x.size(); ++i)
-      expected.at<float>(i) = rounded.at<float>(i)
-        * (gamma32.at<float>(i % 5) + (residual ? 1.f : 0.f));
-    StorageView output(dtype, device);
-    ops::RMSNorm(1e-6f, residual, /*round_before_scale=*/true)(
-      gamma.to(device), x.to(device), output);
-    expect_storage_eq(output.to_float32(), expected.to(dtype).to_float32(), 1e-6);
+    const auto rounded = normalized.to(dtype).to_float32();
+    for (const bool residual : {false, true}) {
+      StorageView expected(x.shape(), DataType::FLOAT32);
+      for (dim_t i = 0; i < x.size(); ++i)
+        expected.at<float>(i) = rounded.at<float>(i)
+          * (gamma32.at<float>(i % depth) + (residual ? 1.f : 0.f));
+      StorageView output(dtype, device);
+      ops::RMSNorm(1e-6f, residual, /*round_before_scale=*/true)(
+        gamma.to(device), x.to(device), output);
+      expect_storage_eq(output.to_float32(), expected.to(dtype).to_float32(), 1e-6);
+    }
   }
 }
 
@@ -1149,6 +1196,47 @@ TEST_P(OpDeviceFPTest, RotaryRoundProducts) {
     ops::Rotary(rotated_width, interleave, /*round_products=*/true)(
       input.to(device), sin.to(device), cos.to(device), output);
     expect_storage_eq(output.to_float32(), expected.to(dtype).to_float32(), 1e-6);
+  }
+}
+
+TEST_P(OpDeviceFPTest, RMSNormWidthsAndInPlace) {
+  const auto device = GetParam().device;
+  const auto dtype = GetParam().dtype;
+  for (const dim_t depth : {1, 7, 31, 32, 33, 64, 127, 128, 129, 255, 256, 257, 1024, 4096}) {
+    for (const dim_t rows : {1, 3, 5, 33, 511, 512, 513}) {
+      for (const bool residual : {false, true}) {
+        for (const float epsilon : {1e-6f, 0.1f}) {
+          SCOPED_TRACE(::testing::Message() << "depth=" << depth << " rows=" << rows
+                       << " residual=" << residual << " epsilon=" << epsilon);
+          std::vector<float> data(rows * depth), scale(depth);
+          for (dim_t i = 0; i < rows * depth; ++i)
+            data[i] = float((i * 17) % 53 - 26) / 16;
+          for (dim_t i = 0; i < depth; ++i)
+            scale[i] = float(i % 11 - 5) / 8;
+          // Include a zero row to exercise epsilon and avoid hiding NaNs.
+          std::fill_n(data.begin(), depth, 0.f);
+          auto x = StorageView({rows, depth}, data).to(dtype).to(device);
+          auto gamma = StorageView({depth}, scale).to(dtype).to(device);
+          std::vector<float> expected(data.size());
+          for (dim_t row = 0; row < rows; ++row) {
+            double sum = 0;
+            for (dim_t col = 0; col < depth; ++col)
+              sum += double(data[row * depth + col]) * data[row * depth + col];
+            const double inverse_rms = 1 / std::sqrt(sum / depth + epsilon);
+            for (dim_t col = 0; col < depth; ++col)
+              expected[row * depth + col] = data[row * depth + col] * inverse_rms
+                * (scale[col] + (residual ? 1 : 0));
+          }
+          const StorageView reference({rows, depth}, expected);
+          const ops::RMSNorm op(epsilon, residual);
+          StorageView output(dtype, device);
+          op(gamma, x, output);
+          expect_storage_eq(output.to_float32().to(Device::CPU), reference, GetParam().error);
+          op(gamma, x, x);
+          expect_storage_eq(x.to_float32().to(Device::CPU), reference, GetParam().error);
+        }
+      }
+    }
   }
 }
 
