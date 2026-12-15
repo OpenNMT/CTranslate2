@@ -1,6 +1,6 @@
 # Silero VAD
 
-[Silero VAD](https://github.com/snakers4/silero-vad) is a small voice activity detection model (about 300k parameters). CTranslate2 supports version 6 of the model on CPU. Older versions and the 8 kHz model are not supported.
+[Silero VAD](https://github.com/snakers4/silero-vad) is a small voice activity detection model (about 300k parameters). CTranslate2 supports the version 6 model (16 kHz) on CPU.
 
 Only `float32` is supported and the model always runs on the CPU.
 
