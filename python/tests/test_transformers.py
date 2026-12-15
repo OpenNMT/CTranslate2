@@ -1273,6 +1273,37 @@ class TestWav2Vec2Bert:
 
         assert transcription == expected_transcription[0]
 
+    @test_utils.only_on_linux
+    def test_transformers_wav2vec2bert_logits(self, tmp_dir):
+        import torch
+        import transformers
+
+        # The hidden size (1024 by default) is fixed by the depthwise convolution.
+        # vocab_size counts the 9 tokens below, including the word delimiter "|".
+        config = transformers.Wav2Vec2BertConfig(
+            num_hidden_layers=1, intermediate_size=64, vocab_size=9, add_adapter=True
+        )
+        model = transformers.Wav2Vec2BertForCTC(config).eval()
+        model.save_pretrained(str(tmp_dir))
+        tokens = "<pad> <s> </s> <unk> | a b c d".split()
+        vocab = {t: i for i, t in enumerate(tokens)}
+        tmp_dir.join("vocab.json").write(json.dumps(vocab))
+        transformers.Wav2Vec2CTCTokenizer(
+            str(tmp_dir.join("vocab.json"))
+        ).save_pretrained(str(tmp_dir))
+
+        output_dir = str(tmp_dir.join("ct2"))
+        ctranslate2.converters.TransformersConverter(str(tmp_dir)).convert(
+            output_dir, quantization="float32"
+        )
+        features = torch.randn(1, 40, config.feature_projection_input_dim)
+        expected = model(input_features=features).logits[0].detach().numpy()
+
+        ct2_model = ctranslate2.models.Wav2Vec2Bert(output_dir, device="cpu")
+        output = ct2_model.encode(ctranslate2.StorageView.from_array(features.numpy()))
+
+        np.testing.assert_allclose(np.array(output)[0], expected, rtol=1e-3, atol=1e-4)
+
 
 @test_utils.only_on_linux
 @pytest.mark.parametrize(
