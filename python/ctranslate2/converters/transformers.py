@@ -2622,7 +2622,6 @@ class Gemma3Loader(ModelLoader):
             rotary_base=rope_local_base_freq,  # Default to local base freq
             num_heads_kv=num_heads_kv,
             head_dim=head_dim,
-            sliding_window=sliding_window,  # Default to local sliding window
             pre_post_layer_norm=True,
             quant_type=quant_type,
             quant_group_size=quant_group_size,
@@ -2658,6 +2657,7 @@ class Gemma3Loader(ModelLoader):
                 layer.self_attention.sliding_window = np.dtype("int32").type(
                     sliding_window
                 )
+                layer.self_attention.absolute_window = sliding_window > 0
 
         text_model = getattr(model.model, "language_model", model.model)
         self.set_decoder(spec.decoder, text_model, quant_type)
