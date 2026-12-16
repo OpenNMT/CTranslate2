@@ -70,6 +70,12 @@ inline void expect_storage_eq(const StorageView& got,
   TYPE_DISPATCH(got.dtype(), expect_array_eq(got_cpu.data<T>(), expected_cpu.data<T>(), got.size(), static_cast<T>(abs_diff)));
 }
 
+#ifdef CT2_WITH_MPS
+constexpr Device gpu_device = Device::MPS;
+#elif defined(CT2_WITH_CUDA)
+constexpr Device gpu_device = Device::CUDA;
+#endif
+
 struct FloatType {
   Device device;
   DataType dtype;
