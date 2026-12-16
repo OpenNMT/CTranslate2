@@ -486,9 +486,9 @@ jobs:
     if: github.event.action != 'labeled' || github.event.label.name == 'full_ci'
     # macOS runners are scarce and the Intel wheel is the slowest build: on pull requests without
     # the "full_ci" label the macOS jobs run on a cheap runner and skip every step.
-    runs-on: ${{ (matrix.os == 'macos-15-intel' && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full_ci')) || (matrix.os == 'macos-15' && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full_ci')) && 'ubuntu-22.04' || matrix.os }}
+    runs-on: ${{ (startsWith(matrix.os, 'macos-15') && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full_ci')) && 'ubuntu-22.04' || matrix.os }}
     env:
-      SKIP_BUILD: ${{ (matrix.os == 'macos-15-intel' && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full_ci')) || (matrix.os == 'macos-15' && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full_ci')) }}
+      SKIP_BUILD: ${{ startsWith(matrix.os, 'macos-15') && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full_ci') }}
     strategy:
       matrix:
         os: [ubuntu-22.04, windows-2022]
