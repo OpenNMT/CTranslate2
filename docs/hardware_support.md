@@ -17,6 +17,12 @@ See the [environment variables](environment_variables.md) `CT2_USE_MKL` and `CT2
 
 ## GPU
 
+On CUDA, ROCm, and MPS, T5Gemma2 with `float16` weights uses `float32` for activations,
+normalization, residuals, and the KV cache to prevent overflow. The reported
+compute type is `float32`. Matrix weights stay in `float16`, while activations
+and KV cache entries use four bytes each. This mode is incompatible with
+FlashAttention.
+
 ### NVIDIA
 
 * NVIDIA GPUs with a Compute Capability greater or equal to 3.5
@@ -51,12 +57,6 @@ FP16 because native INT8 is slower on current Apple GPUs and can change
 decoding decisions. Explicit `int8_float32` and `int8_bfloat16` requests retain
 the experimental native INT8 path. See [Quantization](quantization.md) for the
 exact type conversions and [Installation](installation.md) for a build example.
-
-T5Gemma2 with FP16 weights keeps activations, normalization, residuals and
-KV state in FP32. Native Metal projections read FP16 model matrices directly
-without a full FP32 matrix copy. This prevents residual overflow, but activation
-and KV elements use four bytes instead of two. Other model and device paths
-keep their existing compute types.
 
 The MPS backend cannot be enabled together with CUDA or HIP in the same build.
 FlashAttention, AWQ INT4, INT16 GEMM, distributed collectives, and
