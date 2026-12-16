@@ -2430,7 +2430,7 @@ kernel void NAME(device const TYPE4* a [[buffer(0)]],                           
   const uint i2 = local / args.d1;                                                   \
   const uint i1 = local - i2 * args.d1;                                              \
   const uint source_block = (batch * args.d1 + i1) * args.d2 + i2;                   \
-  for (uint v = tid; v < args.d3_vectors; v += nt)                                  \
+  for (ulong v = tid; v < args.d3_vectors; v += nt)                                 \
     b[block * args.d3_vectors + v] = a[source_block * args.d3_vectors + v];          \
 }
 
@@ -3609,6 +3609,10 @@ IM2COL_KERNEL(im2col_conv1d_bf16_u32, ushort, uint)
                          NSUInteger args_index) {
         if (size == 0)
           return;
+        // These kernels receive thread_position_in_grid as uint. Widening
+        // their argument arithmetic does not widen that grid coordinate.
+        if (size > UINT32_MAX)
+          throw std::invalid_argument("MPS 1D dispatch exceeds the 32-bit thread index range");
 
         id<MTLComputePipelineState> state = pipeline(name);
         id<MTLComputeCommandEncoder> encoder =
@@ -4117,7 +4121,11 @@ IM2COL_KERNEL(im2col_conv1d_bf16_u32, ushort, uint)
           && fits_u32(std::max<dim_t>(stridea, 0))
           && fits_u32(std::max<dim_t>(strideb, 0))
           && fits_u32(std::max<dim_t>(stridec, 0))
-          && fits_u32(batch_size)) {
+          && fits_u32(batch_size)
+          // The tiled kernel also forms batch/row offsets in uint.
+          && a_bytes / element_size <= UINT32_MAX
+          && b_bytes / element_size <= UINT32_MAX
+          && c_bytes / element_size <= UINT32_MAX) {
         tiled_gemm(dtype, transpose_a, transpose_b, m, n, k, alpha,
                    a, lda, stridea, b, ldb, strideb, beta,
                    c, ldc, stridec, batch_size, a_bytes, b_bytes, c_bytes);

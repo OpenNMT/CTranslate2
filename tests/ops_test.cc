@@ -1637,38 +1637,49 @@ TEST_P(OpDeviceFPTest, Conv1D) {
 TEST_P(OpDeviceFPTest, Conv1DPointwiseBatchedGroups) {
   const auto device = GetParam().device;
   const auto dtype = GetParam().dtype;
-  for (dim_t time : {7, 64, 151})
-    for (dim_t groups : {1, 2})
-      for (bool with_bias : {false, true}) {
-        StorageView x({2, 6, time}), w({10, 6 / groups, 1}), bias(Shape{10});
-        for (dim_t i = 0; i < x.size(); ++i) x.at<float>(i) = std::sin(float(i) * .13f);
-        for (dim_t i = 0; i < w.size(); ++i) w.at<float>(i) = std::cos(float(i) * .27f) * .2f;
-        for (dim_t i = 0; i < bias.size(); ++i) bias.at<float>(i) = float(i) * .01f;
-        x = x.to(dtype).to_float32(); w = w.to(dtype).to_float32();
-        bias = bias.to(dtype).to_float32();
-        StorageView expected({2, 10, time});
-        for (dim_t b = 0; b < 2; ++b)
-          for (dim_t o = 0; o < 10; ++o)
-            for (dim_t t = 0; t < time; ++t) {
-              double value = 0;
-              for (dim_t c = 0; c < 6 / groups; ++c)
-                value += double(x.at<float>((b * 6 + (o / (10 / groups)) * (6 / groups) + c) * time + t))
-                  * w.at<float>(o * (6 / groups) + c);
-              expected.at<float>((b * 10 + o) * time + t) = float(value);
-            }
-        expected = expected.to(dtype).to_float32();
-        if (with_bias)
-          for (dim_t i = 0; i < expected.size(); ++i)
-            expected.at<float>(i) += bias.at<float>((i / time) % 10);
-        StorageView output(dtype, device);
-        const ops::Conv1D convolution(1, 0, 9, groups);
-        if (with_bias)
-          convolution(x.to(dtype).to(device), w.to(dtype).to(device), bias.to(dtype).to(device), output);
-        else
-          convolution(x.to(dtype).to(device), w.to(dtype).to(device), output);
-        expect_storage_eq(output.to_float32(), expected.to(dtype).to_float32(),
-                          std::max(GetParam().error, 1e-5f));
-      }
+  for (dim_t batch : {1, 2})
+    for (dim_t time : {1, 7, 64, 151})
+      for (dim_t groups : {1, 2, 6})
+        for (bool with_bias : {false, true})
+          for (bool with_activation : {false, true}) {
+            const dim_t out_channels = groups == 6 ? 6 : 10;
+            SCOPED_TRACE(::testing::Message() << "batch=" << batch << " time=" << time
+                         << " groups=" << groups << " bias=" << with_bias
+                         << " activation=" << with_activation);
+            StorageView x({batch, 6, time}), w({out_channels, 6 / groups, 1}),
+              bias(Shape{out_channels});
+            for (dim_t i = 0; i < x.size(); ++i) x.at<float>(i) = std::sin(float(i) * .13f);
+            for (dim_t i = 0; i < w.size(); ++i) w.at<float>(i) = std::cos(float(i) * .27f) * .2f;
+            for (dim_t i = 0; i < bias.size(); ++i) bias.at<float>(i) = float(i) * .01f;
+            x = x.to(dtype).to_float32(); w = w.to(dtype).to_float32();
+            bias = bias.to(dtype).to_float32();
+            StorageView expected({batch, out_channels, time});
+            for (dim_t b = 0; b < batch; ++b)
+              for (dim_t o = 0; o < out_channels; ++o)
+                for (dim_t t = 0; t < time; ++t) {
+                  double value = 0;
+                  for (dim_t c = 0; c < 6 / groups; ++c)
+                    value += double(x.at<float>((b * 6 + (o / (out_channels / groups)) * (6 / groups) + c) * time + t))
+                      * w.at<float>(o * (6 / groups) + c);
+                  expected.at<float>((b * out_channels + o) * time + t) = float(value);
+                }
+            expected = expected.to(dtype).to_float32();
+            if (with_bias)
+              for (dim_t i = 0; i < expected.size(); ++i)
+                expected.at<float>(i) += bias.at<float>((i / time) % out_channels);
+            if (with_activation)
+              for (dim_t i = 0; i < expected.size(); ++i)
+                expected.at<float>(i) = std::max(0.f, expected.at<float>(i));
+            StorageView output(dtype, device);
+            const ops::ActivationType activation = ops::ActivationType::ReLU;
+            const ops::Conv1D convolution(1, 0, 9, groups, with_activation ? &activation : nullptr);
+            if (with_bias)
+              convolution(x.to(dtype).to(device), w.to(dtype).to(device), bias.to(dtype).to(device), output);
+            else
+              convolution(x.to(dtype).to(device), w.to(dtype).to(device), output);
+            expect_storage_eq(output.to_float32(), expected.to(dtype).to_float32(),
+                              std::max(GetParam().error, 1e-5f));
+          }
 }
 
 TEST_P(OpDeviceFPTest, Conv1DNoBias) {
@@ -2744,6 +2755,25 @@ TEST(MPSBackendTest, FusedBeamSearchTopKWithExhaustedCandidates) {
       }
     }
   }
+}
+
+TEST(MPSBackendTest, OneDimensionalDispatchRejectsOversizedGrid) {
+  // Validate the wide-grid boundary without allocating multi-gigabyte tensors.
+  const dim_t oversized = dim_t(UINT32_MAX) + 1;
+  EXPECT_THROW(mps::rotary(DataType::FLOAT32, nullptr, nullptr, nullptr, nullptr,
+                           1, oversized / 2, 2, 2, false), std::invalid_argument);
+  EXPECT_THROW(mps::im2col_conv1d(DataType::FLOAT32, nullptr, nullptr,
+                                  1, 1, oversized, 1, 1, 0, 1, oversized, 1,
+                                  oversized, oversized), std::invalid_argument);
+  const dim_t dims[] = {1, 2, oversized / 2, 1}, perm[] = {0, 2, 1, 3};
+  EXPECT_THROW(mps::transpose_4d(DataType::FLOAT32, nullptr, dims, perm, nullptr),
+               std::invalid_argument);
+  // Individual GEMM dimensions/strides fit uint, but the batch span does not.
+  // It must leave the tiled path before the wide dispatch rejects the grid.
+  EXPECT_THROW(mps::gemm_batch_strided(DataType::BFLOAT16, false, false,
+                                      2, 2, 1, 1.f, nullptr, 1, 2,
+                                      nullptr, 2, 2, 0.f, nullptr, 2, 4,
+                                      oversized / 4), std::invalid_argument);
 }
 
 TEST(MPSBackendTest, MatrixGemmOddRowStridesAndBatchGaps) {
