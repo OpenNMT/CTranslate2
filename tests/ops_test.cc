@@ -1706,6 +1706,45 @@ TEST_P(OpDeviceFPTest, Conv1D) {
   expect_storage_eq(output.to_float32(), expected, error);
 }
 
+TEST_P(OpDeviceFPTest, Conv1DLongOutput) {
+  const Device device = GetParam().device;
+  const DataType dtype = GetParam().dtype;
+  const StorageView weight({2, 1, 3}, std::vector<float>{1, 2, -1, -1, 1, 2});
+  const StorageView bias({2}, std::vector<float>{1, -2});
+  const ops::Conv1D op(1, 0, 1, 2);
+
+  // Exercise the CUDA grid-Y boundary and more than two grid strides.
+  for (const dim_t length : {65534, 65535, 65536, 131071}) {
+    SCOPED_TRACE(length);
+    StorageView input({2, 2, length + 2});
+    for (dim_t i = 0; i < input.size(); ++i)
+      input.data<float>()[i] = float(i % 13 - 6);
+
+    for (const bool with_bias : {false, true}) {
+      SCOPED_TRACE(with_bias);
+      StorageView expected({2, 2, length});
+      for (dim_t b = 0; b < 2; ++b) {
+        for (dim_t c = 0; c < 2; ++c) {
+          for (dim_t t = 0; t < length; ++t) {
+            float value = with_bias ? bias.data<float>()[c] : 0;
+            for (dim_t k = 0; k < 3; ++k)
+              value += input.data<float>()[(b * 2 + c) * (length + 2) + t + k]
+                       * weight.data<float>()[c * 3 + k];
+            expected.data<float>()[(b * 2 + c) * length + t] = value;
+          }
+        }
+      }
+      StorageView output(dtype, device);
+      if (with_bias)
+        op(input.to(device).to(dtype), weight.to(device).to(dtype),
+           bias.to(device).to(dtype), output);
+      else
+        op(input.to(device).to(dtype), weight.to(device).to(dtype), output);
+      expect_storage_eq(output.to_float32(), expected, GetParam().error);
+    }
+  }
+}
+
 TEST_P(OpDeviceFPTest, Conv1DNoBias) {
   const Device device = GetParam().device;
   const DataType dtype = GetParam().dtype;
