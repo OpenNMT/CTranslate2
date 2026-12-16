@@ -8,12 +8,16 @@ The converter reads the 16 kHz model published in the [Silero VAD repository](ht
 
 | File | Weights | Used by |
 |---|---|---|
-| [`silero_vad_16k_op15.onnx` at tag `v6.0`](https://raw.githubusercontent.com/snakers4/silero-vad/v6.0/src/silero_vad/data/silero_vad_16k_op15.onnx) | v6.0 | faster-whisper (same weights as its `silero_vad_v6.onnx`) |
+| [`silero_vad_16k_op15.onnx` at tag `v6.2`](https://raw.githubusercontent.com/snakers4/silero-vad/v6.2/src/silero_vad/data/silero_vad_16k_op15.onnx) | v6.2 | faster-whisper (same weights as its bundled `silero_vad_v6.onnx`) |
+| [`silero_vad_16k_op15.onnx` at tag `v6.0`](https://raw.githubusercontent.com/snakers4/silero-vad/v6.0/src/silero_vad/data/silero_vad_16k_op15.onnx) | v6.0 | Not faster-whisper: the weights are different |
 | [`silero_vad_16k.safetensors` at tag `v6.3`](https://raw.githubusercontent.com/snakers4/silero-vad/v6.3/src/silero_vad/data/silero_vad_16k.safetensors) | v6.3 (latest) | |
+
+The weights of faster-whisper's `silero_vad_v6.onnx` are identical to the v6.2 file (every tensor was compared). The v6.0 file has different weights, so it gives different speech probabilities and can detect much less speech on some audio, such as low-quality phone recordings.
 
 ```bash
 pip install onnx
-curl -fLO https://raw.githubusercontent.com/snakers4/silero-vad/v6.0/src/silero_vad/data/silero_vad_16k_op15.onnx
+curl -fLO https://raw.githubusercontent.com/snakers4/silero-vad/v6.2/src/silero_vad/data/silero_vad_16k_op15.onnx
+sha256sum silero_vad_16k_op15.onnx  # 7ed98ddbad84ccac4cd0aeb3099049280713df825c610a8ed34543318f1b2c49
 ct2-silero-vad-converter --model silero_vad_16k_op15.onnx --output_dir silero_vad_ct2
 ```
 
@@ -53,7 +57,7 @@ model = WhisperModel("small")
 segments, info = model.transcribe("audio.wav", vad_filter=True)
 ```
 
-`onnxruntime` is no longer used for the VAD. Converting the v6.0 file gives the same probabilities and speech segments as faster-whisper; newer weights can produce different segments.
+`onnxruntime` is no longer used for the VAD. Converting the v6.2 file gives the same probabilities and speech segments as faster-whisper (on a 55 minute recording the probabilities agree within 1e-4 and the speech segments are identical), so the same `vad_parameters` such as `threshold` give the same result. Other weights, including the v6.0 file, can produce different segments.
 
 ## Limitations
 
