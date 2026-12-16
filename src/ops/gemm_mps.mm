@@ -1,4 +1,4 @@
-#include "gemm_gpu.h"
+#include "ctranslate2/ops/gemm.h"
 
 #include "mps/kernels.h"
 #include "mps/ops_utils.h"
@@ -27,10 +27,6 @@ namespace ctranslate2 {
           + " activation=" + std::to_string(mps::activation_code(_activation_type));
         mps::record_profile_detail(detail.c_str());
       }
-
-      if (try_half_weight_gemm(a, b, c, a_shift_compensation, bias, residual,
-                               mps::dense_f16_fp32))
-        return true;
 
       if (a.dtype() != DataType::FLOAT16
           || (bias && bias->dtype() != DataType::FLOAT16)

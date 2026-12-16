@@ -187,13 +187,6 @@ namespace ctranslate2 {
       return variable;
     }
 
-    static bool use_float32_activations(const Model& model, Device device) {
-      // Scalar flags are available before tensor aliases are registered.
-      return (device == Device::MPS || device == Device::CUDA)
-        && model.effective_compute_type() == ComputeType::FLOAT16
-        && model.get_flag_with_default("decoder/layer_0/self_attention/merged_encoder_attention", false);
-    }
-
     void Model::set_compute_type(ComputeType type, Device device, int device_index, bool update_weight) {
       if (_device != Device::CPU)
         throw std::runtime_error("set_compute_type expects the variables to be on CPU");
@@ -205,7 +198,11 @@ namespace ctranslate2 {
                                                      _saved_compute_type,
                                                      device,
                                                      device_index);
-      const bool float32_activations = update_weight && use_float32_activations(*this, device);
+      // T5Gemma2 residuals can overflow FP16. The merged attention flag is
+      // available before shared norm aliases are registered.
+      const bool float32_activations = update_weight && device != Device::CPU
+        && _effective_compute_type == ComputeType::FLOAT16
+        && get_flag_with_default("decoder/layer_0/self_attention/merged_encoder_attention", false);
       if (float32_activations) {
         _effective_compute_type = ComputeType::FLOAT32;
         register_variable("float32_activations", StorageView(int8_t(1)));
