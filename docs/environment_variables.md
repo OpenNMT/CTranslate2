@@ -62,9 +62,11 @@ See the description of each parameter in the [allocator implementation](https://
 
 ## `CT2_USE_FUSED_TIMESTAMP_RULES`
 
-Use the optimized Whisper timestamp rules on CPU, CUDA and Metal. Enabled by
-default (`1`). Set to `0` to use the common implementation based on token
-masking and log-softmax, for troubleshooting or numerical comparisons.
+Control the use of optimized Whisper timestamp rules on every backend. Enabled
+by default when unset. Only `1`, `true` and `TRUE` enable the optimized path.
+Any other value, including `0`, `false` or `yes`, selects the common
+implementation based on token masking and log-softmax, for troubleshooting or
+numerical comparisons.
 This setting is read once per timestamp-enabled generation request.
 
 ```{attention}
