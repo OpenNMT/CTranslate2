@@ -4939,12 +4939,11 @@ IM2COL_KERNEL(im2col_conv1d_bf16_u32, ushort, uint)
         || !mps_matrix_layout_supported(a_rows, a_cols, lda)
         || !mps_matrix_layout_supported(b_rows, b_cols, ldb)
         || !mps_matrix_layout_supported(m, n, ldc)
-        || stridea == 0
-        || strideb == 0
-        // MPSMatrixDescriptor's matrixBytes must be a multiple of rowBytes.
-        || stridea % lda != 0
-        || strideb % ldb != 0
-        || stridec % ldc != 0;
+        // Some MPS implementations ignore matrixBytes padding between matrices.
+        // Keep gaps and input broadcasts on the generic path.
+        || static_cast<size_t>(stridea) != static_cast<size_t>(a_rows) * lda
+        || static_cast<size_t>(strideb) != static_cast<size_t>(b_rows) * ldb
+        || static_cast<size_t>(stridec) != static_cast<size_t>(m) * ldc;
       if (invalid_dense_stride || unsupported_mps_layout) {
         log_gemm(dtype, transpose_a, transpose_b, m, n, k, lda, ldb, ldc,
                  batch_size, stridea, strideb, stridec, "generic_batched");

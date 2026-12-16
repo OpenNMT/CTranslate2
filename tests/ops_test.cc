@@ -2747,20 +2747,29 @@ TEST(MPSBackendTest, FusedBeamSearchTopKWithExhaustedCandidates) {
 }
 
 TEST(MPSBackendTest, MatrixGemmOddRowStridesAndBatchGaps) {
+  struct BatchGap { dim_t a, b, c; };
   for (DataType dtype : {DataType::FLOAT32, DataType::FLOAT16})
     for (bool transpose_a : {false, true})
       for (bool transpose_b : {false, true})
         for (dim_t batch : {1, 3})
-          for (bool whole_row_gap : {false, true})
-            for (dim_t m : {5, 33})
-              for (dim_t n : {7, 35}) {
-                constexpr dim_t k = 17;
-                const dim_t ar = transpose_a ? k : m, ac = transpose_a ? m : k;
-                const dim_t br = transpose_b ? n : k, bc = transpose_b ? k : n;
-                const dim_t lda = ac + 2, ldb = bc + 2, ldc = n + 2;
-                const dim_t sa = ar * lda + (whole_row_gap ? lda : 1);
-                const dim_t sb = br * ldb + (whole_row_gap ? ldb : 1);
-                const dim_t sc = m * ldc + (whole_row_gap ? ldc : 1);
+          for (dim_t m : {5, 33})
+            for (dim_t n : {7, 35}) {
+              constexpr dim_t k = 17;
+              const dim_t ar = transpose_a ? k : m, ac = transpose_a ? m : k;
+              const dim_t br = transpose_b ? n : k, bc = transpose_b ? k : n;
+              const dim_t lda = ac + 2, ldb = bc + 2, ldc = n + 2;
+              // Tight batches, element gaps, and whole-row gaps in every
+              // matrix together or in just one operand/output.
+              for (const BatchGap gap : {BatchGap{0, 0, 0}, {1, 1, 1},
+                                         {lda, ldb, ldc}, {lda, 0, 0},
+                                         {0, ldb, 0}, {0, 0, ldc}}) {
+                const dim_t sa = ar * lda + gap.a;
+                const dim_t sb = br * ldb + gap.b;
+                const dim_t sc = m * ldc + gap.c;
+                SCOPED_TRACE(::testing::Message() << "dtype=" << dtype_name(dtype)
+                             << " trans_a=" << transpose_a << " trans_b=" << transpose_b
+                             << " batch=" << batch << " m=" << m << " n=" << n
+                             << " gaps=" << gap.a << ',' << gap.b << ',' << gap.c);
                 StorageView a({batch * sa + 1}), b({batch * sb + 1}), c({batch * sc + 1});
                 for (dim_t i = 0; i < a.size(); ++i) a.at<float>(i) = std::sin(float(i) * .09f);
                 for (dim_t i = 0; i < b.size(); ++i) b.at<float>(i) = std::cos(float(i) * .07f);
@@ -2778,7 +2787,7 @@ TEST(MPSBackendTest, MatrixGemmOddRowStridesAndBatchGaps) {
                 if (dtype == DataType::FLOAT32) run(static_cast<float*>(nullptr));
                 else run(static_cast<float16_t*>(nullptr));
                 const auto result = c.to_float32().to(Device::CPU);
-                for (dim_t z = 0; z < batch; ++z)
+                for (dim_t z = 0; z < batch; ++z) {
                   for (dim_t i = 0; i < m; ++i)
                     for (dim_t j = 0; j < ldc; ++j) {
                       double expected = -.25;
@@ -2791,8 +2800,12 @@ TEST(MPSBackendTest, MatrixGemmOddRowStridesAndBatchGaps) {
                       EXPECT_NEAR(result.at<float>(1 + z * sc + i * ldc + j), expected,
                                   dtype == DataType::FLOAT32 ? 3e-6 : 3e-3 + 2e-3 * std::abs(expected));
                     }
+                  for (dim_t i = m * ldc; i < sc; ++i)
+                    EXPECT_EQ(result.at<float>(1 + z * sc + i), -.25f);
+                }
                 EXPECT_EQ(result.at<float>(0), -.25f);
               }
+            }
 }
 
 TEST(MPSBackendTest, TransposeMiddleDimensionsHandlesAlignmentAndTails) {
