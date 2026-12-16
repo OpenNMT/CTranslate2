@@ -4,9 +4,7 @@
 
 ## Conversion
 
-The converter reads the 16 kHz model published in the [Silero VAD repository](https://github.com/snakers4/silero-vad), either as a `.safetensors` file (requires `safetensors`) or as an `.onnx` file (requires `onnx`). The weights differ between Silero releases.
-
-All Silero VAD 6.x releases (v6.0 to v6.3) are supported.
+The converter reads the 16 kHz model published in the [Silero VAD repository](https://github.com/snakers4/silero-vad), either as a `.safetensors` file (requires `safetensors`) or as an `.onnx` file (requires `onnx`). All Silero VAD 6.x releases (v6.0 to v6.3) are supported.
 
 ```bash
 pip install onnx
