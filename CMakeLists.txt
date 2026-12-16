@@ -241,6 +241,8 @@ set(SOURCES
   src/ops/tanh.cc
   src/ops/tile.cc
   src/ops/tile_cpu.cc
+  src/ops/timestamp_rules.cc
+  src/ops/timestamp_rules_cpu.cc
   src/ops/topk.cc
   src/ops/topk_cpu.cc
   src/ops/topp_mask.cc
@@ -300,6 +302,7 @@ set(CUDA_SOURCES
   src/ops/rotary_gpu.cu
   src/ops/softmax_gpu.cu
   src/ops/tile_gpu.cu
+  src/ops/timestamp_rules_gpu.cu
   src/ops/topk_gpu.cu
   src/ops/topp_mask_gpu.cu
   src/ops/quantize_gpu.cu
@@ -814,6 +817,7 @@ elseif(WITH_HIP)
     src/ops/rotary_cpu.cc
     src/ops/softmax_cpu.cc
     src/ops/tile_cpu.cc
+    src/ops/timestamp_rules_cpu.cc
     src/ops/topk_cpu.cc
     src/ops/topp_mask_cpu.cc
     src/ops/nccl_ops_cpu.cc
@@ -885,6 +889,7 @@ if(WITH_MPS)
     src/ops/softmax_mps.cc
     src/ops/split_mps.mm
     src/ops/tile_mps.mm
+    src/ops/timestamp_rules_mps.mm
     src/ops/topk_mps.mm
     src/ops/topp_mask_mps.mm
   )

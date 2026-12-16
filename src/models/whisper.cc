@@ -6,6 +6,7 @@
 
 #include "dispatch.h"
 #include "dtw.h"
+#include "env.h"
 
 #ifdef CT2_WITH_CUDA
 #  include "cuda/utils.h"
@@ -332,7 +333,9 @@ namespace ctranslate2 {
       if (prompts[0][prompt_length - 1] != _no_timestamps_id) {
         const size_t timestamp_begin_id = _no_timestamps_id + 1;
         const size_t timestamp_end_id = vocabulary.size() - 1;
-        const size_t max_initial_timestamp_id = timestamp_begin_id + options.max_initial_timestamp_index;
+        const size_t max_initial_timestamp_id = (
+          timestamp_begin_id + std::min(options.max_initial_timestamp_index,
+                                        timestamp_end_id - timestamp_begin_id));
         decoding_options.logits_processors.emplace_back(
           std::make_shared<ApplyTimestampRules>(_eot_id,
                                                 _no_timestamps_id,
@@ -766,6 +769,7 @@ namespace ctranslate2 {
       const size_t _timestamp_begin_id;
       const size_t _timestamp_end_id;
       const size_t _max_initial_timestamp_id;
+      const bool _use_fused_timestamp_rules;
 
     public:
       ApplyTimestampRules(const size_t eot_id,
@@ -778,6 +782,7 @@ namespace ctranslate2 {
         , _timestamp_begin_id(timestamp_begin_id)
         , _timestamp_end_id(timestamp_end_id)
         , _max_initial_timestamp_id(max_initial_timestamp_id)
+        , _use_fused_timestamp_rules(read_bool_from_env("CT2_USE_FUSED_TIMESTAMP_RULES", true))
       {
       }
 
@@ -787,23 +792,36 @@ namespace ctranslate2 {
                  const StorageView& sequences,
                  const std::vector<dim_t>& batch_offset,
                  const std::vector<std::vector<size_t>>* prefix) override {
-        std::vector<dim_t> check_timestamps_prob_for_batch;
+        // The rules are decided on the host from the sequences, one row of token ranges per
+        // batch, and applied to the logits by one op: on GPU, adding each token to
+        // DisableTokens and checking each batch's timestamp probability waited on the device.
+        constexpr dim_t rule_size = ops::TimestampRules::rule_size;
         const dim_t batch_size = logits.dim(0);
+        std::vector<int32_t> rules(batch_size * rule_size, 0);
 
         for (dim_t batch_id = 0; batch_id < batch_size; ++batch_id) {
           const dim_t sample_begin = get_sample_begin(batch_size, batch_id, batch_offset, prefix);
+          int32_t* rule = rules.data() + batch_id * rule_size;
+          dim_t num_ranges = 0;
+          // A range past the vocabulary (e.g. a large max_initial_timestamp_index) is
+          // clamped to it, so it ends up empty instead of wrapping when cast to int32.
+          const size_t vocabulary_size = _timestamp_end_id + 1;
+          const auto mask = [&rule, &num_ranges, vocabulary_size](const size_t begin,
+                                                                  const size_t end) {
+            rule[2 * num_ranges] = static_cast<int32_t>(std::min(begin, vocabulary_size));
+            rule[2 * num_ranges + 1] = static_cast<int32_t>(std::min(end, vocabulary_size));
+            ++num_ranges;
+          };
 
           // Suppress <|notimestamps|>.
-          disable_tokens.add(batch_id, _no_timestamps_id);
+          mask(_no_timestamps_id, _no_timestamps_id + 1);
 
           if (step == sample_begin && step == 0) {
             // Suppress non timestamps at the beginning.
-            for (size_t i = 0; i < _timestamp_begin_id; ++i)
-              disable_tokens.add(batch_id, i);
+            mask(0, _timestamp_begin_id);
 
             // Apply max_initial_timestamp option.
-            for (size_t i = _max_initial_timestamp_id + 1; i <= _timestamp_end_id; ++i)
-              disable_tokens.add(batch_id, i);
+            mask(_max_initial_timestamp_id + 1, _timestamp_end_id + 1);
 
           } else if (step > sample_begin) {
             // Timestamps have to appear in pairs, except directly before EOT.
@@ -815,25 +833,21 @@ namespace ctranslate2 {
                                                 : last_token);
 
               if (penultimate_token >= _timestamp_begin_id) {  // has to be non-timestamp
-                for (size_t i = _timestamp_begin_id; i <= _timestamp_end_id; ++i)
-                  disable_tokens.add(batch_id, i);
+                mask(_timestamp_begin_id, _timestamp_end_id + 1);
               } else {  // cannot be normal text tokens
-                for (size_t i = 0; i < _eot_id; ++i)
-                  disable_tokens.add(batch_id, i);
-                for (size_t i = _timestamp_begin_id; i < last_token; ++i)
-                  disable_tokens.add(batch_id, i);
-                check_timestamps_prob_for_batch.push_back(batch_id);
+                mask(0, _eot_id);
+                mask(_timestamp_begin_id, last_token);
+                rule[rule_size - 1] = 1;
               }
             } else {
-              check_timestamps_prob_for_batch.push_back(batch_id);
+              rule[rule_size - 1] = 1;
 
               // Timestamps shouldn't decrease: forbid timestamp tokens smaller than the last.
               for (dim_t t = step - 1; t >= sample_begin; --t) {
                 const size_t token = sequences.at<int32_t>({batch_id, t});
 
                 if (token >= _timestamp_begin_id) {
-                  for (size_t i = _timestamp_begin_id; i <= token; ++i)
-                    disable_tokens.add(batch_id, i);
+                  mask(_timestamp_begin_id, token + 1);
                   break;
                 }
               }
@@ -841,24 +855,57 @@ namespace ctranslate2 {
           }
         }
 
-        if (!check_timestamps_prob_for_batch.empty()) {
-          // Apply all changes to the logits before computing the log softmax.
-          disable_tokens.apply();
+        // Apply all changes to the logits before checking the timestamp probability.
+        disable_tokens.apply();
 
-          StorageView log_probs(logits.dtype(), logits.device());
-          ops::LogSoftMax()(logits, log_probs);
+        if (!_use_fused_timestamp_rules) {
+          apply_with_disable_tokens(logits, disable_tokens, rules);
+          return;
+        }
 
-          for (const dim_t batch_id : check_timestamps_prob_for_batch) {
-            bool sample_timestamp = false;
+        ops::TimestampRules(_timestamp_begin_id,
+                            _timestamp_end_id,
+                            std::numeric_limits<float>::lowest())(
+          logits, StorageView({batch_size, rule_size}, rules, logits.device()));
+      }
 
-            DEVICE_AND_FLOAT_DISPATCH(
-              "ApplyTimestampRules", log_probs.device(), log_probs.dtype(),
-              (sample_timestamp = should_sample_timestamp<D, T>(log_probs, batch_id)));
+    private:
+      // Common reference path, selectable on every backend for troubleshooting.
+      void apply_with_disable_tokens(StorageView& logits,
+                                     DisableTokens& disable_tokens,
+                                     const std::vector<int32_t>& rules) {
+        constexpr dim_t rule_size = ops::TimestampRules::rule_size;
+        const dim_t batch_size = logits.dim(0);
+        std::vector<dim_t> check_timestamps_prob_for_batch;
 
-            if (sample_timestamp) {
-              for (size_t i = 0; i < _timestamp_begin_id; ++i)
-                disable_tokens.add(batch_id, i);
-            }
+        for (dim_t batch_id = 0; batch_id < batch_size; ++batch_id) {
+          const int32_t* rule = rules.data() + batch_id * rule_size;
+          for (dim_t r = 0; r < ops::TimestampRules::max_ranges; ++r) {
+            for (int32_t i = rule[2 * r]; i < rule[2 * r + 1]; ++i)
+              disable_tokens.add(batch_id, i);
+          }
+          if (rule[rule_size - 1])
+            check_timestamps_prob_for_batch.push_back(batch_id);
+        }
+
+        if (check_timestamps_prob_for_batch.empty())
+          return;
+
+        disable_tokens.apply();
+
+        StorageView log_probs(logits.dtype(), logits.device());
+        ops::LogSoftMax()(logits, log_probs);
+
+        for (const dim_t batch_id : check_timestamps_prob_for_batch) {
+          bool sample_timestamp = false;
+
+          DEVICE_AND_FLOAT_DISPATCH(
+            "ApplyTimestampRules", log_probs.device(), log_probs.dtype(),
+            (sample_timestamp = should_sample_timestamp<D, T>(log_probs, batch_id)));
+
+          if (sample_timestamp) {
+            for (size_t i = 0; i < _timestamp_begin_id; ++i)
+              disable_tokens.add(batch_id, i);
           }
         }
       }

@@ -53,6 +53,19 @@ void benchmark_softmax(Device device) {
   BENCHMARK(softmax_op(x, y), 10000);
 }
 
+void benchmark_rms_norm(Device device, DataType dtype) {
+  for (const dim_t depth : {32, 64, 128, 256, 257, 1024, 4096}) {
+    for (const dim_t rows : {1, 128, 512, 2048}) {
+      StorageView x = StorageView({rows, depth}, 0.5f).to(dtype).to(device);
+      StorageView gamma = StorageView({depth}, 1.f).to(dtype).to(device);
+      StorageView y(dtype, device);
+      const ops::RMSNorm op;
+      std::cerr << "shape rows=" << rows << " depth=" << depth << std::endl;
+      BENCHMARK(op(gamma, x, y), 10000);
+    }
+  }
+}
+
 void benchmark_masked_softmax(Device device) {
   const dim_t batch_size = 32;
   const dim_t num_heads = 8;
@@ -229,6 +242,10 @@ int main(int argc, char* argv[]) {
     dtype = DataType::INT16;
   else if (dtype_str == "int8")
     dtype = DataType::INT8;
+  else if (dtype_str == "float16")
+    dtype = DataType::FLOAT16;
+  else if (dtype_str == "bfloat16")
+    dtype = DataType::BFLOAT16;
 
   if (op == "gather")
     benchmark_gather(device);
@@ -238,6 +255,8 @@ int main(int argc, char* argv[]) {
     benchmark_split(device);
   else if (op == "layer_norm")
     benchmark_layer_norm(device);
+  else if (op == "rms_norm")
+    benchmark_rms_norm(device, dtype);
   else if (op == "softmax")
     benchmark_softmax(device);
   else if (op == "masked_softmax")

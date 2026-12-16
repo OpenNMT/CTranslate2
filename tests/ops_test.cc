@@ -926,6 +926,98 @@ TEST_P(OpDeviceFPTest, TopPMask) {
   expect_storage_eq(y.to_float32(), expected, error);
 }
 
+TEST_P(OpDeviceFPTest, TimestampRules) {
+  const Device device = GetParam().device;
+  const DataType dtype = GetParam().dtype;
+  const float error = GetParam().error;
+  constexpr float inf = std::numeric_limits<float>::infinity();
+
+  // Text tokens 0-4, timestamp tokens 5-7. Each rule: 3 [begin, end) ranges, then the check.
+  StorageView logits = StorageView({5, 8}, std::vector<float>{
+      0, 1, 2, 3, 4, 5, 6, 7,
+      0, 0, 0, 0, 1, 0.5, 0.5, 0.5,
+      0, 0, 0, 0, 1.2, 1, 1, 1,
+      0, 0, 0, 0, 1.2, 1, 1, 1,
+      0, 1, 2, 3, 4, 5, 6, 7}, device).to(dtype);
+  const StorageView rules({5, 7}, std::vector<int32_t>{
+      1, 3, 0, 0, 0, 0, 0,   // masked range, no check
+      0, 0, 0, 0, 0, 0, 1,   // timestamps (0.5 + log 3) beat text (1): text masked
+      6, 8, 0, 0, 0, 0, 1,   // masked first, the timestamps left (1) lose to text (1.2)
+      0, 0, 0, 0, 0, 0, 1,   // unmasked, the timestamps (1 + log 3) win
+      -5, 2, 6, 1000, 2000, 3000, 0},  // ranges past the vocabulary: clamped to it
+    device);
+  const StorageView expected({5, 8}, std::vector<float>{
+      0, -inf, -inf, 3, 4, 5, 6, 7,
+      -inf, -inf, -inf, -inf, -inf, 0.5, 0.5, 0.5,
+      0, 0, 0, 0, 1.2, 1, -inf, -inf,
+      -inf, -inf, -inf, -inf, -inf, 1, 1, 1,
+      -inf, -inf, 2, 3, 4, 5, -inf, -inf}, device);
+
+  ops::TimestampRules(5, 7, -inf)(logits, rules);
+
+  expect_storage_eq(logits.to_float32(), expected, error);
+}
+
+TEST_P(OpDeviceFPTest, TimestampRulesLargeAndExtreme) {
+  const Device device = GetParam().device;
+  const DataType dtype = GetParam().dtype;
+  constexpr float inf = std::numeric_limits<float>::infinity();
+  constexpr dim_t rows = 11;
+  for (const dim_t depth : {17, 257, 51865}) {
+    const dim_t timestamp_end = depth - 3;  // Leave two unrelated trailing tokens.
+    const dim_t timestamp_begin = std::max<dim_t>(5, timestamp_end - 1500);
+    std::vector<float> data(rows * depth, 0.f);
+    std::vector<int32_t> ranges(rows * ops::TimestampRules::rule_size, 0);
+    for (dim_t row = 0; row < rows; ++row) {
+      float* x = data.data() + row * depth;
+      int32_t* rule = ranges.data() + row * ops::TimestampRules::rule_size;
+      rule[6] = row != 0 && row != 10;
+      for (dim_t i = 0; i < depth; ++i)
+        x[i] = i < timestamp_begin ? 0.f : -0.5f;
+      if (row == 1)
+        std::fill(x + timestamp_begin, x + timestamp_end + 1, -1000.f);
+      if (row == 3 || row == 8) {
+        rule[0] = timestamp_begin + (row == 8 ? 1 : 0);
+        rule[1] = timestamp_end + 1;
+        x[timestamp_begin] = 0.f;  // Row 8 is an exact strict-comparison tie.
+      }
+      if (row == 4) {
+        x[4] = 30.f;
+        rule[0] = 4;
+        rule[1] = 5;
+      }
+      if (row == 5)
+        std::fill(x, x + depth, -inf);
+      if (row == 6 || row == 7)
+        for (dim_t i = 0; i < depth; ++i)
+          x[i] += row == 6 ? 1000.f : -1000.f;
+      // Values beyond timestamp_end must not contribute to either reduction.
+      x[depth - 2] = x[depth - 1] = 30000.f;
+      if (row == 0 || row == 9 || row == 10) {
+        rule[0] = 0;
+        rule[1] = 2;
+        rule[2] = 1;
+        rule[3] = 3;  // Overlapping ranges.
+        rule[4] = depth;
+        rule[5] = depth - 1;  // Reversed range is empty.
+      }
+    }
+    const StorageView rounded = StorageView({rows, depth}, data).to(dtype).to_float32();
+    const StorageView host_rules({rows, ops::TimestampRules::rule_size}, ranges);
+    for (float mask : {-inf, std::numeric_limits<float>::lowest(), -10000.f}) {
+      SCOPED_TRACE(::testing::Message() << depth << " mask=" << mask);
+      const float rounded_mask = StorageView(mask).to(dtype).to_float32().as_scalar<float>();
+      StorageView expected(rounded);
+      ops::TimestampRules(timestamp_begin, timestamp_end, rounded_mask)(expected, host_rules);
+      for (int repeat = 0; repeat < 3; ++repeat) {
+        StorageView actual = rounded.to(dtype).to(device);
+        ops::TimestampRules(timestamp_begin, timestamp_end, mask)(actual, host_rules.to(device));
+        expect_storage_eq(actual.to_float32(), expected);
+      }
+    }
+  }
+}
+
 TEST_P(OpDeviceFPTest, SoftMax) {
   const Device device = GetParam().device;
   const DataType dtype = GetParam().dtype;
@@ -1069,6 +1161,47 @@ TEST_P(OpDeviceFPTest, RMSNorm) {
   StorageView y(dtype, device);
   ops::RMSNorm()(gamma.to(dtype), x.to(dtype), y);
   expect_storage_eq(y.to_float32(), expected, error);
+}
+
+TEST_P(OpDeviceFPTest, RMSNormWidthsAndInPlace) {
+  const auto device = GetParam().device;
+  const auto dtype = GetParam().dtype;
+  for (const dim_t depth : {1, 7, 31, 32, 33, 64, 127, 128, 129, 255, 256, 257, 1024, 4096}) {
+    for (const dim_t rows : {1, 3, 5, 33, 511, 512, 513}) {
+      for (const bool residual : {false, true}) {
+        for (const float epsilon : {1e-6f, 0.1f}) {
+          SCOPED_TRACE(::testing::Message() << "depth=" << depth << " rows=" << rows
+                       << " residual=" << residual << " epsilon=" << epsilon);
+          std::vector<float> data(rows * depth), scale(depth);
+          for (dim_t i = 0; i < rows * depth; ++i)
+            data[i] = float((i * 17) % 53 - 26) / 16;
+          for (dim_t i = 0; i < depth; ++i)
+            scale[i] = float(i % 11 - 5) / 8;
+          // Include a zero row to exercise epsilon and avoid hiding NaNs.
+          std::fill_n(data.begin(), depth, 0.f);
+          auto x = StorageView({rows, depth}, data).to(dtype).to(device);
+          auto gamma = StorageView({depth}, scale).to(dtype).to(device);
+          std::vector<float> expected(data.size());
+          for (dim_t row = 0; row < rows; ++row) {
+            double sum = 0;
+            for (dim_t col = 0; col < depth; ++col)
+              sum += double(data[row * depth + col]) * data[row * depth + col];
+            const double inverse_rms = 1 / std::sqrt(sum / depth + epsilon);
+            for (dim_t col = 0; col < depth; ++col)
+              expected[row * depth + col] = data[row * depth + col] * inverse_rms
+                * (scale[col] + (residual ? 1 : 0));
+          }
+          const StorageView reference({rows, depth}, expected);
+          const ops::RMSNorm op(epsilon, residual);
+          StorageView output(dtype, device);
+          op(gamma, x, output);
+          expect_storage_eq(output.to_float32().to(Device::CPU), reference, GetParam().error);
+          op(gamma, x, x);
+          expect_storage_eq(x.to_float32().to(Device::CPU), reference, GetParam().error);
+        }
+      }
+    }
+  }
 }
 
 TEST_P(OpDeviceFPTest, DequantizeGemmOutputBiasReLU) {

@@ -30,6 +30,10 @@ namespace ctranslate2 {
       void free(void* ptr, int device_index) override;
       void clear_cache() override;
 
+      Allocator& base_allocator() {
+        return _base;
+      }
+
     private:
       static constexpr size_t header_size = 64;  // Keeps the user pointer aligned.
       static constexpr size_t min_cached_size = 16 * 1024;

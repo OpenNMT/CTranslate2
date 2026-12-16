@@ -13,6 +13,15 @@ on:
     types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
 
+# Cancel older runs of the same pull request when a new revision is pushed. Pushes, manual runs
+# and unrelated label events get their own group so they never cancel useful work.
+concurrency:
+  group: >-
+    ${{ github.workflow }}-${{ github.event_name == 'pull_request' &&
+    (github.event.action != 'labeled' || github.event.label.name == 'full_ci') &&
+    github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   MKL_VERSION: 2025.3
   DNNL_VERSION: 3.1.1
@@ -75,6 +84,25 @@ jobs:
           CT2_USE_MKL: 1
         run: |
           tests/ctranslate2_test tests/data
+      # The full suite needs a GEMM backend; this build has no fallback besides
+      # ruy, whose float32 beta path is not usable here. Limit this run to the
+      # allocator tests, which is what exercising CT2_USE_MKL=0 is about.
+      - name: Test without the MKL backend
+        if: matrix.backend == 'mkl'
+        env:
+          CT2_USE_MKL: 0
+          CT2_CPU_ALLOCATOR_CACHE_MB: 64
+        run: |
+          tests/ctranslate2_test tests/data --gtest_filter='AllocatorTest.*'
+      # Also check the allocator type through the caching wrapper, which hides
+      # the MKL allocator from a plain dynamic_cast.
+      - name: Test the allocator with the caching layer
+        if: matrix.backend == 'mkl'
+        env:
+          CT2_USE_MKL: 1
+          CT2_CPU_ALLOCATOR_CACHE_MB: 64
+        run: |
+          tests/ctranslate2_test tests/data --gtest_filter='AllocatorTest.*'
       - name: Test DNNL
         if: matrix.backend == 'dnnl'
         run: |
@@ -170,9 +198,12 @@ jobs:
 
   build-and-test-cpp-arm64:
     if: github.event.action != 'labeled' || github.event.label.name == 'full_ci'
-    runs-on: ${{ matrix.os }}
+    # macOS runners are scarce: on pull requests without the "full_ci" label the macOS job runs
+    # on a cheap runner and skips every step.
+    runs-on: ${{ matrix.os == 'macos-15' && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full_ci') && 'ubuntu-22.04' || matrix.os }}
     env:
       CT2_VERBOSE: 1
+      SKIP_BUILD: ${{ matrix.os == 'macos-15' && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full_ci') }}
     strategy:
       matrix:
 
@@ -185,6 +216,7 @@ jobs:
             backend: openblas-windows
     steps:
       - uses: actions/checkout@v5
+        if: env.SKIP_BUILD != 'true'
         with:
           submodules: recursive
 
@@ -209,7 +241,7 @@ jobs:
           make -j $(nproc) install
 
       - name: Build Ruy
-        if: matrix.backend == 'ruy'
+        if: matrix.backend == 'ruy' && env.SKIP_BUILD != 'true'
         run: |
           CMAKE_EXTRA_OPTIONS='-DCMAKE_OSX_ARCHITECTURES=arm64 -DWITH_ACCELERATE=ON -DWITH_MKL=OFF -DOPENMP_RUNTIME=NONE -DWITH_RUY=ON'
           cmake -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
@@ -252,13 +284,14 @@ jobs:
           cmake --build . --config Release --parallel
 
       - name: Download test data
+        if: env.SKIP_BUILD != 'true'
         shell: bash
         run: |
           curl -L -O https://opennmt-models.s3.amazonaws.com/transliteration-aren-all.tar.gz
           tar xf transliteration-aren-all.tar.gz -C tests/data/models/
 
       - name: Test
-        if: runner.os != 'Windows'
+        if: runner.os != 'Windows' && env.SKIP_BUILD != 'true'
         run: |
           tests/ctranslate2_test tests/data
 
@@ -344,8 +377,12 @@ jobs:
           export PATH="$PWD/Release:$PWD/bin/Release:$PATH"
           tests/Release/ctranslate2_test.exe tests/data
 
+  # macOS runners are scarce (jobs queue for over an hour): this job only runs on master, tags,
+  # manual runs and pull requests with the "full_ci" label.
   build-and-test-mps:
-    if: github.event.action != 'labeled' || github.event.label.name == 'full_ci'
+    if: >-
+      (github.event.action != 'labeled' || github.event.label.name == 'full_ci') &&
+      (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full_ci'))
     runs-on: macos-15
     timeout-minutes: 30
     env:
@@ -418,6 +455,7 @@ jobs:
           CMAKE_BUILD_PARALLEL_LEVEL: 5
         run: |
           python -m pip install -r python/install_requirements.txt pytest
+          python -m pip install 'transformers==5.24.0' 'torch==2.12' sentencepiece
           python -m pip install ./python
 
       - name: Test Python CPU selection and explicit MPS inference
@@ -427,6 +465,8 @@ jobs:
         run: |
           python -m pytest -v \
             python/tests/test_storage_view.py python/tests/test_translator.py \
+            python/tests/test_*t5gemma*.py \
+            python/tests/test_whisper_timestamp_rules.py \
             --junitxml=python-mps-results.xml
 
       - name: Upload hardware details and test reports
@@ -444,11 +484,11 @@ jobs:
 
   build-python-wheels:
     if: github.event.action != 'labeled' || github.event.label.name == 'full_ci'
-    # The Intel macOS wheel is the slowest build and no pull request test uses it:
-    # on pull requests without the "full_ci" label its job runs on a cheap runner and skips every step.
-    runs-on: ${{ matrix.os == 'macos-15-intel' && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full_ci') && 'ubuntu-22.04' || matrix.os }}
+    # macOS runners are scarce and the Intel wheel is the slowest build: on pull requests without
+    # the "full_ci" label the macOS jobs run on a cheap runner and skip every step.
+    runs-on: ${{ (matrix.os == 'macos-15-intel' && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full_ci')) || (matrix.os == 'macos-15' && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full_ci')) && 'ubuntu-22.04' || matrix.os }}
     env:
-      SKIP_BUILD: ${{ matrix.os == 'macos-15-intel' && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full_ci') }}
+      SKIP_BUILD: ${{ (matrix.os == 'macos-15-intel' && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full_ci')) || (matrix.os == 'macos-15' && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full_ci')) }}
     strategy:
       matrix:
         os: [ubuntu-22.04, windows-2022]
@@ -498,6 +538,8 @@ jobs:
           CIBW_MANYLINUX_AARCH64_IMAGE: manylinux_2_28
           CIBW_ARCHS: ${{ matrix.arch }}
           CIBW_SKIP: "*-musllinux_*"
+          # Pull requests without the "full_ci" label only build the wheels the tests use (CPython 3.12 and 3.14).
+          CIBW_BUILD: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full_ci') && 'cp312-* cp314-*' || '*' }}
 
       - name: Upload Python wheels
         if: env.SKIP_BUILD != 'true'
@@ -560,6 +602,8 @@ jobs:
           CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_28
           CIBW_ARCHS: auto64
           CIBW_SKIP: "*-musllinux_*"
+          # Pull requests without the "full_ci" label only build the wheels the tests use (CPython 3.12 and 3.14).
+          CIBW_BUILD: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full_ci') && 'cp312-* cp314-*' || '*' }}
           CIBW_REPAIR_WHEEL_COMMAND_LINUX: 'auditwheel repair -w {dest_dir} --exclude "/opt/rocm/lib/lib*" {wheel}'
 
       - name: Upload Python wheels
@@ -573,7 +617,10 @@ jobs:
   # the build environment to ensure wheels correctly embed all dependencies.
   test-python-wheels:
     needs: [build-python-wheels, build-python-wheels-rocm]
-    runs-on: ${{ matrix.os }}
+    # The macOS wheel is not built on pull requests without the "full_ci" label (see above).
+    runs-on: ${{ matrix.os == 'macos-15' && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full_ci') && 'ubuntu-22.04' || matrix.os }}
+    env:
+      SKIP_BUILD: ${{ matrix.os == 'macos-15' && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full_ci') }}
     strategy:
       matrix:
         include:
@@ -615,13 +662,16 @@ jobs:
 
     steps:
       - name: Set up Python 3.12
+        if: env.SKIP_BUILD != 'true'
         uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
       - uses: actions/checkout@v5
+        if: env.SKIP_BUILD != 'true'
 
       - name: Prepare test environment
+        if: env.SKIP_BUILD != 'true'
         shell: bash
         env:
           TRANSFORMERS_VERSION: ${{ matrix.transformers }}
@@ -629,7 +679,7 @@ jobs:
           ./python/tools/prepare_test_environment.sh
 
       - name: Install ROCm runtime (Linux)
-        if: matrix.rocm && runner.os == 'Linux'
+        if: matrix.rocm && runner.os == 'Linux' && env.SKIP_BUILD != 'true'
         shell: bash
         run: |
           curl -fLO https://repo.radeon.com/amdgpu-install/7.2/ubuntu/noble/amdgpu-install_7.2.70200-1_all.deb
@@ -640,7 +690,7 @@ jobs:
           echo "LD_LIBRARY_PATH=/opt/rocm/lib:/opt/rocm/lib/llvm/lib" >> "$GITHUB_ENV"
 
       - name: Install ROCm runtime (Windows)
-        if: matrix.rocm && runner.os == 'Windows'
+        if: matrix.rocm && runner.os == 'Windows' && env.SKIP_BUILD != 'true'
         shell: bash
         run: |
           python -m pip install \
@@ -648,6 +698,7 @@ jobs:
             https://repo.radeon.com/rocm/windows/rocm-rel-7.2/rocm_sdk_libraries_custom-7.2.0.dev0-py3-none-win_amd64.whl
 
       - name: Download Python wheels
+        if: env.SKIP_BUILD != 'true'
         uses: actions/download-artifact@v7
         with:
           pattern: ${{ matrix.artifact_pattern }}
@@ -655,11 +706,13 @@ jobs:
           path: .
 
       - name: Install wheel
+        if: env.SKIP_BUILD != 'true'
         shell: bash
         run: |
           pip install ${{ matrix.wheel_pattern }}
 
       - name: Test Python wheel
+        if: env.SKIP_BUILD != 'true'
         run: |
           pytest -v python/tests/ --ignore=python/tests/test_fairseq.py --ignore=python/tests/test_opennmt_py.py --ignore=python/tests/test_opennmt_tf.py
 
