@@ -889,6 +889,7 @@ if(WITH_MPS)
     src/ops/softmax_mps.cc
     src/ops/split_mps.mm
     src/ops/tile_mps.mm
+    src/ops/timestamp_rules_mps.mm
     src/ops/topk_mps.mm
     src/ops/topp_mask_mps.mm
   )

@@ -928,8 +928,6 @@ TEST_P(OpDeviceFPTest, TopPMask) {
 
 TEST_P(OpDeviceFPTest, TimestampRules) {
   const Device device = GetParam().device;
-  if (device == Device::MPS)
-    GTEST_SKIP() << "Whisper applies its timestamp rules through DisableTokens on MPS";
   const DataType dtype = GetParam().dtype;
   const float error = GetParam().error;
   constexpr float inf = std::numeric_limits<float>::infinity();
@@ -958,6 +956,66 @@ TEST_P(OpDeviceFPTest, TimestampRules) {
   ops::TimestampRules(5, 7, -inf)(logits, rules);
 
   expect_storage_eq(logits.to_float32(), expected, error);
+}
+
+TEST_P(OpDeviceFPTest, TimestampRulesLargeAndExtreme) {
+  const Device device = GetParam().device;
+  const DataType dtype = GetParam().dtype;
+  constexpr float inf = std::numeric_limits<float>::infinity();
+  constexpr dim_t rows = 11;
+  for (const dim_t depth : {17, 257, 51865}) {
+    const dim_t timestamp_end = depth - 3;  // Leave two unrelated trailing tokens.
+    const dim_t timestamp_begin = std::max<dim_t>(5, timestamp_end - 1500);
+    std::vector<float> data(rows * depth, 0.f);
+    std::vector<int32_t> ranges(rows * ops::TimestampRules::rule_size, 0);
+    for (dim_t row = 0; row < rows; ++row) {
+      float* x = data.data() + row * depth;
+      int32_t* rule = ranges.data() + row * ops::TimestampRules::rule_size;
+      rule[6] = row != 0 && row != 10;
+      for (dim_t i = 0; i < depth; ++i)
+        x[i] = i < timestamp_begin ? 0.f : -0.5f;
+      if (row == 1)
+        std::fill(x + timestamp_begin, x + timestamp_end + 1, -1000.f);
+      if (row == 3 || row == 8) {
+        rule[0] = timestamp_begin + (row == 8 ? 1 : 0);
+        rule[1] = timestamp_end + 1;
+        x[timestamp_begin] = 0.f;  // Row 8 is an exact strict-comparison tie.
+      }
+      if (row == 4) {
+        x[4] = 30.f;
+        rule[0] = 4;
+        rule[1] = 5;
+      }
+      if (row == 5)
+        std::fill(x, x + depth, -inf);
+      if (row == 6 || row == 7)
+        for (dim_t i = 0; i < depth; ++i)
+          x[i] += row == 6 ? 1000.f : -1000.f;
+      // Values beyond timestamp_end must not contribute to either reduction.
+      x[depth - 2] = x[depth - 1] = 30000.f;
+      if (row == 0 || row == 9 || row == 10) {
+        rule[0] = 0;
+        rule[1] = 2;
+        rule[2] = 1;
+        rule[3] = 3;  // Overlapping ranges.
+        rule[4] = depth;
+        rule[5] = depth - 1;  // Reversed range is empty.
+      }
+    }
+    const StorageView rounded = StorageView({rows, depth}, data).to(dtype).to_float32();
+    const StorageView host_rules({rows, ops::TimestampRules::rule_size}, ranges);
+    for (float mask : {-inf, std::numeric_limits<float>::lowest(), -10000.f}) {
+      SCOPED_TRACE(::testing::Message() << depth << " mask=" << mask);
+      const float rounded_mask = StorageView(mask).to(dtype).to_float32().as_scalar<float>();
+      StorageView expected(rounded);
+      ops::TimestampRules(timestamp_begin, timestamp_end, rounded_mask)(expected, host_rules);
+      for (int repeat = 0; repeat < 3; ++repeat) {
+        StorageView actual = rounded.to(dtype).to(device);
+        ops::TimestampRules(timestamp_begin, timestamp_end, mask)(actual, host_rules.to(device));
+        expect_storage_eq(actual.to_float32(), expected);
+      }
+    }
+  }
 }
 
 TEST_P(OpDeviceFPTest, SoftMax) {
