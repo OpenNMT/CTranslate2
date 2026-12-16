@@ -81,6 +81,13 @@ struct SoftmaxArgs {
   uint log_output;
 };
 
+struct TimestampRulesArgs {
+  ulong depth;
+  ulong timestamp_begin;
+  ulong timestamp_end;
+  float mask_value;
+};
+
 struct MergedMaskArgs {
   ulong rows;
   ulong self_size;
@@ -2484,6 +2491,78 @@ SOFTMAX_KERNEL(softmax_f32, float, load_value<float>, store_value<float>)
 SOFTMAX_KERNEL(softmax_f16, half, load_value<half>, store_value<half>)
 SOFTMAX_KERNEL(softmax_bf16, ushort, load_value_bf16, store_value_bf16)
 
+// One threadgroup owns a row. Mask before reducing, and only revisit the
+// timestamp range for the stable FP32 logsumexp (no vocabulary-sized scratch).
+#define TIMESTAMP_RULES_KERNEL(NAME, TYPE, LOAD, STORE)                              \
+kernel void NAME(device TYPE* logits [[buffer(0)]],                                \
+                 device const int* rules [[buffer(1)]],                            \
+                 constant TimestampRulesArgs& args [[buffer(2)]],                  \
+                 threadgroup float* scratch [[threadgroup(0)]],                    \
+                 uint row [[threadgroup_position_in_grid]],                        \
+                 uint tid [[thread_index_in_threadgroup]],                         \
+                 uint nt [[threads_per_threadgroup]],                              \
+                 uint lane [[thread_index_in_simdgroup]],                          \
+                 uint simd_id [[simdgroup_index_in_threadgroup]],                   \
+                 uint simd_groups [[simdgroups_per_threadgroup]]) {                \
+  const ulong offset = ulong(row) * args.depth;                                     \
+  rules += ulong(row) * 7;                                                         \
+  const bool check = rules[6] != 0;                                                \
+  float max_text = -INFINITY, max_timestamp = -INFINITY;                            \
+  for (ulong i = tid; i < args.depth; i += nt) {                                   \
+    bool masked = false;                                                          \
+    for (uint r = 0; r < 3; ++r)                                                  \
+      masked |= long(i) >= rules[2 * r] && long(i) < rules[2 * r + 1];             \
+    if (masked) STORE(logits, offset + i, args.mask_value);                        \
+    if (check) {                                                                  \
+      const float value = LOAD(logits, offset + i);                               \
+      if (i < args.timestamp_begin) max_text = max(max_text, value);              \
+      else if (i <= args.timestamp_end)                                          \
+        max_timestamp = max(max_timestamp, value);                               \
+    }                                                                             \
+  }                                                                               \
+  if (!check) return;                                                             \
+  const float text_partial = simd_max(max_text);                                  \
+  const float timestamp_partial = simd_max(max_timestamp);                        \
+  if (lane == 0) {                                                                \
+    scratch[simd_id] = text_partial;                                              \
+    scratch[simd_groups + simd_id] = timestamp_partial;                           \
+  }                                                                               \
+  threadgroup_barrier(mem_flags::mem_threadgroup | mem_flags::mem_device);         \
+  if (simd_id == 0) {                                                             \
+    const float text = simd_max(lane < simd_groups ? scratch[lane] : -INFINITY);   \
+    const float timestamp = simd_max(                                             \
+      lane < simd_groups ? scratch[simd_groups + lane] : -INFINITY);               \
+    if (lane == 0) {                                                              \
+      scratch[2 * simd_groups] = text;                                            \
+      scratch[2 * simd_groups + 1] = timestamp;                                   \
+    }                                                                             \
+  }                                                                               \
+  threadgroup_barrier(mem_flags::mem_threadgroup);                                 \
+  max_timestamp = scratch[2 * simd_groups + 1];                                    \
+  float sum = 0;                                                                   \
+  if (isfinite(max_timestamp))                                                    \
+    for (ulong i = args.timestamp_begin + tid; i <= args.timestamp_end; i += nt)   \
+      sum += exp(LOAD(logits, offset + i) - max_timestamp);                        \
+  const float sum_partial = simd_sum(sum);                                         \
+  if (lane == 0) scratch[simd_id] = sum_partial;                                   \
+  threadgroup_barrier(mem_flags::mem_threadgroup);                                 \
+  if (simd_id == 0) {                                                             \
+    const float total = simd_sum(lane < simd_groups ? scratch[lane] : 0.f);        \
+    const float log_mass = isfinite(max_timestamp)                                \
+      ? max_timestamp + log(total) : max_timestamp;                               \
+    if (lane == 0)                                                                \
+      scratch[2 * simd_groups + 2] = log_mass > scratch[2 * simd_groups];           \
+  }                                                                               \
+  threadgroup_barrier(mem_flags::mem_threadgroup);                                 \
+  if (scratch[2 * simd_groups + 2])                                                \
+    for (ulong i = tid; i < args.timestamp_begin; i += nt)                         \
+      STORE(logits, offset + i, args.mask_value);                                 \
+}
+
+TIMESTAMP_RULES_KERNEL(timestamp_rules_f32, float, load_value<float>, store_value<float>)
+TIMESTAMP_RULES_KERNEL(timestamp_rules_f16, half, load_value<half>, store_value<half>)
+TIMESTAMP_RULES_KERNEL(timestamp_rules_bf16, ushort, load_value_bf16, store_value_bf16)
+
 // Fuses the two decoder attention GEMMs and the intervening softmax. The
 // input layout is [matrix_batch, query/key_length, depth], where
 // matrix_batch is the product of the model batch and attention heads. One
@@ -2926,6 +3005,13 @@ IM2COL_KERNEL(im2col_conv1d_bf16, ushort)
         uint64_t depth;
         uint32_t has_lengths;
         uint32_t log_output;
+      };
+
+      struct TimestampRulesArgs {
+        uint64_t depth;
+        uint64_t timestamp_begin;
+        uint64_t timestamp_end;
+        float mask_value;
       };
 
       struct MergedMaskArgs {
@@ -5766,6 +5852,19 @@ IM2COL_KERNEL(im2col_conv1d_bf16, ushort)
                                  static_cast<uint64_t>(perm[2]),
                                  static_cast<uint64_t>(perm[3])};
       run_1d(kernel_name("transpose_4d", dtype), size, {{a, bytes}, {b, bytes}}, &args, sizeof(args), 2);
+    }
+
+    void timestamp_rules(DataType dtype, void* logits, const int32_t* rules,
+                          dim_t batch_size, dim_t vocabulary_size,
+                          dim_t timestamp_begin, dim_t timestamp_end, float mask_value) {
+      StreamGuard stream_guard;
+      const TimestampRulesArgs args{static_cast<uint64_t>(vocabulary_size),
+                                    static_cast<uint64_t>(timestamp_begin),
+                                    static_cast<uint64_t>(timestamp_end), mask_value};
+      run_rows(kernel_name("timestamp_rules", dtype), batch_size, 256,
+               {{logits, static_cast<size_t>(batch_size * vocabulary_size) * dtype_size(dtype)},
+                {rules, static_cast<size_t>(batch_size * 7) * sizeof(int32_t)}},
+               &args, sizeof(args), 2);
     }
 
     void softmax(DataType dtype,
