@@ -327,6 +327,47 @@ INSTANTIATE_TEST_SUITE_P(CUDA, LayerDeviceFPTest,
                                            FloatType{Device::CUDA, DataType::FLOAT16, 1e-2},
                                            FloatType{Device::CUDA, DataType::BFLOAT16, 1e-2}),
                          fp_test_name);
+
+class T5GemmaPrecisionModel : public models::Model {
+public:
+  T5GemmaPrecisionModel(DataType saved_dtype, bool merged) {
+    register_variable("decoder/layer_0/self_attention/merged_encoder_attention",
+                      StorageView(int8_t(merged)));
+    register_variable("embeddings/weight", StorageView({4, 4}, 2.f).to(saved_dtype));
+    register_variable("dense/weight", StorageView({4, 4}, .5f).to(saved_dtype));
+    register_variable("norm/gamma", StorageView({4}, 1.5f).to(saved_dtype));
+    set_compute_type(ComputeType::FLOAT16, Device::CUDA, 0);
+    set_device(Device::CUDA);
+  }
+
+protected:
+  std::unique_ptr<Model> clone() const override { return nullptr; }
+};
+
+TEST(CUDALayerTest, T5Gemma2HalfWeightsAndFloatActivations) {
+  if (!mayiuse_float16(Device::CUDA))
+    GTEST_SKIP() << "FP16 compute is unavailable";
+  for (auto saved_dtype : {DataType::FLOAT16, DataType::FLOAT32}) {
+    for (bool merged : {false, true}) {
+      T5GemmaPrecisionModel model(saved_dtype, merged);
+      const auto dtype = merged ? DataType::FLOAT32 : DataType::FLOAT16;
+      EXPECT_EQ(model.effective_compute_type(), merged ? ComputeType::FLOAT32 : ComputeType::FLOAT16);
+      EXPECT_EQ(model.get_variable("norm/gamma").dtype(), dtype);
+      EXPECT_EQ(model.get_variable("embeddings/weight").dtype(), DataType::FLOAT16);
+      EXPECT_EQ(model.get_variable("dense/weight").dtype(), DataType::FLOAT16);
+
+      layers::Embeddings embeddings(model, "embeddings");
+      layers::Dense dense(model, "dense");
+      StorageView ids({1, 2}, std::vector<int32_t>{0, 2}, Device::CUDA);
+      StorageView input(dtype, Device::CUDA), output(dtype, Device::CUDA);
+      embeddings(ids, input);
+      dense(input, output);
+      EXPECT_EQ(input.dtype(), dtype);
+      EXPECT_EQ(output.dtype(), dtype);
+      expect_storage_eq(output.to_float32(), StorageView({1, 2, 4}, 4.f));
+    }
+  }
+}
 #endif
 #ifdef CT2_WITH_MPS
 class QuantizedDenseModel : public models::Model {

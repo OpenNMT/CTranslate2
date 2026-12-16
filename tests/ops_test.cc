@@ -601,6 +601,37 @@ static const StorageView gemm_y({4, 2}, std::vector<float>{
     0.399763, 0.328475, 0.448811, 0.777195,
     -0.327203, 0.279757, -0.434141, -0.743254});
 
+#ifdef CT2_WITH_CUDA
+TEST(CUDAOpTest, HalfWeightGemmLargeBatch) {
+  constexpr dim_t rows = 65535 * 8 + 1;
+  StorageView input({rows, 1}, 70000.f, Device::CUDA);
+  StorageView weight({1, 1}, std::vector<float16_t>{float16_t(2)}, Device::CUDA);
+  StorageView output(DataType::FLOAT32, Device::CUDA);
+  ops::Gemm(1, 0, false, true)(input, weight, output);
+  expect_storage_eq(output, StorageView({rows, 1}, 140000.f));
+}
+
+TEST(CUDAOpTest, HalfWeightGemm) {
+  const ops::ActivationType relu = ops::ActivationType::ReLU;
+  const ops::Gemm gemm(1, 0, false, true, false, false, &relu);
+  for (dim_t rows : {1, 7, 8, 9}) {
+    StorageView input({rows, 65}, 1.0001f);
+    StorageView weight = StorageView({5, 65}, .5f).to_float16();
+    StorageView bias({5}, std::vector<float>{1, -40, 0, 2, 3});
+    StorageView residual({rows, 5}, .125f);
+    StorageView expected;
+    gemm(input, weight.to_float32(), expected, nullptr, &bias, &residual);
+
+    auto output = input.to(Device::CUDA);
+    auto w = weight.to(Device::CUDA);
+    auto b = bias.to_float16().to(Device::CUDA);
+    auto r = residual.to(Device::CUDA);
+    gemm(output, w, output, nullptr, &b, &r);
+    expect_storage_eq(output, expected, 1e-5f);
+  }
+}
+#endif
+
 TEST_P(OpDeviceFPTest, Gemm) {
   const Device device = GetParam().device;
   const DataType dtype = GetParam().dtype;

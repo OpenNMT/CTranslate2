@@ -49,6 +49,7 @@ namespace ctranslate2 {
     Embeddings::Embeddings(const models::Model& model, const std::string& scope)
       : _embeddings(model.get_variable(scope + "/weight"))
       , _output_type(get_default_float_type(model.effective_compute_type()))
+      , _promote_to_float32(model.use_float32_activations_with_half_weights())
       , _qscale(model.get_variable_if_exists(scope + "/weight_scale"))
     {
     }
@@ -75,6 +76,10 @@ namespace ctranslate2 {
           _gather_op(*_qscale, ids, scale);
           ops::Dequantize()(gathered, scale, output);
         }
+      } else if (_promote_to_float32) {
+        StorageView gathered(_embeddings.dtype(), output.device());
+        _gather_op(_embeddings, ids, gathered);
+        output = gathered.to(_output_type);
       } else {
         _gather_op(_embeddings, ids, output);
       }

@@ -53,16 +53,6 @@ namespace ctranslate2 {
     }
 
     template<>
-    bool Gemm::try_compute_with_epilogue<Device::CUDA>(const StorageView&,
-                                                        const StorageView&,
-                                                        StorageView&,
-                                                        const StorageView*,
-                                                        const StorageView*,
-                                                        const StorageView*) const {
-      return false;
-    }
-
-    template<>
     bool Gemm::try_weight_only_int8<Device::CPU>(const StorageView&,
                                                   const StorageView&,
                                                   const StorageView&,
