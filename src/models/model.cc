@@ -621,9 +621,9 @@ namespace ctranslate2 {
         spec_revision = 1;
       }
 
-#ifdef CT2_WITH_AITER_FLASH_ATTN
+#ifdef CT2_WITH_FLYDSL_FLASH_ATTN
       if (use_flash_attention && spec != "WhisperSpec")
-        throw std::invalid_argument("AITER FlashAttention is supported only for the Whisper encoder");
+        throw std::invalid_argument("FlyDSL attention is supported only for the Whisper encoder");
 #endif
       auto model = create_model(spec);
       model->_binary_version = binary_version;
@@ -886,7 +886,7 @@ namespace ctranslate2 {
 
       bool supports_flash_attention = false;
       if (use_flash_attention && device == Device::CUDA) {
-#ifdef CT2_WITH_AITER_FLASH_ATTN
+#ifdef CT2_WITH_FLYDSL_FLASH_ATTN
         supports_flash_attention = true;
 #elif !defined(CT2_USE_HIP)
         int device_id = ctranslate2::get_device_index(ctranslate2::Device::CUDA);
@@ -895,8 +895,8 @@ namespace ctranslate2 {
 #endif
       }
       if (use_flash_attention && !supports_flash_attention) {
-#ifdef CT2_WITH_AITER_FLASH_ATTN
-        throw std::invalid_argument("AITER FlashAttention is available only on the ROCm device backend");
+#ifdef CT2_WITH_FLYDSL_FLASH_ATTN
+        throw std::invalid_argument("FlyDSL attention is available only on the ROCm device backend");
 #elif defined(CT2_USE_HIP)
         throw std::invalid_argument("FlashAttention not supported on ROCm.");
 #else

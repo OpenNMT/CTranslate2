@@ -63,7 +63,7 @@ namespace ctranslate2 {
 
 
     WhisperDecoder::WhisperDecoder(const models::Model& model, const std::string& scope)
-#ifdef CT2_WITH_AITER_FLASH_ATTN
+#ifdef CT2_WITH_FLYDSL_FLASH_ATTN
       : TransformerDecoder(model, scope, /*use_flash_attention=*/false)
 #else
       : TransformerDecoder(model, scope)
