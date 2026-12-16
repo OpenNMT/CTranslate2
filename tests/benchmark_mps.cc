@@ -2,6 +2,7 @@
 #include <cstdlib>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -128,6 +129,27 @@ void benchmark_topk() {
                samples);
 }
 
+void benchmark_timestamp_rules() {
+  const size_t samples = samples_from_env(100);
+  constexpr dim_t vocabulary_size = 51865, timestamp_begin = 50364;
+  for (const dim_t rows : {1, 5, 8, 40}) {
+    StorageView input({rows, vocabulary_size}, float16_t(0.f), Device::MPS);
+    StorageView logits(DataType::FLOAT16, Device::MPS);
+    std::vector<int32_t> ranges(rows * ops::TimestampRules::rule_size, 0);
+    for (dim_t row = 0; row < rows; ++row) {
+      ranges[row * ops::TimestampRules::rule_size] = timestamp_begin - 1;
+      ranges[row * ops::TimestampRules::rule_size + 1] = timestamp_begin;
+      ranges[row * ops::TimestampRules::rule_size + 6] = 1;
+    }
+    const StorageView rules({rows, ops::TimestampRules::rule_size}, ranges, Device::MPS);
+    const ops::TimestampRules op(timestamp_begin, vocabulary_size - 1,
+                                std::numeric_limits<float>::lowest());
+    print_result("fp16_timestamp_rules_" + std::to_string(rows),
+                 benchmark([&]() { logits.copy_from(input); op(logits, rules); }, samples),
+                 samples);
+  }
+}
+
 void benchmark_beam_topk() {
   const size_t samples = samples_from_env(50);
   constexpr dim_t batch_size = 32;
@@ -199,6 +221,8 @@ int main(int argc, char* argv[]) {
     benchmark_marian_batch_gemms();
   if (requested == "all" || requested == "topk")
     benchmark_topk();
+  if (requested == "all" || requested == "timestamps")
+    benchmark_timestamp_rules();
   if (requested == "all" || requested == "beam") {
     benchmark_batched_vocab_gemm();
     benchmark_beam_logsoftmax();
