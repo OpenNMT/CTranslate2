@@ -4691,6 +4691,9 @@ class T5GemmaLoader(ModelLoader):
                 qkv_split_layers[2], layer.self_attn.v_proj, quant_type=quant_type
             )
             utils.fuse_linear(layer_spec.self_attention.linear[0], qkv_split_layers)
+            softcap = getattr(encoder_config, "attn_logit_softcapping", None)
+            if softcap:
+                layer_spec.self_attention.attn_logit_softcapping = np.float32(softcap)
             self.set_linear(
                 layer_spec.self_attention.linear[1],
                 layer.self_attn.o_proj,
@@ -4753,6 +4756,9 @@ class T5GemmaLoader(ModelLoader):
                 qkv_split_layers[2], layer.self_attn.v_proj, quant_type=quant_type
             )
             utils.fuse_linear(layer_spec.self_attention.linear[0], qkv_split_layers)
+            softcap = getattr(decoder_config, "attn_logit_softcapping", None)
+            if softcap:
+                layer_spec.self_attention.attn_logit_softcapping = np.float32(softcap)
             self.set_linear(
                 layer_spec.self_attention.linear[1],
                 layer.self_attn.o_proj,
@@ -4769,6 +4775,10 @@ class T5GemmaLoader(ModelLoader):
                 layer_spec.external_post_encoder_attention_layer_norm,
                 layer.post_cross_attn_layernorm,
             )
+
+            softcap = getattr(decoder_config, "attn_logit_softcapping", None)
+            if softcap:
+                layer_spec.attention.attn_logit_softcapping = np.float32(softcap)
 
             # Cross-attention Q projection
             self.set_linear(

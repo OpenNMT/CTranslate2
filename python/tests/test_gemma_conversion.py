@@ -471,3 +471,41 @@ def test_gemma_scores_and_cached_decode_match_transformers(
         rtol=0,
         atol=tolerance,
     )
+
+
+def test_t5gemma_exports_attention_softcap():
+    torch = pytest.importorskip("torch")
+    transformers = pytest.importorskip("transformers", minversion="4.57")
+    if not hasattr(transformers, "T5GemmaModuleConfig"):
+        pytest.skip("T5Gemma is not available in this Transformers version")
+    from ctranslate2.converters.transformers import T5GemmaLoader
+
+    module = dict(
+        vocab_size=64,
+        hidden_size=32,
+        intermediate_size=64,
+        num_hidden_layers=2,
+        num_attention_heads=4,
+        num_key_value_heads=2,
+        head_dim=8,
+        sliding_window=32,
+        layer_types=["full_attention"] * 2,
+        attn_logit_softcapping=7.0,
+        max_position_embeddings=128,
+    )
+    config = transformers.T5GemmaConfig(
+        encoder=transformers.T5GemmaModuleConfig(**module),
+        decoder=transformers.T5GemmaModuleConfig(
+            cross_attention_hidden_size=32, **module
+        ),
+    )
+    torch.manual_seed(0)
+    model = transformers.T5GemmaForConditionalGeneration(config).eval()
+
+    spec = T5GemmaLoader().get_model_spec(model)
+    layers = list(spec.encoder.layer) + list(spec.decoder.layer)
+    assert len(layers) == 4
+    for layer in layers:
+        assert layer.self_attention.attn_logit_softcapping == pytest.approx(7.0)
+    for layer in spec.decoder.layer:
+        assert layer.attention.attn_logit_softcapping == pytest.approx(7.0)
