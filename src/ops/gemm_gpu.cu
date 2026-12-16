@@ -1,7 +1,6 @@
-#include "ctranslate2/ops/gemm.h"
+#include "gemm_gpu.h"
 
 #include "cuda/helpers.h"
-#include "storage_view_overlap.h"
 
 namespace ctranslate2 {
   namespace ops {
@@ -11,6 +10,8 @@ namespace ctranslate2 {
     template <int Rows>
     __global__ void half_weight_gemm(const float* input,
                                      const __half* weight,
+                                     const __half* bias,
+                                     const float* residual,
                                      float* output,
                                      dim_t m,
                                      dim_t n,
@@ -41,9 +42,39 @@ namespace ctranslate2 {
           sums[j] += __shfl_down_sync(0xffffffffu, sums[j], offset);
 #endif
         }
-        if (lane == 0)
-          output[(row + j) * n + col] = sums[j];
+        if (lane == 0) {
+          const dim_t index = (row + j) * n + col;
+          float value = sums[j];
+          if (bias)
+            value += __half2float(bias[col]);
+          if (residual)
+            value += residual[index];
+          output[index] = value;
+        }
       }
+    }
+
+    static void dense_f16_fp32(const float* input, const float16_t* weight,
+                               const float16_t* bias, const float* residual, float* output,
+                               dim_t m, dim_t n, dim_t k) {
+      const auto stream = cuda::get_cuda_stream();
+      const auto* w = cuda::device_cast(weight);
+      const auto* b = cuda::device_cast(bias);
+      if (m == 1)
+        half_weight_gemm<1><<<(n + 3) / 4, 128, 0, stream>>>(
+          input, w, b, residual, output, m, n, k);
+      else {
+        // The second grid dimension is limited to 65535 blocks.
+        constexpr dim_t max_rows = 8 * 65535;
+        for (dim_t row = 0; row < m; row += max_rows) {
+          const dim_t rows = std::min(m - row, max_rows);
+          const dim3 grid((n + 3) / 4, (rows + 7) / 8);
+          half_weight_gemm<8><<<grid, 128, 0, stream>>>(
+            input + row * k, w, b, residual ? residual + row * n : nullptr,
+            output + row * n, rows, n, k);
+        }
+      }
+      CUDA_CHECK(cudaGetLastError());
     }
 
     template<>
@@ -54,53 +85,8 @@ namespace ctranslate2 {
       const StorageView* a_shift_compensation,
       const StorageView* bias,
       const StorageView* residual) const {
-      if (a.dtype() != DataType::FLOAT32 || b.dtype() != DataType::FLOAT16
-          || _trans_a || !_trans_b || _alpha != 1 || _beta != 0
-          || _a_is_packed || _b_is_packed || a_shift_compensation)
-        return false;
-
-      const dim_t k = a.dim(-1);
-      if (b.rank() != 2 || b.dim(1) != k || k == 0)
-        throw std::invalid_argument("Gemm: incompatible half weight dimensions");
-      const dim_t m = a.size() / k;
-      const dim_t n = b.dim(0);
-      Shape shape(a.shape());
-      shape.back() = n;
-      // In-place projections must finish reading all inputs before replacing c.
-      const bool in_place = input_aliases_output(a, c) || input_aliases_output(b, c)
-        || (bias && input_aliases_output(*bias, c))
-        || (residual && input_aliases_output(*residual, c));
-      StorageView temporary(DataType::FLOAT32, Device::CUDA);
-      StorageView& result = in_place ? temporary : c;
-      result.resize(std::move(shape));
-      if (m && n) {
-        const auto stream = cuda::get_cuda_stream();
-        const auto* weight = cuda::device_cast(b.data<float16_t>());
-        if (m == 1)
-          half_weight_gemm<1><<<(n + 3) / 4, 128, 0, stream>>>(
-            a.data<float>(), weight, result.data<float>(), m, n, k);
-        else {
-          // The second grid dimension is limited to 65535 blocks.
-          constexpr dim_t max_rows = 8 * 65535;
-          for (dim_t row = 0; row < m; row += max_rows) {
-            const dim_t rows = std::min(m - row, max_rows);
-            const dim3 grid((n + 3) / 4, (rows + 7) / 8);
-            half_weight_gemm<8><<<grid, 128, 0, stream>>>(
-              a.data<float>() + row * k, weight, result.data<float>() + row * n, rows, n, k);
-          }
-        }
-        CUDA_CHECK(cudaGetLastError());
-      }
-
-      StorageView float_bias;
-      if (bias && bias->dtype() == DataType::FLOAT16) {
-        float_bias = bias->to_float32();
-        bias = &float_bias;
-      }
-      apply_bias_and_activation(result, bias, _activation_type, residual);
-      if (in_place)
-        c = std::move(temporary);
-      return true;
+      return try_half_weight_gemm(a, b, c, a_shift_compensation, bias, residual,
+                                  dense_f16_fp32);
     }
 
   }

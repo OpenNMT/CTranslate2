@@ -1,4 +1,4 @@
-"""Merged-attention mask and precision regressions."""
+"""T5Gemma2 merged-attention masking and precision regressions."""
 
 import copy
 
@@ -14,6 +14,23 @@ def _host(value):
     return np.array(value, copy=True)
 
 
+def _save_model(source, path, saved_dtype="float32"):
+    from ctranslate2.converters.transformers import T5Gemma2Loader
+
+    spec = T5Gemma2Loader().get_model_spec(copy.deepcopy(source))
+    vocab = [f"t{i}" for i in range(64)]
+    spec.register_source_vocabulary(vocab)
+    spec.register_target_vocabulary(vocab)
+    spec.config.bos_token = "t2"
+    spec.config.eos_token = "t1"
+    spec.config.unk_token = "t3"
+    spec.config.decoder_start_token = "t2"
+    spec.config.layer_norm_epsilon = 1e-6
+    spec.validate()
+    spec.optimize(quantization=saved_dtype)
+    spec.save(path)
+
+
 @pytest.fixture(
     scope="module",
     params=[(1, False), (4, False), (1, True)],
@@ -22,7 +39,6 @@ def _host(value):
 def merged_model(request, tmp_path_factory):
     torch = pytest.importorskip("torch")
     tf = pytest.importorskip("transformers", minversion="5.9")
-
     torch.set_num_threads(2)
     torch.manual_seed(42)
     kv_heads, window = request.param
@@ -79,38 +95,112 @@ def merged_model(request, tmp_path_factory):
     with torch.no_grad():
         head = getattr(source.lm_head, "out_proj", source.lm_head)
         head.weight = torch.nn.Parameter(head.weight.detach().clone() * 2)
-    # Give the fixture a plain, untied head so it does not depend on the
-    # separate converter fix for wrapped output projections.
+    # A plain head makes this precision fixture independent of the converter
+    # follow-up that unwraps output projections.
     source.lm_head = head
     path = tmp_path_factory.mktemp("merged_attention")
-    _save_model(source, path, "float32")
+    _save_model(source, path)
     return source, path
 
 
-def _save_model(source, path, saved_dtype):
-    from ctranslate2.converters.transformers import T5Gemma2Loader
-
-    spec = T5Gemma2Loader().get_model_spec(copy.deepcopy(source))
-    vocab = [f"t{i}" for i in range(64)]
-    spec.register_source_vocabulary(vocab)
-    spec.register_target_vocabulary(vocab)
-    spec.config.bos_token = "t2"
-    spec.config.eos_token = "t1"
-    spec.config.unk_token = "t3"
-    spec.config.decoder_start_token = "t2"
-    spec.config.layer_norm_epsilon = 1e-6
-    spec.validate()
-    spec.optimize(quantization=saved_dtype)
-    spec.save(path)
+_fp16_gpus = [
+    device
+    for device in test_utils.available_devices
+    if device != "cpu" and "float16" in ctranslate2.get_supported_compute_types(device)
+]
+_devices = [(device, "float32") for device in test_utils.available_devices]
+_devices.extend((device, "float16") for device in _fp16_gpus)
 
 
-_devices = [("cpu", "float32")]
-if test_utils.has_mps():
-    _devices.append(("mps", "float32"))
-if ctranslate2.get_cuda_device_count():
-    _devices.append(("cuda", "float32"))
-    if "float16" in ctranslate2.get_supported_compute_types("cuda"):
-        _devices.append(("cuda", "float16"))
+def _translator(path, device, compute_type):
+    translator = ctranslate2.Translator(
+        str(path),
+        device=device,
+        compute_type=compute_type,
+        intra_threads=2,
+        inter_threads=1,
+    )
+    assert translator.compute_type == "float32"
+    return translator
+
+
+def _translate_with_prefix(translator, inputs):
+    logits = []
+
+    def capture(step):
+        # Only the first callback per step owns the active batch logits.
+        if step.logits is not None and step.logits.shape:
+            logits.append(_host(step.logits))
+        return False
+
+    result = translator.translate_batch(
+        inputs,
+        target_prefix=[["t10", "t11"]] * len(inputs),
+        beam_size=1,
+        max_decoding_length=3,
+        min_decoding_length=3,
+        end_token=[],
+        return_logits_vocab=True,
+        callback=capture,
+    )
+    return [row.hypotheses for row in result], np.stack(logits)
+
+
+@pytest.mark.parametrize("gpu", _fp16_gpus)
+@pytest.mark.parametrize("saved_dtype", ["float32", "float16"])
+def test_t5gemma2_float16_large_residuals(merged_model, tmp_path, saved_dtype, gpu):
+    import torch
+
+    source = copy.deepcopy(merged_model[0])
+    # Two aligned finite branches exceed FP16's range in the residual sum,
+    # while normalized attention/MLP inputs remain small and representable.
+    with torch.no_grad():
+        for side in (source.model.encoder.text_model, source.model.decoder):
+            for layer in side.layers:
+                layer.post_self_attn_layernorm.weight.fill_(-1)
+                layer.post_feedforward_layernorm.weight.fill_(60000)
+                layer.mlp.gate_proj.weight.fill_(0.02)
+                layer.mlp.up_proj.weight.fill_(0.02)
+                layer.mlp.down_proj.weight.fill_(0.02)
+    maximum = []
+    handle = source.model.encoder.text_model.norm.register_forward_pre_hook(
+        lambda module, args: maximum.append(float(args[0].abs().max()))
+    )
+    ids = [4, 5, 6, 7, 8]
+    with torch.inference_mode():
+        expected = (
+            source(
+                input_ids=torch.tensor([ids]),
+                decoder_input_ids=torch.tensor([[2, 10, 11]]),
+            )
+            .logits[0]
+            .numpy()
+        )
+    handle.remove()
+    assert maximum[0] > 65504
+    assert np.isfinite(expected).all()
+
+    _save_model(source, tmp_path, saved_dtype)
+    translator = _translator(tmp_path, gpu, "float16")
+    for _ in range(2):
+        _, logits = _translate_with_prefix(translator, [[f"t{i}" for i in ids]])
+        actual = logits.reshape(len(logits), -1)
+        assert np.isfinite(actual).all()
+        np.testing.assert_allclose(actual, expected, atol=0.003, rtol=0)
+
+
+@pytest.mark.parametrize("gpu", _fp16_gpus)
+def test_t5gemma2_float16_padded_sources(merged_model, gpu):
+    inputs = [["t4", "t5", "t6"], [f"t{i}" for i in range(7, 14)], ["t14", "t15"]]
+    _, path = merged_model
+    expected, reference = _translate_with_prefix(
+        _translator(path, "cpu", "float32"), inputs
+    )
+    actual, logits = _translate_with_prefix(_translator(path, gpu, "float16"), inputs)
+    assert reference.shape == logits.shape == (3, 3, 64)
+    assert np.isfinite(logits).all()
+    np.testing.assert_allclose(logits, reference, atol=0.003, rtol=0)
+    assert actual == expected
 
 
 @pytest.mark.parametrize("beam", [1, 2, 4])
@@ -121,13 +211,7 @@ def test_merged_attention_padded_batch_beams_and_source(
     import torch
 
     source, path = merged_model
-    translator = ctranslate2.Translator(
-        str(path),
-        device=device,
-        compute_type=compute_type,
-        intra_threads=2,
-        inter_threads=1,
-    )
+    translator = _translator(path, device, compute_type)
     ids = [[4, 5, 6], [7, 8, 9, 10, 11, 12, 13], [14, 15, 16, 17, 18]]
     inputs = [[f"t{i}" for i in row] for row in ids]
     options = dict(
@@ -171,13 +255,7 @@ def test_merged_attention_causal_prefix_scoring(merged_model, device, compute_ty
     import torch
 
     source, path = merged_model
-    translator = ctranslate2.Translator(
-        str(path),
-        device=device,
-        compute_type=compute_type,
-        intra_threads=2,
-        inter_threads=1,
-    )
+    translator = _translator(path, device, compute_type)
     source_ids = [[4, 5, 6], [7, 8, 9, 10, 11, 12, 13]]
     inputs = [[f"t{i}" for i in row] for row in source_ids]
     targets = [["t10", "t11", "t12", "t13", "t14"], ["t20", "t21"]]
@@ -193,56 +271,3 @@ def test_merged_attention_causal_prefix_scoring(merged_model, device, compute_ty
                 torch.arange(len(expected_ids)), expected_ids
             ].numpy()
         np.testing.assert_allclose(result.log_probs, expected, atol=0.01, rtol=0)
-
-
-@pytest.mark.skipif(("cuda", "float16") not in _devices, reason="Requires GPU FP16")
-@pytest.mark.parametrize("saved_dtype", ["float32", "float16"])
-def test_t5gemma2_float16_large_residuals(merged_model, tmp_path, saved_dtype):
-    import torch
-
-    source = copy.deepcopy(merged_model[0])
-    # Two aligned finite branches exceed FP16's range in the residual sum,
-    # while normalized attention/MLP inputs remain small and representable.
-    with torch.no_grad():
-        for side in (source.model.encoder.text_model, source.model.decoder):
-            for layer in side.layers:
-                layer.post_self_attn_layernorm.weight.fill_(-1)
-                layer.post_feedforward_layernorm.weight.fill_(60000)
-                layer.mlp.gate_proj.weight.fill_(0.02)
-                layer.mlp.up_proj.weight.fill_(0.02)
-                layer.mlp.down_proj.weight.fill_(0.02)
-    maximum = []
-    handle = source.model.encoder.text_model.norm.register_forward_pre_hook(
-        lambda module, args: maximum.append(float(args[0].abs().max()))
-    )
-    ids = [4, 5, 6, 7, 8]
-    with torch.inference_mode():
-        expected = (
-            source(
-                input_ids=torch.tensor([ids]),
-                decoder_input_ids=torch.tensor([[2, 10, 11]]),
-            )
-            .logits[0]
-            .numpy()
-        )
-    handle.remove()
-    assert maximum[0] > 65504
-    assert np.isfinite(expected).all()
-
-    _save_model(source, tmp_path, saved_dtype)
-    translator = ctranslate2.Translator(
-        str(tmp_path), device="cuda", compute_type="float16", intra_threads=2
-    )
-    result = translator.translate_batch(
-        [[f"t{i}" for i in ids]],
-        target_prefix=[["t10", "t11"]],
-        beam_size=1,
-        max_decoding_length=3,
-        min_decoding_length=3,
-        end_token=[],
-        return_logits_vocab=True,
-    )[0]
-    actual = np.stack([_host(x).reshape(-1) for x in result.logits[0]])
-    assert np.isfinite(actual).all()
-    np.testing.assert_allclose(actual, expected, atol=0.003, rtol=0)
-    assert translator.compute_type == "float32"

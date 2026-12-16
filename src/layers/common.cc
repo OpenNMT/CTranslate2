@@ -49,7 +49,8 @@ namespace ctranslate2 {
     Embeddings::Embeddings(const models::Model& model, const std::string& scope)
       : _embeddings(model.get_variable(scope + "/weight"))
       , _output_type(get_default_float_type(model.effective_compute_type()))
-      , _promote_to_float32(model.use_float32_activations_with_half_weights())
+      , _promote_to_float32((model.device() == Device::MPS || model.device() == Device::CUDA)
+                           && model.get_flag_with_default("float32_activations", false))
       , _qscale(model.get_variable_if_exists(scope + "/weight_scale"))
     {
     }

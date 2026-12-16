@@ -80,6 +80,15 @@ namespace ctranslate2 {
                                      const StorageView* bias,
                                      const StorageView* residual) const;
 
+      template <typename Kernel>
+      bool try_half_weight_gemm(const StorageView& a,
+                                const StorageView& b,
+                                StorageView& c,
+                                const StorageView* a_shift_compensation,
+                                const StorageView* bias,
+                                const StorageView* residual,
+                                Kernel kernel) const;
+
       template <Device D>
       bool try_weight_only_int8(const StorageView& input,
                                 const StorageView& weight,
