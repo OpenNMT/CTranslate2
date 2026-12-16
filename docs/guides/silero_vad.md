@@ -4,16 +4,9 @@
 
 ## Conversion
 
-The converter reads the 16 kHz model published in the [Silero VAD repository](https://github.com/snakers4/silero-vad), either as a `.safetensors` file (requires `safetensors`) or as an `.onnx` file (requires `onnx`). The weights differ between Silero releases, so choose the file that matches the behavior you need:
+The converter reads the 16 kHz model published in the [Silero VAD repository](https://github.com/snakers4/silero-vad), either as a `.safetensors` file (requires `safetensors`) or as an `.onnx` file (requires `onnx`). The weights differ between Silero releases.
 
-| File | Weights | Used by |
-|---|---|---|
-| [`silero_vad_16k_op15.onnx` at tag `v6.2`](https://raw.githubusercontent.com/snakers4/silero-vad/v6.2/src/silero_vad/data/silero_vad_16k_op15.onnx) | v6.2 | faster-whisper (same weights as its bundled `silero_vad_v6.onnx`) |
-| [`silero_vad_16k_sequence.onnx` at tag `v6.2.2`](https://raw.githubusercontent.com/snakers4/silero-vad/v6.2.2/src/silero_vad/data/silero_vad_16k_sequence.onnx) | v6.2 | faster-whisper's `silero_vad_v6.onnx` is a re-export of this model with the same weights. Not supported by the converter: use the `op15` file above |
-| [`silero_vad_16k_op15.onnx` at tag `v6.0`](https://raw.githubusercontent.com/snakers4/silero-vad/v6.0/src/silero_vad/data/silero_vad_16k_op15.onnx) | v6.0 | Not faster-whisper: the weights are different |
-| [`silero_vad_16k.safetensors` at tag `v6.3`](https://raw.githubusercontent.com/snakers4/silero-vad/v6.3/src/silero_vad/data/silero_vad_16k.safetensors) | v6.3 (latest) | |
-
-The weights of faster-whisper's `silero_vad_v6.onnx` are identical to those of the v6.2 `op15` file and of the v6.2.2 `sequence` file (every tensor was compared); the three files are different ONNX exports of the same model. The v6.0 file has different weights, so it gives different speech probabilities and can detect much less speech on some audio, such as low-quality phone recordings.
+To match faster-whisper, use the [`silero_vad_16k_op15.onnx` file at tag `v6.2`](https://raw.githubusercontent.com/snakers4/silero-vad/v6.2/src/silero_vad/data/silero_vad_16k_op15.onnx). It has the same weights as faster-whisper's bundled `silero_vad_v6.onnx`, which is a re-export of the `silero_vad_16k_sequence.onnx` file (not supported by the converter). The [v6.3 `silero_vad_16k.safetensors`](https://raw.githubusercontent.com/snakers4/silero-vad/v6.3/src/silero_vad/data/silero_vad_16k.safetensors) is the latest release. The v6.0 weights differ and can detect much less speech on some audio, such as low-quality phone recordings.
 
 ```bash
 pip install onnx
