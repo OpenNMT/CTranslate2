@@ -365,10 +365,9 @@ jobs:
         if: runner.os == 'Linux'
         env:
           CT2_USE_MKL: 1
-        # The runner has no GPU, so skip the tests that need a CUDA device.
+        # The runner has no GPU: tests that need a device skip themselves at runtime.
         run: |
-          tests/ctranslate2_test tests/data \
-            --gtest_filter='-CUDA/*:OpTest.*CUDA*:AttentionTest.Float16ScoreAccumulation:AttentionTest.LowPrecisionAlignmentWithCachedAlibi:AttentionTest.AlignmentScorePrecision'
+          tests/ctranslate2_test tests/data
 
       - name: Test (Windows)
         if: runner.os == 'Windows'

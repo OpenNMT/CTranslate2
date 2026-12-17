@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include "ctranslate2/devices.h"
 #include "ctranslate2/storage_view.h"
 
 #include "type_dispatch.h"
@@ -75,6 +76,12 @@ constexpr Device gpu_device = Device::MPS;
 #elif defined(CT2_WITH_CUDA)
 constexpr Device gpu_device = Device::CUDA;
 #endif
+
+#define SKIP_IF_NO_DEVICE(device) \
+  do { \
+    if (!ctranslate2::get_device_count(device)) \
+      GTEST_SKIP() << "No " << ctranslate2::device_to_str(device) << " device"; \
+  } while (0)
 
 struct FloatType {
   Device device;
