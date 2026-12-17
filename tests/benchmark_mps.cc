@@ -205,6 +205,57 @@ void benchmark_concat() {
                samples);
 }
 
+void benchmark_matrix_and_indexing() {
+  const size_t samples = samples_from_env(20);
+  for (DataType dtype : {DataType::FLOAT16, DataType::FLOAT32}) {
+    const std::string prefix = dtype_name(dtype) + "_";
+    StorageView x = StorageView({65, 512}, .01f).to(dtype).to(Device::MPS);
+    StorageView w = StorageView({1025, 512}, .01f).to(dtype).to(Device::MPS);
+    StorageView y(dtype, Device::MPS);
+    print_result(prefix + "odd_gemm", benchmark([&]() {
+      ops::Gemm(1, 0, false, true)(x, w, y);
+    }, samples), samples);
+
+    x = StorageView({12, 1500, 64}, .01f).to(dtype).to(Device::MPS);
+    print_result(prefix + "whisper_qk", benchmark([&]() {
+      ops::MatMul(false, true)(x, x, y);
+    }, samples), samples);
+
+    w = x;
+    x = StorageView({12, 5, 64}, .01f).to(dtype).to(Device::MPS);
+    print_result(prefix + "whisper_qk_beam5", benchmark([&]() {
+      ops::MatMul(false, true)(x, w, y);
+    }, samples), samples);
+    x = StorageView({12, 5, 1500}, .01f).to(dtype).to(Device::MPS);
+    print_result(prefix + "whisper_pv_beam5", benchmark([&]() {
+      ops::MatMul()(x, w, y);
+    }, samples), samples);
+
+    x = StorageView({2, 256, 151}, .01f).to(dtype).to(Device::MPS);
+    w = StorageView({256, 256, 1}, .01f).to(dtype).to(Device::MPS);
+    print_result(prefix + "pointwise_conv", benchmark([&]() {
+      ops::Conv1D()(x, w, y);
+    }, samples), samples);
+
+    x = StorageView({2, 80, 3000}, .01f).to(dtype).to(Device::MPS);
+    w = StorageView({384, 80, 3}, .01f).to(dtype).to(Device::MPS);
+    print_result(prefix + "whisper_conv", benchmark([&]() {
+      ops::Conv1D(1, 1)(x, w, y);
+    }, samples), samples);
+
+    x = StorageView({2, 32, 512, 128}, .01f).to(dtype).to(Device::MPS);
+    print_result(prefix + "transpose_0213", benchmark([&]() {
+      ops::Transpose({0, 2, 1, 3})(x, y);
+    }, samples), samples);
+
+    StorageView s = StorageView({512, 128}, .1f).to(dtype).to(Device::MPS);
+    StorageView c = StorageView({512, 128}, .9f).to(dtype).to(Device::MPS);
+    print_result(prefix + "rotary", benchmark([&]() {
+      ops::Rotary(128, false)(x, s, c, y);
+    }, samples), samples);
+  }
+}
+
 }  // namespace
 
 int main(int argc, char* argv[]) {
@@ -230,5 +281,7 @@ int main(int argc, char* argv[]) {
   }
   if (requested == "all" || requested == "concat")
     benchmark_concat();
+  if (requested == "matrix-indexing")
+    benchmark_matrix_and_indexing();
   return 0;
 }
