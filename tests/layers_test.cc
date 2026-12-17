@@ -351,6 +351,7 @@ protected:
 };
 
 TEST(GPULayerTest, T5GemmaPromotesNormsAtLoadOnlyForGPUHalfCompute) {
+  SKIP_IF_NO_GPU_DEVICE();
   for (DataType saved_dtype : {DataType::FLOAT16, DataType::FLOAT32})
     for (Device device : {Device::CPU, gpu_device})
       for (bool merged : {false, true}) {
@@ -376,6 +377,7 @@ TEST(GPULayerTest, T5GemmaPromotesNormsAtLoadOnlyForGPUHalfCompute) {
 }
 
 TEST(GPULayerTest, T5GemmaPaddingRemovalRetainsMixedPrecisionResults) {
+  SKIP_IF_NO_GPU_DEVICE();
   T5GemmaPrecisionModel model(DataType::FLOAT16, gpu_device, true);
   ASSERT_TRUE(Padder::allow_padding_removal(gpu_device, model.effective_compute_type()));
   layers::Embeddings embeddings(model, "embeddings");
@@ -412,6 +414,7 @@ protected:
 };
 
 TEST(GPULayerTest, PreservedEmbeddingStorageDoesNotEnableT5GemmaPromotion) {
+  SKIP_IF_NO_GPU_DEVICE();
   for (Device device : {Device::CPU, gpu_device})
     for (DataType saved_dtype : {DataType::FLOAT16, DataType::FLOAT32})
       for (ComputeType compute_type : {ComputeType::FLOAT16, ComputeType::FLOAT32}) {

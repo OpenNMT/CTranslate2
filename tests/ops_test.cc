@@ -22,6 +22,7 @@
 
 #if defined(CT2_WITH_MPS) || defined(CT2_WITH_CUDA)
 TEST(GPUPrimitiveTest, HalfWeightGemmRetainsFloatActivationsAndResults) {
+  SKIP_IF_NO_GPU_DEVICE();
   for (dim_t rows : {1, 7, 8, 9, 33})
     for (dim_t depth : {13, 640, 2048})
       for (bool bias : {false, true})
@@ -66,6 +67,7 @@ TEST(GPUPrimitiveTest, HalfWeightGemmRetainsFloatActivationsAndResults) {
 }
 
 TEST(GPUPrimitiveTest, HalfWeightGemmFloatBiasResidualActivationAndInPlace) {
+  SKIP_IF_NO_GPU_DEVICE();
   const StorageView input({1, 3}, std::vector<float>{1.0001f, -2.f, 3.f});
   const StorageView weight = StorageView({2, 3}, std::vector<float>{1, 0, 1, 0, 1, 0}).to_float16();
   const StorageView bias({2}, std::vector<float>{.25f, -.5f});
@@ -664,6 +666,7 @@ static const StorageView gemm_y({4, 2}, std::vector<float>{
 
 #ifdef CT2_WITH_CUDA
 TEST(CUDAOpTest, HalfWeightGemmLargeBatch) {
+  SKIP_IF_NO_GPU_DEVICE();
   constexpr dim_t rows = 65535 * 8 + 1;
   StorageView input({rows, 1}, 70000.f, Device::CUDA);
   StorageView weight({1, 1}, std::vector<float16_t>{float16_t(2)}, Device::CUDA);

@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include "ctranslate2/devices.h"
 #include "ctranslate2/storage_view.h"
 
 #include "type_dispatch.h"
@@ -74,6 +75,14 @@ inline void expect_storage_eq(const StorageView& got,
 constexpr Device gpu_device = Device::MPS;
 #elif defined(CT2_WITH_CUDA)
 constexpr Device gpu_device = Device::CUDA;
+#endif
+
+#if defined(CT2_WITH_MPS) || defined(CT2_WITH_CUDA)
+#  define SKIP_IF_NO_GPU_DEVICE() \
+  do { \
+    if (!ctranslate2::get_device_count(gpu_device)) \
+      GTEST_SKIP() << "No GPU device"; \
+  } while (0)
 #endif
 
 struct FloatType {
