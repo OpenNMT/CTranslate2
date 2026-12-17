@@ -5,6 +5,9 @@
 #include <cmath>
 
 class PrimitiveTest : public ::testing::TestWithParam<Device> {
+  void SetUp() override {
+    SKIP_IF_NO_DEVICE(GetParam());
+  }
 };
 
 TEST_P(PrimitiveTest, AttentionWindowMask) {
