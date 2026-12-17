@@ -21,11 +21,12 @@ The model takes a mono 16 kHz waveform and returns one speech probability for ea
 ```python
 import ctranslate2
 import numpy as np
-from faster_whisper import decode_audio  # Any loader returning mono 16 kHz float32 works.
+import soundfile as sf  # Any loader returning mono 16 kHz float32 works.
 
 vad = ctranslate2.models.SileroVAD("silero_vad_ct2")
 
-audio = decode_audio("audio.wav", sampling_rate=16000)  # Float32 array in [-1, 1].
+audio, sampling_rate = sf.read("audio.wav", dtype="float32")  # Float32 array in [-1, 1].
+assert sampling_rate == 16000 and audio.ndim == 1, "Expected a mono 16 kHz file."
 probabilities = vad.predict(audio)  # One value per 32 ms chunk.
 
 # Group consecutive chunks into runs of speech / silence.
