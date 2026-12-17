@@ -31,7 +31,8 @@ provide throughput figures.
 
 The extension builds on the already merged MPS backend. Its existing RMSNorm,
 RoPE, stream batching and general elementwise kernels are not new features of
-this PR. The separate T5Gemma2 numerical follow-up is a dependency.
+this PR. The T5Gemma2 numerical fixes and Metal Whisper timestamp rules are now
+upstream and retained through the upstream merge.
 
 ## Model coverage
 

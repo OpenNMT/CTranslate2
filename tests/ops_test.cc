@@ -21,9 +21,9 @@
 #  include "mps/utils.h"
 #endif
 
-#ifdef CT2_WITH_MPS
-TEST(MPSPrimitiveTest, HalfWeightDenseRetainsFloatActivationsAndResults) {
-  for (dim_t rows : {1, 7, 9, 33})
+#if defined(CT2_WITH_MPS) || defined(CT2_WITH_CUDA)
+TEST(GPUPrimitiveTest, HalfWeightGemmRetainsFloatActivationsAndResults) {
+  for (dim_t rows : {1, 7, 8, 9, 33})
     for (dim_t depth : {13, 640, 2048})
       for (bool bias : {false, true})
         for (bool residual : {false, true}) {
@@ -50,22 +50,35 @@ TEST(MPSPrimitiveTest, HalfWeightDenseRetainsFloatActivationsAndResults) {
               if (residual) sum += r.data<float>()[m*columns+n];
               expected.data<float>()[m*columns+n] = sum;
             }
-          auto x = input.to(Device::MPS), w = weight.to(Device::MPS),
-            gb = b.to(Device::MPS), gr = r.to(Device::MPS);
+          auto x = input.to(gpu_device), w = weight.to(gpu_device),
+            gb = b.to(gpu_device), gr = r.to(gpu_device);
           StorageView output({rows, columns}, std::numeric_limits<float>::quiet_NaN(),
-                              Device::MPS);
-          mps::dense_f16_fp32(x.data<float>(), w.data<float16_t>(),
-                               bias ? gb.data<float16_t>() : nullptr,
-                               residual ? gr.data<float>() : nullptr,
-                               output.data<float>(), rows, columns, depth);
+                              gpu_device);
+          ops::Gemm(1, 0, false, true)(x, w, output, nullptr,
+                                       bias ? &gb : nullptr,
+                                       residual ? &gr : nullptr);
           expect_storage_eq(output, expected, 1e-5f);
         }
-  StorageView input({1, 1}, 1.0001f, Device::MPS),
-    weight({1, 1}, std::vector<float16_t>{float16_t(1)}, Device::MPS),
-    output({1, 1}, DataType::FLOAT32, Device::MPS);
-  mps::dense_f16_fp32(input.data<float>(), weight.data<float16_t>(), nullptr,
-                       nullptr, output.data<float>(), 1, 1, 1);
+  StorageView input({1, 1}, 1.0001f, gpu_device),
+    weight({1, 1}, std::vector<float16_t>{float16_t(1)}, gpu_device),
+    output({1, 1}, DataType::FLOAT32, gpu_device);
+  ops::Gemm(1, 0, false, true)(input, weight, output);
   expect_storage_eq(output, StorageView({1, 1}, 1.0001f), 1e-7f);
+}
+
+TEST(GPUPrimitiveTest, HalfWeightGemmFloatBiasResidualActivationAndInPlace) {
+  const StorageView input({1, 3}, std::vector<float>{1.0001f, -2.f, 3.f});
+  const StorageView weight = StorageView({2, 3}, std::vector<float>{1, 0, 1, 0, 1, 0}).to_float16();
+  const StorageView bias({2}, std::vector<float>{.25f, -.5f});
+  const StorageView residual({1, 2}, std::vector<float>{.125f, -.25f});
+  const ops::ActivationType relu = ops::ActivationType::ReLU;
+  const ops::Gemm gemm(1, 0, false, true, false, false, &relu);
+  StorageView expected;
+  gemm(input, weight.to_float32(), expected, nullptr, &bias, &residual);
+  auto output = input.to(gpu_device);
+  auto w = weight.to(gpu_device), b = bias.to(gpu_device), r = residual.to(gpu_device);
+  gemm(output, w, output, nullptr, &b, &r);
+  expect_storage_eq(output, expected, 1e-6f);
 }
 #endif
 
@@ -650,6 +663,17 @@ static const StorageView gemm_y({4, 2}, std::vector<float>{
     0.399763, 0.328475, 0.448811, 0.777195,
     -0.327203, 0.279757, -0.434141, -0.743254});
 
+#ifdef CT2_WITH_CUDA
+TEST(CUDAOpTest, HalfWeightGemmLargeBatch) {
+  constexpr dim_t rows = 65535 * 8 + 1;
+  StorageView input({rows, 1}, 70000.f, Device::CUDA);
+  StorageView weight({1, 1}, std::vector<float16_t>{float16_t(2)}, Device::CUDA);
+  StorageView output(DataType::FLOAT32, Device::CUDA);
+  ops::Gemm(1, 0, false, true)(input, weight, output);
+  expect_storage_eq(output, StorageView({rows, 1}, 140000.f));
+}
+#endif
+
 TEST_P(OpDeviceFPTest, Gemm) {
   const Device device = GetParam().device;
   const DataType dtype = GetParam().dtype;
@@ -977,8 +1001,6 @@ TEST_P(OpDeviceFPTest, TopPMask) {
 
 TEST_P(OpDeviceFPTest, TimestampRules) {
   const Device device = GetParam().device;
-  if (device == Device::MPS)
-    GTEST_SKIP() << "Whisper applies its timestamp rules through DisableTokens on MPS";
   const DataType dtype = GetParam().dtype;
   const float error = GetParam().error;
   constexpr float inf = std::numeric_limits<float>::infinity();
@@ -1007,6 +1029,66 @@ TEST_P(OpDeviceFPTest, TimestampRules) {
   ops::TimestampRules(5, 7, -inf)(logits, rules);
 
   expect_storage_eq(logits.to_float32(), expected, error);
+}
+
+TEST_P(OpDeviceFPTest, TimestampRulesLargeAndExtreme) {
+  const Device device = GetParam().device;
+  const DataType dtype = GetParam().dtype;
+  constexpr float inf = std::numeric_limits<float>::infinity();
+  constexpr dim_t rows = 11;
+  for (const dim_t depth : {17, 257, 51865}) {
+    const dim_t timestamp_end = depth - 3;  // Leave two unrelated trailing tokens.
+    const dim_t timestamp_begin = std::max<dim_t>(5, timestamp_end - 1500);
+    std::vector<float> data(rows * depth, 0.f);
+    std::vector<int32_t> ranges(rows * ops::TimestampRules::rule_size, 0);
+    for (dim_t row = 0; row < rows; ++row) {
+      float* x = data.data() + row * depth;
+      int32_t* rule = ranges.data() + row * ops::TimestampRules::rule_size;
+      rule[6] = row != 0 && row != 10;
+      for (dim_t i = 0; i < depth; ++i)
+        x[i] = i < timestamp_begin ? 0.f : -0.5f;
+      if (row == 1)
+        std::fill(x + timestamp_begin, x + timestamp_end + 1, -1000.f);
+      if (row == 3 || row == 8) {
+        rule[0] = timestamp_begin + (row == 8 ? 1 : 0);
+        rule[1] = timestamp_end + 1;
+        x[timestamp_begin] = 0.f;  // Row 8 is an exact strict-comparison tie.
+      }
+      if (row == 4) {
+        x[4] = 30.f;
+        rule[0] = 4;
+        rule[1] = 5;
+      }
+      if (row == 5)
+        std::fill(x, x + depth, -inf);
+      if (row == 6 || row == 7)
+        for (dim_t i = 0; i < depth; ++i)
+          x[i] += row == 6 ? 1000.f : -1000.f;
+      // Values beyond timestamp_end must not contribute to either reduction.
+      x[depth - 2] = x[depth - 1] = 30000.f;
+      if (row == 0 || row == 9 || row == 10) {
+        rule[0] = 0;
+        rule[1] = 2;
+        rule[2] = 1;
+        rule[3] = 3;  // Overlapping ranges.
+        rule[4] = depth;
+        rule[5] = depth - 1;  // Reversed range is empty.
+      }
+    }
+    const StorageView rounded = StorageView({rows, depth}, data).to(dtype).to_float32();
+    const StorageView host_rules({rows, ops::TimestampRules::rule_size}, ranges);
+    for (float mask : {-inf, std::numeric_limits<float>::lowest(), -10000.f}) {
+      SCOPED_TRACE(::testing::Message() << depth << " mask=" << mask);
+      const float rounded_mask = StorageView(mask).to(dtype).to_float32().as_scalar<float>();
+      StorageView expected(rounded);
+      ops::TimestampRules(timestamp_begin, timestamp_end, rounded_mask)(expected, host_rules);
+      for (int repeat = 0; repeat < 3; ++repeat) {
+        StorageView actual = rounded.to(dtype).to(device);
+        ops::TimestampRules(timestamp_begin, timestamp_end, mask)(actual, host_rules.to(device));
+        expect_storage_eq(actual.to_float32(), expected);
+      }
+    }
+  }
 }
 
 TEST_P(OpDeviceFPTest, SoftMax) {
@@ -1609,6 +1691,45 @@ TEST_P(OpDeviceFPTest, Conv1D) {
                 output);
   EXPECT_EQ(output.dtype(), dtype);
   expect_storage_eq(output.to_float32(), expected, error);
+}
+
+TEST_P(OpDeviceFPTest, Conv1DLongOutput) {
+  const Device device = GetParam().device;
+  const DataType dtype = GetParam().dtype;
+  const StorageView weight({2, 1, 3}, std::vector<float>{1, 2, -1, -1, 1, 2});
+  const StorageView bias({2}, std::vector<float>{1, -2});
+  const ops::Conv1D op(1, 0, 1, 2);
+
+  // Exercise the CUDA grid-Y boundary and more than two grid strides.
+  for (const dim_t length : {65534, 65535, 65536, 131071}) {
+    SCOPED_TRACE(length);
+    StorageView input({2, 2, length + 2});
+    for (dim_t i = 0; i < input.size(); ++i)
+      input.data<float>()[i] = float(i % 13 - 6);
+
+    for (const bool with_bias : {false, true}) {
+      SCOPED_TRACE(with_bias);
+      StorageView expected({2, 2, length});
+      for (dim_t b = 0; b < 2; ++b) {
+        for (dim_t c = 0; c < 2; ++c) {
+          for (dim_t t = 0; t < length; ++t) {
+            float value = with_bias ? bias.data<float>()[c] : 0;
+            for (dim_t k = 0; k < 3; ++k)
+              value += input.data<float>()[(b * 2 + c) * (length + 2) + t + k]
+                       * weight.data<float>()[c * 3 + k];
+            expected.data<float>()[(b * 2 + c) * length + t] = value;
+          }
+        }
+      }
+      StorageView output(dtype, device);
+      if (with_bias)
+        op(input.to(device).to(dtype), weight.to(device).to(dtype),
+           bias.to(device).to(dtype), output);
+      else
+        op(input.to(device).to(dtype), weight.to(device).to(dtype), output);
+      expect_storage_eq(output.to_float32(), expected, GetParam().error);
+    }
+  }
 }
 
 TEST_P(OpDeviceFPTest, Conv1DNoBias) {

@@ -10,7 +10,6 @@
 #include "ctranslate2/ops/lstm_cell.h"
 #include "ctranslate2/ops/nccl_ops.h"
 #include "ctranslate2/ops/snake.h"
-#include "ctranslate2/ops/timestamp_rules.h"
 #include "type_dispatch.h"
 
 namespace ctranslate2 {
@@ -41,15 +40,6 @@ namespace ctranslate2 {
       const StorageView&, const StorageView&, const StorageView&, const StorageView&, StorageView&) const {
       THROW_MPS(GemvAwq2)
     }
-
-    // Whisper applies its timestamp rules through DisableTokens on MPS.
-    template <Device D, typename T>
-    void TimestampRules::compute(StorageView&, const StorageView&) const {
-      THROW_MPS(TimestampRules)
-    }
-    template void TimestampRules::compute<Device::MPS, float>(StorageView&, const StorageView&) const;
-    template void TimestampRules::compute<Device::MPS, float16_t>(StorageView&, const StorageView&) const;
-    template void TimestampRules::compute<Device::MPS, bfloat16_t>(StorageView&, const StorageView&) const;
 
     template <Device D, typename T>
     void GatherAll::compute(const StorageView&, StorageView&) const {

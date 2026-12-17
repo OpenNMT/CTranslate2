@@ -59,7 +59,7 @@ namespace ctranslate2 {
       for (cuda::index_t i = threadIdx.x; i < vocabulary_size; i += blockDim.x) {
         bool masked = false;
         for (cuda::index_t r = 0; r < TimestampRules::max_ranges; ++r)
-          masked |= (i >= rules[2 * r] && i < rules[2 * r + 1]);
+          masked |= (dim_t(i) >= rules[2 * r] && dim_t(i) < rules[2 * r + 1]);
 
         const T value = masked ? mask : logits[i];
         if (masked)

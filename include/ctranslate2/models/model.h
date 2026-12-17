@@ -81,10 +81,9 @@ namespace ctranslate2 {
       }
 
       bool use_float32_activations() const {
-        return _device == Device::MPS && (_float32_activations
-          || (_effective_compute_type == ComputeType::FLOAT16
-              && get_variable_if_exists("decoder/layer_0/post_feedforward_layer_norm/gamma")
-              && get_attribute_with_default<float>("decoder/final_logit_softcapping", 0.f) > 0));
+        return _device == Device::MPS && _effective_compute_type == ComputeType::FLOAT16
+          && get_variable_if_exists("decoder/layer_0/post_feedforward_layer_norm/gamma")
+          && get_attribute_with_default<float>("decoder/final_logit_softcapping", 0.f) > 0;
       }
 
       bool use_float32_residuals() const { return use_float32_activations(); }
@@ -205,7 +204,6 @@ namespace ctranslate2 {
       ComputeType _saved_compute_type = ComputeType::DEFAULT;
       ComputeType _requested_compute_type = ComputeType::DEFAULT;
       ComputeType _effective_compute_type = ComputeType::DEFAULT;
-      bool _float32_activations = false;
       dim_t _preferred_size_multiple = 1;
       std::unordered_map<std::string, std::shared_ptr<StorageView>> _variable_index;
       bool _use_flash_attention = false;

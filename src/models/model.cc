@@ -234,13 +234,15 @@ namespace ctranslate2 {
                                                      _saved_compute_type,
                                                      device,
                                                      device_index);
-      // T5Gemma2 has large post-norm scales. Keep its activation graph in FP32
-      // while native Metal projections read the original FP16 model matrices.
-      _float32_activations = device == Device::MPS
+      // T5Gemma2 residuals can overflow FP16. The merged attention flag is
+      // available before shared norm aliases are registered.
+      const bool float32_activations = update_weight && device != Device::CPU
         && _effective_compute_type == ComputeType::FLOAT16
-        && get_variable_if_exists("decoder/layer_0/post_feedforward_layer_norm/gamma")
-        && (get_variable_if_exists("decoder/layer_0/self_attention/memory_kv/weight")
-            || get_variable_if_exists("decoder/layer_0/self_attention/memory_kv/weight_packed"));
+        && get_flag_with_default("decoder/layer_0/self_attention/merged_encoder_attention", false);
+      if (float32_activations) {
+        _effective_compute_type = ComputeType::FLOAT32;
+        register_variable("float32_activations", StorageView(int8_t(1)));
+      }
       _preferred_size_multiple = get_preferred_size_multiple(_effective_compute_type,
                                                              device,
                                                              device_index);
@@ -249,6 +251,8 @@ namespace ctranslate2 {
         DataType weight_dtype = DataType::FLOAT32;
         DataType float_dtype = DataType::FLOAT32;
         std::tie(weight_dtype, float_dtype) = compute_type_to_data_type(_effective_compute_type);
+        if (float32_activations)
+          weight_dtype = DataType::FLOAT16;
         if (_kv_cache_type != "auto" && float_dtype != DataType::FLOAT16)
           throw std::invalid_argument(
               "Explicit MPS KV cache formats require float16 activations");
@@ -285,7 +289,6 @@ namespace ctranslate2 {
               variable.reshape({variable.dim(0), variable.dim(1) / kernel_size, kernel_size});
             }
           } else if (is_convertible(variable, name)
-                     && !(_float32_activations && ends_with(name, "/gamma"))
                      && is_float_type(variable.dtype())
                      && variable.dtype() != float_dtype)
             variable = variable.to(float_dtype);

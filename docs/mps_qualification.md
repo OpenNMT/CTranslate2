@@ -4,6 +4,26 @@ These results use an Apple M1 MacBook Air, 7-core GPU, 8 GB unified memory and
 an arm64 Release build. Operator parity, model regressions, quantization quality
 and throughput are separate requirements.
 
+## December 17 upstream merge
+
+The branch was refreshed against upstream `29b11eb9`. It now uses the merged
+T5Gemma2 activation promotion and mixed-precision GEMM implementation, replacing
+the older duplicate Metal Dense branch. Gemma2's decoder-only precision handling
+is retained. The upstream Gemma3 window settings and Metal Whisper timestamp
+rules, including the common environment-controlled fallback, are also retained.
+
+Fresh native checks pass: 722 CPU/Metal tests, with 30 explicit skips. Focused
+Python checks pass on Transformers 4.57.6 (441 passed, 203 skipped) and 5.24.0
+(535 passed, 109 skipped). These include the upstream precision, padding-removal,
+embedding, Gemma window and timestamp regressions alongside the dense/MoE and
+cache tests. Both forced-portable MoE prefill cases pass. Unavailable device and
+architecture cases are explicitly skipped; CUDA, ROCm and Windows require CI.
+
+All eight real Qwen3-0.6B regressions pass, covering repeated 33/2048/2051-token
+requests and mixed-length CPU parity. Real FP16 Writing-Thunder MoE first and
+warm requests at 128 prompt tokens and 32 generated tokens match the December 15
+integration exactly. These are correctness checks, not new speedup measurements.
+
 ## December 15 upstream refresh
 
 The integration was refreshed against upstream `513676e5`, including the merged

@@ -294,6 +294,7 @@ set(CUDA_SOURCES
   src/ops/drama/fish_dac_gpu.cu
   src/ops/flash_attention_gpu.cu
   src/ops/gather_gpu.cu
+  src/ops/gemm_gpu.cu
   src/ops/gumbel_max_gpu.cu
   src/ops/layer_norm_gpu.cu
   src/ops/mean_gpu.cu
@@ -894,6 +895,7 @@ if(WITH_MPS)
     src/ops/softmax_mps.cc
     src/ops/split_mps.mm
     src/ops/tile_mps.mm
+    src/ops/timestamp_rules_mps.mm
     src/ops/topk_mps.mm
     src/ops/topp_mask_mps.mm
   )
