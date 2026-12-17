@@ -9,7 +9,6 @@ The converter reads the 16 kHz model published in the [Silero VAD repository](ht
 ```bash
 pip install onnx
 curl -fLO https://raw.githubusercontent.com/snakers4/silero-vad/v6.2/src/silero_vad/data/silero_vad_16k_op15.onnx
-sha256sum silero_vad_16k_op15.onnx  # 7ed98ddbad84ccac4cd0aeb3099049280713df825c610a8ed34543318f1b2c49
 ct2-silero-vad-converter --model silero_vad_16k_op15.onnx --output_dir silero_vad_ct2
 ```
 
@@ -22,13 +21,32 @@ The model takes a mono 16 kHz waveform and returns one speech probability for ea
 ```python
 import ctranslate2
 import numpy as np
+from faster_whisper import decode_audio  # Any loader returning mono 16 kHz float32 works.
 
 vad = ctranslate2.models.SileroVAD("silero_vad_ct2")
 
-audio = np.zeros(16000, dtype=np.float32)  # Mono 16 kHz audio in [-1, 1].
-probabilities = vad.predict(audio)  # Float32 array with shape [32].
+audio = decode_audio("audio.wav", sampling_rate=16000)  # Float32 array in [-1, 1].
+probabilities = vad.predict(audio)  # One value per 32 ms chunk.
 
-speech = probabilities > 0.5
+# Group consecutive chunks into runs of speech / silence.
+chunk = 512 / 16000  # 32 ms
+is_speech = probabilities > 0.5
+edges = np.flatnonzero(np.diff(is_speech.astype(np.int8))) + 1
+starts = np.concatenate([[0], edges])
+ends = np.concatenate([edges, [len(is_speech)]])
+
+for start, end in zip(starts, ends):
+    label = "speech " if is_speech[start] else "silence"
+    print(f"{label} {start * chunk:7.2f}s -> {min(end * chunk, len(audio) / 16000):7.2f}s")
+```
+
+Example output:
+
+```text
+silence    0.00s ->    1.34s
+speech     1.34s ->    4.80s
+silence    4.80s ->    5.76s
+speech     5.76s ->    9.12s
 ```
 
 The probabilities are the raw model output. Turning them into speech segments (thresholds, minimum durations, padding) is left to the caller, for example with the post-processing code from faster-whisper.
