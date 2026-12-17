@@ -173,8 +173,7 @@ TEST(Drama3MixedPrecisionTest, StandardComputeTypesUseBackendResolutionAndDense)
 }
 
 TEST(Drama3MixedPrecisionTest, GpuProjectionsMatchCpuWithCachedAndSelectedWeights) {
-  if (!get_device_count(Device::CUDA))
-    GTEST_SKIP() << "No CUDA/HIP device";
+  SKIP_IF_NO_DEVICE(Device::CUDA);
   const std::string scope = "backbone/layers_0/mlp/experts_0/gate_proj";
   for (int index = 0; index < get_device_count(Device::CUDA); ++index) {
     const ScopedDeviceSetter setter(Device::CUDA, index);

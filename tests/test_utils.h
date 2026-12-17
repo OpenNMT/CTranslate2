@@ -77,13 +77,11 @@ constexpr Device gpu_device = Device::MPS;
 constexpr Device gpu_device = Device::CUDA;
 #endif
 
-#if defined(CT2_WITH_MPS) || defined(CT2_WITH_CUDA)
-#  define SKIP_IF_NO_GPU_DEVICE() \
+#define SKIP_IF_NO_DEVICE(device) \
   do { \
-    if (!ctranslate2::get_device_count(gpu_device)) \
-      GTEST_SKIP() << "No GPU device"; \
+    if (!ctranslate2::get_device_count(device)) \
+      GTEST_SKIP() << "No " << ctranslate2::device_to_str(device) << " device"; \
   } while (0)
-#endif
 
 struct FloatType {
   Device device;

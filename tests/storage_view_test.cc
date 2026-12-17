@@ -130,6 +130,9 @@ TEST(StorageViewTest, ExpandDimsAndSqueeze) {
 }
 
 class StorageViewDeviceTest : public ::testing::TestWithParam<Device> {
+  void SetUp() override {
+    SKIP_IF_NO_DEVICE(GetParam());
+  }
 };
 
 TEST_P(StorageViewDeviceTest, ToDeviceReturnsIndependentStorage) {
