@@ -18,6 +18,8 @@ The converted model is a single 1.2 MB file. The Silero VAD weights are released
 
 The model takes a mono 16 kHz waveform and returns one speech probability for each chunk of 512 samples (32 ms). The last chunk is padded with zeros.
 
+The example below needs the `soundfile` library: `pip install soundfile`.
+
 ```python
 import ctranslate2
 import numpy as np
