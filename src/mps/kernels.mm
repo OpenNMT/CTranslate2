@@ -2966,7 +2966,9 @@ IM2COL_KERNEL(im2col_conv1d_f32_u32, float, uint)
 IM2COL_KERNEL(im2col_conv1d_f16_u32, half, uint)
 IM2COL_KERNEL(im2col_conv1d_bf16_u32, ushort, uint)
 
-)METAL";
+)METAL"
+#include "mps/precise_dense_metal.h"
+;
 
       struct ElementwiseArgs {
         uint64_t size;
@@ -4630,6 +4632,8 @@ IM2COL_KERNEL(im2col_conv1d_bf16_u32, ushort, uint)
                             bias, residual, activation);
       return true;
     }
+
+    #include "mps/precise_dense_kernels.inc"
 
     void gemm(DataType dtype,
               bool transpose_a,

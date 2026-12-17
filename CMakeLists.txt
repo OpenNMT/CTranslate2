@@ -293,6 +293,7 @@ set(CUDA_SOURCES
   src/ops/drama/fish_dac_gpu.cu
   src/ops/flash_attention_gpu.cu
   src/ops/gather_gpu.cu
+  src/ops/gemm_gpu.cu
   src/ops/gumbel_max_gpu.cu
   src/ops/layer_norm_gpu.cu
   src/ops/mean_gpu.cu
