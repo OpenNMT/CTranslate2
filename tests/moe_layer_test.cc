@@ -67,8 +67,7 @@ namespace {
 }
 
 TEST(SparseMoETest, GpuExpertMatchesProjectionByProjectionReference) {
-  if (!get_device_count(Device::CUDA))
-    GTEST_SKIP() << "No CUDA/HIP device";
+  SKIP_IF_NO_DEVICE(Device::CUDA);
 
   class GpuFixture : public models::Model {
   public:
@@ -177,8 +176,7 @@ TEST(SparseMoETest, GpuExpertMatchesProjectionByProjectionReference) {
 }
 
 TEST(SparseMoETest, BoundedGpuCacheEvictsAndReloadsWithoutChangingResults) {
-  if (!get_device_count(Device::CUDA))
-    GTEST_SKIP() << "No CUDA/HIP device";
+  SKIP_IF_NO_DEVICE(Device::CUDA);
   for (int device = 0; device < get_device_count(Device::CUDA); ++device) {
     const ScopedDeviceSetter setter(Device::CUDA, device);
     TinyMoEModel model;

@@ -190,8 +190,7 @@ TEST(FishDACTest, RejectsMalformedWeightsAndStrides) {
 }
 
 TEST(FishDACTest, GpuWaveformMatchesCpuAndIndependentScalarReference) {
-  if (!get_device_count(Device::CUDA))
-    GTEST_SKIP() << "No CUDA/HIP device";
+  SKIP_IF_NO_DEVICE(Device::CUDA);
   for (int index = 0; index < get_device_count(Device::CUDA); ++index) {
     const ScopedDeviceSetter setter(Device::CUDA, index);
     TinyFishDACModel cpu_model, gpu_model;
@@ -220,8 +219,7 @@ TEST(FishDACTest, GpuWaveformMatchesCpuAndIndependentScalarReference) {
 #  include "ops/drama/fish_dac_gpu.h"
 
 TEST(FishDACTest, GpuCausalConvolutionTilesLongMultichannelInput) {
-  if (!get_device_count(Device::CUDA))
-    GTEST_SKIP() << "No CUDA/HIP device";
+  SKIP_IF_NO_DEVICE(Device::CUDA);
   const ScopedDeviceSetter setter(Device::CUDA, 0);
   constexpr dim_t time = 45000, cin = 16, cout = 8, kernel = 7, dilation = 3,
                   left = (kernel - 1) * dilation;

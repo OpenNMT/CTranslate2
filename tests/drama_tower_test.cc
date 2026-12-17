@@ -392,8 +392,7 @@ TEST_F(DramaTowerTest, SamplingTiedCutoffIsSeededAndUniformWithinRetainedCandida
 }
 
 TEST(DramaTowerGpuTest, ResidentPrefillAndDecodeMatchProjectionReference) {
-  if (!get_device_count(Device::CUDA))
-    GTEST_SKIP() << "No CUDA/HIP device";
+  SKIP_IF_NO_DEVICE(Device::CUDA);
 
   class Fixture : public models::Model {
   public:
