@@ -56,6 +56,8 @@ The probabilities are the raw model output. Turning them into speech segments (t
 
 ## Use with faster-whisper
 
+The example below needs the `faster-whisper` library: `pip install faster-whisper`.
+
 `ctranslate2.models.SileroVAD` has the same call signature as `faster_whisper.vad.SileroVADModel`. faster-whisper loads its VAD model with `faster_whisper.vad.get_vad_model()`, so replacing that function is enough to use CTranslate2 for the `vad_filter` option, without changing anything else:
 
 ```python
@@ -68,6 +70,9 @@ faster_whisper.vad.get_vad_model = lambda: vad_model
 
 model = WhisperModel("small")
 segments, info = model.transcribe("audio.wav", vad_filter=True)
+
+for segment in segments:
+    print("[%.2fs -> %.2fs] %s" % (segment.start, segment.end, segment.text))
 ```
 
 `onnxruntime` is no longer used for the VAD. Converting the v6.2 file gives the same probabilities and speech segments as faster-whisper (on a 55 minute recording the probabilities agree within 1e-4 and the speech segments are identical), so the same `vad_parameters` such as `threshold` give the same result. Other weights, including the v6.0 file, can produce different segments.
