@@ -4,7 +4,7 @@
   <meta charset="utf-8" /><meta name="generator" content="Docutils 0.17.1: http://docutils.sourceforge.net/" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Memory management &mdash; CTranslate2 4.9.3 documentation</title>
+  <title>Memory management &mdash; CTranslate2 4.9.4 documentation</title>
       <link rel="stylesheet" href="_static/pygments.css" type="text/css" />
       <link rel="stylesheet" href="_static/css/theme.css" type="text/css" />
       <link rel="stylesheet" href="_static/custom.css" type="text/css" />
@@ -66,6 +66,7 @@
 <li class="toctree-l1"><a class="reference internal" href="parallel.html">Multithreading and parallelism</a></li>
 <li class="toctree-l1 current"><a class="current reference internal" href="#">Memory management</a><ul>
 <li class="toctree-l2"><a class="reference internal" href="#from-python">From Python</a></li>
+<li class="toctree-l2"><a class="reference internal" href="#host-memory-after-gpu-model-loading-on-linux">Host memory after GPU model loading on Linux</a></li>
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="performance.html">Performance tips</a></li>
@@ -124,6 +125,18 @@
 </pre></div>
 </div>
 <p>In some cases, you might want to temporarily unload the model and load it back later. The <a class="reference internal" href="python/ctranslate2.Translator.html"><span class="doc std std-doc"><code class="docutils literal notranslate"><span class="pre">Translator</span></code></span></a> object provides the methods <code class="docutils literal notranslate"><span class="pre">unload_model</span></code> and <code class="docutils literal notranslate"><span class="pre">load_model</span></code> for this purpose. The model can be either fully unloaded or moved to the CPU memory.</p>
+</section>
+<section id="host-memory-after-gpu-model-loading-on-linux">
+<h2>Host memory after GPU model loading on Linux<a class="headerlink" href="#host-memory-after-gpu-model-loading-on-linux" title="Permalink to this heading"></a></h2>
+<p>GPU model loading stages and converts weights in CPU memory. On Linux with
+glibc, freed buffers can leave pages resident after a full unload. Host memory
+can grow across repeated loads, especially from different threads.</p>
+<p>If this is a problem, try launching a dedicated worker with
+<code class="docutils literal notranslate"><span class="pre">MALLOC_MMAP_THRESHOLD_=131072</span> <span class="pre">python</span> <span class="pre">worker.py</span></code>. This opt-in setting affects
+CPU allocations process-wide, including during inference, and can slow model
+loading. Benchmark your workload before enabling it. See
+<a class="reference external" href="https://github.com/OpenNMT/CTranslate2/issues/2194">issue #2194</a> for the
+reproduction and measurements.</p>
 </section>
 </section>
 

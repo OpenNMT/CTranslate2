@@ -4,7 +4,7 @@
   <meta charset="utf-8" /><meta name="generator" content="Docutils 0.17.1: http://docutils.sourceforge.net/" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Hardware support &mdash; CTranslate2 4.9.3 documentation</title>
+  <title>Hardware support &mdash; CTranslate2 4.9.4 documentation</title>
       <link rel="stylesheet" href="_static/pygments.css" type="text/css" />
       <link rel="stylesheet" href="_static/css/theme.css" type="text/css" />
       <link rel="stylesheet" href="_static/custom.css" type="text/css" />
@@ -141,6 +141,11 @@
 </section>
 <section id="gpu">
 <h2>GPU<a class="headerlink" href="#gpu" title="Permalink to this heading"></a></h2>
+<p>On CUDA, ROCm, and MPS, T5Gemma2 with <code class="docutils literal notranslate"><span class="pre">float16</span></code> weights uses <code class="docutils literal notranslate"><span class="pre">float32</span></code> for activations,
+normalization, residuals, and the KV cache to prevent overflow. The reported
+compute type is <code class="docutils literal notranslate"><span class="pre">float32</span></code>. Matrix weights stay in <code class="docutils literal notranslate"><span class="pre">float16</span></code>, while activations
+and KV cache entries use four bytes each. This mode is incompatible with
+FlashAttention.</p>
 <section id="nvidia">
 <h3>NVIDIA<a class="headerlink" href="#nvidia" title="Permalink to this heading"></a></h3>
 <ul class="simple">

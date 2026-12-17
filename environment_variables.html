@@ -4,7 +4,7 @@
   <meta charset="utf-8" /><meta name="generator" content="Docutils 0.17.1: http://docutils.sourceforge.net/" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Environment variables &mdash; CTranslate2 4.9.3 documentation</title>
+  <title>Environment variables &mdash; CTranslate2 4.9.4 documentation</title>
       <link rel="stylesheet" href="_static/pygments.css" type="text/css" />
       <link rel="stylesheet" href="_static/css/theme.css" type="text/css" />
       <link rel="stylesheet" href="_static/custom.css" type="text/css" />
@@ -73,6 +73,7 @@
 <li class="toctree-l2"><a class="reference internal" href="#ct2-cuda-allow-fp16"><code class="docutils literal notranslate"><span class="pre">CT2_CUDA_ALLOW_FP16</span></code></a></li>
 <li class="toctree-l2"><a class="reference internal" href="#ct2-cuda-true-fp16-gemm"><code class="docutils literal notranslate"><span class="pre">CT2_CUDA_TRUE_FP16_GEMM</span></code></a></li>
 <li class="toctree-l2"><a class="reference internal" href="#ct2-cuda-caching-allocator-config"><code class="docutils literal notranslate"><span class="pre">CT2_CUDA_CACHING_ALLOCATOR_CONFIG</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="#ct2-use-fused-timestamp-rules"><code class="docutils literal notranslate"><span class="pre">CT2_USE_FUSED_TIMESTAMP_RULES</span></code></a></li>
 <li class="toctree-l2"><a class="reference internal" href="#ct2-mps-max-compute-ops"><code class="docutils literal notranslate"><span class="pre">CT2_MPS_MAX_COMPUTE_OPS</span></code></a></li>
 <li class="toctree-l2"><a class="reference internal" href="#ct2-mps-max-blit-ops"><code class="docutils literal notranslate"><span class="pre">CT2_MPS_MAX_BLIT_OPS</span></code></a></li>
 <li class="toctree-l2"><a class="reference internal" href="#ct2-mps-max-inflight-command-buffers"><code class="docutils literal notranslate"><span class="pre">CT2_MPS_MAX_INFLIGHT_COMMAND_BUFFERS</span></code></a></li>
@@ -150,6 +151,8 @@
 <p>Set the maximum amount of freed CPU buffer memory to retain for reuse, in MiB.
 The cache is disabled by default (<code class="docutils literal notranslate"><span class="pre">0</span></code>). If enabling it, we recommend a value
 up to <code class="docutils literal notranslate"><span class="pre">1024</span></code>. This setting applies only to CPU allocations.</p>
+<p>glibc can retain temporary host memory after GPU model loading even when this
+cache is disabled. See <a class="reference internal" href="memory.html#host-memory-after-gpu-model-loading-on-linux"><span class="std std-ref">Host memory after GPU model loading on Linux</span></a>.</p>
 </section>
 <section id="ct2-cuda-allocator">
 <h2><code class="docutils literal notranslate"><span class="pre">CT2_CUDA_ALLOCATOR</span></code><a class="headerlink" href="#ct2-cuda-allocator" title="Permalink to this heading"></a></h2>
@@ -186,6 +189,15 @@ up to <code class="docutils literal notranslate"><span class="pre">1024</span></
 </pre></div>
 </div>
 <p>See the description of each parameter in the <a class="reference external" href="https://github.com/NVIDIA/cub/blob/main/cub/util_allocator.cuh">allocator implementation</a>.</p>
+</section>
+<section id="ct2-use-fused-timestamp-rules">
+<h2><code class="docutils literal notranslate"><span class="pre">CT2_USE_FUSED_TIMESTAMP_RULES</span></code><a class="headerlink" href="#ct2-use-fused-timestamp-rules" title="Permalink to this heading"></a></h2>
+<p>Control the use of optimized Whisper timestamp rules on every backend. Enabled
+by default when unset. Only <code class="docutils literal notranslate"><span class="pre">1</span></code>, <code class="docutils literal notranslate"><span class="pre">true</span></code> and <code class="docutils literal notranslate"><span class="pre">TRUE</span></code> enable the optimized path.
+Any other value, including <code class="docutils literal notranslate"><span class="pre">0</span></code>, <code class="docutils literal notranslate"><span class="pre">false</span></code> or <code class="docutils literal notranslate"><span class="pre">yes</span></code>, selects the common
+implementation based on token masking and log-softmax, for troubleshooting or
+numerical comparisons.
+This setting is read once per timestamp-enabled generation request.</p>
 <div class="admonition attention">
 <p class="admonition-title">Attention</p>
 <p><strong>Apple Metal (experimental).</strong> The <code class="docutils literal notranslate"><span class="pre">CT2_MPS_*</span></code> variables below configure the experimental Apple Metal (MPS) backend. It is included in Apple Silicon Python wheels and can be enabled in source builds with <code class="docutils literal notranslate"><span class="pre">-DWITH_MPS=ON</span></code>. It remains an explicit runtime opt-in with <code class="docutils literal notranslate"><span class="pre">device=&quot;mps&quot;</span></code>; <code class="docutils literal notranslate"><span class="pre">device=&quot;auto&quot;</span></code> continues to select CPU. The variables and their defaults may change.</p>

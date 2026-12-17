@@ -17,6 +17,12 @@ See the [environment variables](environment_variables.md) `CT2_USE_MKL` and `CT2
 
 ## GPU
 
+On CUDA, ROCm, and MPS, T5Gemma2 with `float16` weights uses `float32` for activations,
+normalization, residuals, and the KV cache to prevent overflow. The reported
+compute type is `float32`. Matrix weights stay in `float16`, while activations
+and KV cache entries use four bytes each. This mode is incompatible with
+FlashAttention.
+
 ### NVIDIA
 
 * NVIDIA GPUs with a Compute Capability greater or equal to 3.5
