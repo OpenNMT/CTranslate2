@@ -137,7 +137,7 @@ namespace ctranslate2 {
           _pool->clear_cache();
         } else if (_device == Device::CPU && _model_is_loaded) {
           // CPU replicas share one allocator, so clear it once after dropping the weights.
-          get_allocator<Device::CPU>().clear_cache();
+          clear_cpu_allocator_cache();
         }
 
         _model_is_loaded = false;
