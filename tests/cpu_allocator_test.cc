@@ -22,6 +22,11 @@ namespace {
       ::operator delete(ptr);
     }
 
+    void clear_cache() override {
+      ++clear_calls;
+    }
+
+    int clear_calls = 0;
     int allocation_calls = 0;
     int free_calls = 0;
     int failures_remaining = 0;
@@ -65,6 +70,20 @@ namespace {
     cache.free(live, -1);
     cache.clear_cache();
     EXPECT_EQ(base.free_calls, 3);
+  }
+
+  TEST(CpuCachingAllocatorTest, ClearingCachedBlocksDoesNotFlushBackingAllocator) {
+    TestAllocator base;
+    ctranslate2::cpu::CachingAllocator cache(base, 256 * 1024);
+    cache.free(cache.allocate(32 * 1024, -1), -1);
+
+    cache.clear_cached_blocks();
+    EXPECT_EQ(base.free_calls, 1);
+    EXPECT_EQ(base.clear_calls, 0);
+
+    // The generic clear operation still flushes the backing allocator.
+    cache.clear_cache();
+    EXPECT_EQ(base.clear_calls, 1);
   }
 
   TEST(CpuCachingAllocatorTest, ClearsIdleBlocksAndRetriesOnce) {
