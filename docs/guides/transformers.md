@@ -42,25 +42,6 @@ pip install transformers[torch]
 ct2-transformers-converter --model facebook/m2m100_418M --output_dir ct2_model
 ```
 
-```{note}
-Upgrading CTranslate2 does not update previously converted model files. Reconvert
-the following models with the indicated converter version:
-
-* **Gemma 2 and Gemma 3:** If converted before CTranslate2 4.9.1, reconvert with
-  4.9.1 or later to apply the query-scaling and output-logit fixes. Gemma 3 also
-  receives the RoPE fix.
-* **Llama 3.1, 3.2 and 3.3:** If converted before CTranslate2 4.9.3, reconvert with
-  4.9.3 or later to apply the RoPE scaling fix.
-* **T5Gemma and T5Gemma2:** Reconvert with the first release containing the
-  [RMSNorm conversion fix](https://github.com/OpenNMT/CTranslate2/pull/2174).
-  T5Gemma also receives the output-logit fix introduced in 4.9.1. T5Gemma2
-  receives additional fixes for the decoder embedding scale and wrapped output
-  projections. These fixes apply to every execution device.
-
-The RMSNorm fix computes the unit offset in FP32 before export. Explicit FP16 or
-BF16 export can round the corrected weights again.
-```
-
 ## Special tokens in translation
 
 For other frameworks, the `Translator` methods implicitly add special tokens to the source input when required. For example, models converted from Fairseq or Marian will implicitly append `</s>` to the source tokens.
@@ -215,6 +196,10 @@ print(output)
 
 ## Gemma 3 (text only)
 
+```{note}
+Gemma 2 and Gemma 3 conversion was fixed in 4.9.1 to 4.9.4 (query scaling, logit softcapping, RoPE, attention windows). Use files converted with CTranslate2 4.9.4 or higher. Models converted with an earlier version should be reconverted.
+```
+
 [Gemma 3](https://ai.google.dev/gemma/docs/core) is Google's family of lightweight, open-weight AI models, built on the same technology as Gemini.
 
 Gemma models come in two flavors: instruction tuned (it) models and base models.
@@ -283,6 +268,10 @@ print(tok.convert_tokens_to_string(res[0].sequences[0]))
 
 
 ## Llama 2
+
+```{note}
+Llama 3.1, 3.2 and 3.3 conversion (RoPE scaling) was fixed in 4.9.3. Use files converted with CTranslate2 4.9.4 or higher. Models converted with an earlier version should be reconverted.
+```
 
 [Llama 2](https://ai.meta.com/llama/) is a collection of pretrained and fine-tuned generative text models ranging in scale from 7 billion to 70 billion parameters.
 
@@ -486,6 +475,10 @@ print(text)
 
 ## GPT-NeoX
 
+```{note}
+Conversion with Transformers 5 was fixed in 4.9.x. Use files converted with CTranslate2 4.9.4 or higher. Models converted with an earlier version should be reconverted.
+```
+
 The [GPT-NeoX](https://huggingface.co/docs/transformers/model_doc/gpt_neox) architecture was first introduced by EleutherAI with "GPT-NeoX-20B", a 20 billion parameter autoregressive language model trained on the Pile.
 
 ```bash
@@ -546,6 +539,10 @@ print(output)
 ```
 
 ## Phi-3 and Phi-4
+
+```{note}
+Phi-3 and Phi-4 conversion (partial rotary dimension, RoPE, LongRoPE factors) was fixed in 4.9.x. Use files converted with CTranslate2 4.9.4 or higher. Models converted with an earlier version should be reconverted.
+```
 
 [Phi-3 and Phi-4](https://huggingface.co/microsoft/Phi-4-mini-instruct) are Microsoft's family of small language models. They use the `Phi3ForCausalLM` architecture.
 
@@ -612,6 +609,10 @@ print(generate(prompt_base))
 
 ## T5
 
+```{note}
+T5 and mT5 decoder output scaling with Transformers 5 was fixed in 4.9.x. Use files converted with CTranslate2 4.9.4 or higher. Models converted with an earlier version should be reconverted.
+```
+
 [T5](https://huggingface.co/docs/transformers/model_doc/t5) is an encoder-decoder model pre-trained on a multi-task mixture of unsupervised and supervised tasks and for which each task is converted into a text-to-text format.
 
 The example below uses the `t5-small` and machine translation input.
@@ -643,6 +644,10 @@ print(output_text)
 ```
 
 ## T5Gemma
+
+```{note}
+T5Gemma conversion (RMSNorm, output logits, attention softcapping) was fixed in 4.9.x. Use files converted with CTranslate2 4.9.4 or higher. The RMSNorm fix computes the unit offset in FP32 before export; explicit FP16 or BF16 export can round the corrected weights again. Models converted with an earlier version should be reconverted.
+```
 
 [T5Gemma](https://deepmind.google/models/gemma/t5gemma/) is collection of Google encoder-decoder models that provide a strong quality-inference efficiency tradeoff.
 
@@ -683,6 +688,10 @@ print(final_translation)
 
 
 ## T5Gemma2
+
+```{note}
+T5Gemma2 conversion (RMSNorm, decoder embedding scale, wrapped output projections) was fixed in 4.9.x. Use files converted with CTranslate2 4.9.4 or higher. Models converted with an earlier version should be reconverted.
+```
 
 [T5Gemma2](https://huggingface.co/collections/google/t5gemma2-686038abe6c47de48d6d3aa4) is a collection of Google encoder-decoder models that combines the T5 encoder-decoder architecture with Gemma 2 decoder components, featuring sliding-window and full attention layers.
 
