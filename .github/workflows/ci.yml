@@ -750,6 +750,8 @@ jobs:
             -c 'import ctranslate2; print(ctranslate2.__version__)'
 
   test-legacy-converters:
+    # PR builds without full_ci only produce cp312/cp314 wheels, but this job needs cp310.
+    if: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full_ci') }}
     needs: [build-python-wheels]
     runs-on: ubuntu-22.04
 
