@@ -19,11 +19,12 @@ inference can repopulate the cache.
 ## From C++ and other bindings
 
 To release cached CPU buffers on unload, call
-`ctranslate2::get_allocator(ctranslate2::Device::CPU).clear_cache()` from C++
-(or the binding's equivalent) once the model is idle and all references to
-its weights have been released. This clears only idle buffers, not memory
-still in use. It does not guarantee a matching drop in process RSS, since the
-backing allocator may retain freed memory.
+`ctranslate2::clear_cpu_allocator_cache()` from C++ (or the binding's
+equivalent) once the model is idle and all references to its weights have
+been released. It releases unused buffers held by CTranslate2 without
+flushing the backing allocator's own cache or touching live buffers. It is
+a no-op when CTranslate2's CPU cache is disabled. It does not guarantee a
+matching drop in process RSS.
 
 ## Host memory after GPU model loading on Linux
 
