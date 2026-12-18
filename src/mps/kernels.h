@@ -342,6 +342,16 @@ namespace ctranslate2 {
     // Computes softmax(scale * Q * K^T) * V for contiguous FP16 attention
     // matrices. Returns false when the shape is outside the specialized
     // decoder path so callers can use the generic operators.
+    // Capability only: dispatch also checks shapes, aliases and the disable flag.
+    bool supports_tiled_attention(DataType dtype, dim_t depth);
+
+    // Contiguous BHTD FP32/FP16 attention with optional BHT prefix lengths.
+    // Uses FP32 online softmax without materializing the attention matrix.
+    bool tiled_attention(DataType dtype, const void* queries, const void* keys,
+                         const void* values, const int32_t* lengths, void* output,
+                         dim_t matrix_batch, dim_t queries_length, dim_t keys_length,
+                         dim_t depth, float scale);
+
     bool fused_attention(DataType dtype,
                          const void* queries,
                          const void* keys,

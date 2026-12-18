@@ -7,6 +7,7 @@ add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../third_party/googletest ${CMAKE_C
 add_executable(ctranslate2_test
   allocator_test.cc
   attention_test.cc
+  tiled_attention_test.cc
   batching_test.cc
   decoding_test.cc
   devices_test.cc

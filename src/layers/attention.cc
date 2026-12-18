@@ -218,7 +218,8 @@ namespace ctranslate2 {
                                bool interleaved_queries,
                                dim_t window, dim_t offset,
                                float attn_logit_softcapping,
-                               dim_t bidirectional_window) {
+                               dim_t bidirectional_window,
+                               bool allow_tiled_attention) {
       PROFILE("dot_product_attention");
 
       if (!window && !attn_logit_softcapping && !bidirectional_window
@@ -228,7 +229,7 @@ namespace ctranslate2 {
           && !relative_attention_bias
           && !alibi
           && !attention
-          && ops::FusedAttention()(queries,
+          && ops::FusedAttention(allow_tiled_attention)(queries,
                                    keys,
                                    values,
                                    values_lengths,
@@ -265,7 +266,7 @@ namespace ctranslate2 {
                               alibi,
                               position_bias,
                               false, window, offset, attn_logit_softcapping,
-                              bidirectional_window);
+                              bidirectional_window, allow_tiled_attention);
         transpose_op(standard_output, output);
         return;
       }

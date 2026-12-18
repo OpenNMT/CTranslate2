@@ -2968,6 +2968,7 @@ IM2COL_KERNEL(im2col_conv1d_bf16_u32, ushort, uint)
 
 )METAL"
 #include "mps/precise_dense_metal.h"
+#include "tiled_attention_metal.inc"
 ;
 
       struct ElementwiseArgs {
@@ -6433,6 +6434,7 @@ IM2COL_KERNEL(im2col_conv1d_bf16_u32, ushort, uint)
              3);
     }
 
+#include "tiled_attention_kernels.inc"
   }
 }
 
