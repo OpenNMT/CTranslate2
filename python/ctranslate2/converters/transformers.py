@@ -2788,6 +2788,8 @@ class Gemma4Loader(ModelLoader):
 
     def get_model_spec(self, model):
         text_config = getattr(model.config, "text_config", model.config)
+        # Transformers >= 5.15 raises on global reads of per-layer attributes.
+        text_config.allow_global_per_layer_attribute_access = True
         num_layers = text_config.num_hidden_layers
         num_heads = text_config.num_attention_heads
         num_heads_kv = getattr(text_config, "num_key_value_heads", num_heads)
@@ -2809,6 +2811,13 @@ class Gemma4Loader(ModelLoader):
 
         # num_global_key_value_heads overrides num_key_value_heads for full-attention layers
         num_global_kv_heads = getattr(text_config, "num_global_key_value_heads", None)
+        if hasattr(text_config, "per_layer_config") and "full_attention" in (
+            text_config.layer_types or []
+        ):  # Newer Transformers keep the global values only as per-layer overrides.
+            full = text_config.per_layer_config[
+                text_config.layer_types.index("full_attention")
+            ]
+            global_head_dim, num_global_kv_heads = full.head_dim, full.num_key_value_heads
 
         # attention_k_eq_v: full-attention layers reuse key projection as value projection
         attention_k_eq_v = getattr(text_config, "attention_k_eq_v", False)
