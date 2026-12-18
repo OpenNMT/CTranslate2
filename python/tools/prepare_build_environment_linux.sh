@@ -7,8 +7,8 @@ pip install "cmake==3.24.*"
 
 if [ "$CIBW_ARCHS" == "aarch64" ]; then
 
-    OPENBLAS_VERSION=0.3.26
-    curl -L -O https://github.com/xianyi/OpenBLAS/releases/download/v${OPENBLAS_VERSION}/OpenBLAS-${OPENBLAS_VERSION}.tar.gz
+    OPENBLAS_VERSION=0.3.34
+    curl -L -O https://github.com/OpenMathLib/OpenBLAS/releases/download/v${OPENBLAS_VERSION}/OpenBLAS-${OPENBLAS_VERSION}.tar.gz
     tar xf *.tar.gz && rm *.tar.gz
     cd OpenBLAS-*
     # NUM_THREADS: maximum value for intra_threads
