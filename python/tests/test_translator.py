@@ -866,7 +866,9 @@ def test_model_unload(to_cpu):
 def test_cpu_model_unload_preserves_other_translator():
     batch = [["آ", "ت", "ز", "م", "و", "ن"]]
     expected = [["a", "t", "z", "m", "o", "n"]]
-    translator = ctranslate2.Translator(_get_model_path(), device="cpu", inter_threads=2)
+    translator = ctranslate2.Translator(
+        _get_model_path(), device="cpu", inter_threads=2
+    )
     other = _get_transliterator()
 
     assert other.translate_batch(batch)[0].hypotheses == expected
