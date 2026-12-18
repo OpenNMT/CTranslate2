@@ -2904,8 +2904,7 @@ class Gemma4Loader(ModelLoader):
             v_norm=True,
         )
 
-        # Set it to 0 so the decoder processes all tokens at once; per-layer sliding_window
-        # set below handles KV-cache trimming for sliding-attention layers.
+        # Process all tokens at once and apply the window per attention layer.
         spec.decoder.sliding_window = np.dtype("int32").type(0)
 
         self._layer_types = layer_types
@@ -2938,6 +2937,7 @@ class Gemma4Loader(ModelLoader):
                 layer.self_attention.sliding_window = np.dtype("int32").type(
                     sliding_window
                 )
+                layer.self_attention.absolute_window = sliding_window > 0
 
         text_config = getattr(model.config, "text_config", model.config)
         final_softcap = getattr(text_config, "final_logit_softcapping", None)
