@@ -1,8 +1,6 @@
 #pragma once
 
 #include <shared_mutex>
-
-#include <ctranslate2/allocator.h>
 #include <ctranslate2/replica_pool.h>
 
 #include "utils.h"
@@ -133,12 +131,9 @@ namespace ctranslate2 {
           _cached_models.clear();
         loaded_models.clear();
 
-        if (_device == Device::CUDA) {
+        // We clear the CUDA allocator cache to further reduce the memory after unloading the model.
+        if (_device == Device::CUDA)
           _pool->clear_cache();
-        } else if (_device == Device::CPU && _model_is_loaded) {
-          // CPU replicas share one allocator, so clear it once after dropping the weights.
-          clear_cpu_allocator_cache();
-        }
 
         _model_is_loaded = false;
       }

@@ -178,7 +178,7 @@ namespace ctranslate2 {
     Allocator& base_allocator = aligned_base_allocator;
 #endif
 
-    static const int cache_mb = read_int_from_env("CT2_CPU_ALLOCATOR_CACHE_MB", 512);
+    static const int cache_mb = read_int_from_env("CT2_CPU_ALLOCATOR_CACHE_MB", 0);
     if (cache_mb <= 0)
       return base_allocator;
     static cpu::CachingAllocator allocator(base_allocator, static_cast<size_t>(cache_mb) << 20);
