@@ -2817,7 +2817,10 @@ class Gemma4Loader(ModelLoader):
             full = text_config.per_layer_config[
                 text_config.layer_types.index("full_attention")
             ]
-            global_head_dim, num_global_kv_heads = full.head_dim, full.num_key_value_heads
+            global_head_dim, num_global_kv_heads = (
+                full.head_dim,
+                full.num_key_value_heads,
+            )
 
         # attention_k_eq_v: full-attention layers reuse key projection as value projection
         attention_k_eq_v = getattr(text_config, "attention_k_eq_v", False)
