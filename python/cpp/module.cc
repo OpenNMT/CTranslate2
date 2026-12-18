@@ -94,5 +94,6 @@ PYBIND11_MODULE(_ext, m)
   ctranslate2::python::register_whisper(m);
   ctranslate2::python::register_wav2vec2(m);
   ctranslate2::python::register_wav2vec2bert(m);
+  ctranslate2::python::register_silero_vad(m);
   ctranslate2::python::register_mpi(m);
 }

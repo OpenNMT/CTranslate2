@@ -171,6 +171,7 @@ set(SOURCES
   src/models/transformer.cc
   src/models/wav2vec2.cc
   src/models/wav2vec2bert.cc
+  src/models/silero_vad.cc
   src/models/whisper.cc
   src/ops/activation.cc
   src/ops/add.cc

@@ -8,6 +8,7 @@ try:
         Drama3Result,
         Drama3ResultAsync,
         Drama3Timings,
+        SileroVAD,
         Wav2Vec2,
         Wav2Vec2Bert,
         Whisper,
