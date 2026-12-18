@@ -45,6 +45,28 @@ namespace {
     EXPECT_EQ(base.free_calls, 2);
   }
 
+  TEST(CpuCachingAllocatorTest, ClearCacheReleasesOnlyIdleBlocks) {
+    TestAllocator base;
+    ctranslate2::cpu::CachingAllocator cache(base, 256 * 1024);
+    void* live = cache.allocate(32 * 1024, -1);
+    void* idle = cache.allocate(32 * 1024, -1);
+    cache.free(idle, -1);
+    ASSERT_EQ(base.free_calls, 0);
+
+    cache.clear_cache();
+    EXPECT_EQ(base.free_calls, 1);
+    cache.clear_cache();
+    EXPECT_EQ(base.free_calls, 1);
+
+    // The cleared block must be allocated again, not taken from the cache.
+    void* fresh = cache.allocate(32 * 1024, -1);
+    EXPECT_EQ(base.allocation_calls, 3);
+    cache.free(fresh, -1);
+    cache.free(live, -1);
+    cache.clear_cache();
+    EXPECT_EQ(base.free_calls, 3);
+  }
+
   TEST(CpuCachingAllocatorTest, ClearsIdleBlocksAndRetriesOnce) {
     TestAllocator base;
     ctranslate2::cpu::CachingAllocator cache(base, 1024 * 1024);

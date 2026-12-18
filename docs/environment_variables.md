@@ -16,8 +16,8 @@ Boolean environment variables can be enabled with `"1"` or `"true"`.
 ## `CT2_CPU_ALLOCATOR_CACHE_MB`
 
 Set the maximum amount of freed CPU buffer memory to retain for reuse, in MiB.
-The cache is disabled by default (`0`). If enabling it, we recommend a value
-up to `1024`. This setting applies only to CPU allocations.
+The default is `512`. Set it to `0` to disable the cache. If raising the cap,
+we recommend a value up to `1024`. This setting applies only to CPU allocations.
 
 glibc can retain temporary host memory after GPU model loading even when this
 cache is disabled. See {ref}`memory:host memory after gpu model loading on linux`.
