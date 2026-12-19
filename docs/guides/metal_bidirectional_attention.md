@@ -36,8 +36,9 @@ and the previous `CT2_MPS_USE_FUSED_ATTENTION` path retain their defaults.
 
 `CT2_MPS_DISABLE_TILED_ATTENTION=1`, set before the first call, disables tiled
 dispatch for fallback qualification. BF16, unsupported hardware and unmatched
-query/KV head counts use generic attention. This branch adds no CUDA kernel;
-CPU and CUDA retain their existing fallback behavior.
+query/KV head counts use generic attention. CPU retains its existing fallback
+behavior. Subsequent opt-in CUDA support and its qualification status are
+documented in [CUDA bidirectional attention](cuda_bidirectional_attention.md).
 
 ## Validation and measurement
 
@@ -113,8 +114,8 @@ Both unmasked and prefix-masked benchmark outputs passed parity checks. Across
 all benchmark shapes, maximum absolute differences from generic attention were
 `1.220703e-4` for FP16 and `2.607703e-8` for FP32. These are operator output
 differences, separate from the scalar-reference tolerances in the regression
-tests. CUDA benchmarks and a CUDA kernel gated behind `WITH_FLASH_ATTN` belong
-to the subsequent CUDA work.
+tests. See [CUDA bidirectional attention](cuda_bidirectional_attention.md) for
+the subsequent CUDA implementation gated behind `WITH_FLASH_ATTN`.
 
 The local native CPU/Metal suite passed 674 tests with 33 skips; the CPU-only
 build passed 403 with 16 skips. Storage/translation Python regressions passed
