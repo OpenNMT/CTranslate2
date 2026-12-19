@@ -1802,6 +1802,21 @@ TEST_P(OpDeviceFPTest, Conv1DLongOutput) {
   }
 }
 
+#ifdef CT2_WITH_CUDA
+TEST(GPUPrimitiveTest, Conv1DTiledWorkspace) {
+  SKIP_IF_NO_DEVICE(Device::CUDA);
+  // A grouped identity convolution just over the 256 MiB im2col limit.
+  StorageView input({2, 2, 65537});
+  for (dim_t i = 0; i < input.size(); ++i)
+    input.data<float>()[i] = float(i % 17 - 8);
+  StorageView weight({2, 1, 257}, 0.f);
+  weight.data<float>()[128] = weight.data<float>()[257 + 128] = 1.f;
+  StorageView output(DataType::FLOAT32, Device::CUDA);
+  ops::Conv1D(1, 128, 1, 2)(input.to(Device::CUDA), weight.to(Device::CUDA), output);
+  expect_storage_eq(output, input);
+}
+#endif
+
 TEST_P(OpDeviceFPTest, Conv1DNoBias) {
   const Device device = GetParam().device;
   const DataType dtype = GetParam().dtype;
