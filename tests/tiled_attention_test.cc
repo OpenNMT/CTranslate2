@@ -13,6 +13,16 @@
 
 namespace {
 
+// Exercise all kernel tiles independently of the operator's performance gate.
+bool run_tiled_kernel(const StorageView& q, const StorageView& k, const StorageView& v,
+                      const StorageView* lengths, float scale, StorageView& output) {
+  output.resize_as(q);
+  return mps::tiled_attention(q.dtype(), q.buffer(), k.buffer(), v.buffer(),
+                              lengths ? lengths->data<int32_t>() : nullptr,
+                              output.buffer(), q.dim(0) * q.dim(1), q.dim(2),
+                              k.dim(2), q.dim(3), scale);
+}
+
 StorageView reference_attention(const StorageView& q, const StorageView& k,
                                 const StorageView& v, const StorageView* lengths,
                                 float scale) {
@@ -83,14 +93,14 @@ TEST(MPSTiledAttentionTest, MatchesDoubleReferenceAcrossTilesMasksAndHeadTails) 
           SCOPED_TRACE(masked);
           const auto expected = reference_attention(q, k, v, masked ? &lengths : nullptr, scale);
           StorageView output(dtype, Device::MPS);
-          ASSERT_TRUE(ops::FusedAttention(true)(qgpu, kgpu, vgpu, masked ? &lgpu : nullptr,
-                                               scale, false, output));
+          ASSERT_TRUE(run_tiled_kernel(qgpu, kgpu, vgpu, masked ? &lgpu : nullptr,
+                                        scale, output));
           expect_storage_eq(output.to_float32(), expected,
                             dtype == DataType::FLOAT16 ? 3e-4f : 1e-4f);
           // Each tile owns its query rows, so exact Q/output aliasing is safe.
           auto in_place = qgpu;
-          ASSERT_TRUE(ops::FusedAttention(true)(in_place, kgpu, vgpu, masked ? &lgpu : nullptr,
-                                               scale, false, in_place));
+          ASSERT_TRUE(run_tiled_kernel(in_place, kgpu, vgpu, masked ? &lgpu : nullptr,
+                                        scale, in_place));
           expect_storage_eq(in_place.to_float32(), output.to_float32(), 0);
         }
       }
@@ -108,8 +118,8 @@ TEST(MPSTiledAttentionTest, LongContextMatchesDoubleReference) {
     q = q.to(dtype).to_float32(); k = k.to(dtype).to_float32(); v = v.to(dtype).to_float32();
     const auto expected = reference_attention(q, k, v, nullptr, .37f);
     StorageView output(dtype, Device::MPS);
-    ASSERT_TRUE(ops::FusedAttention(true)(q.to(dtype).to(Device::MPS), k.to(dtype).to(Device::MPS),
-                                         v.to(dtype).to(Device::MPS), nullptr, .37f, false, output));
+    ASSERT_TRUE(run_tiled_kernel(q.to(dtype).to(Device::MPS), k.to(dtype).to(Device::MPS),
+                                  v.to(dtype).to(Device::MPS), nullptr, .37f, output));
     expect_storage_eq(output.to_float32(), expected, dtype == DataType::FLOAT16 ? 3e-5f : 2e-6f);
   }
 }
@@ -117,15 +127,6 @@ TEST(MPSTiledAttentionTest, LongContextMatchesDoubleReference) {
 TEST(MPSTiledAttentionTest, RejectsUnsupportedShapesMetadataAndAliases) {
   SKIP_IF_NO_DEVICE(Device::MPS);
   StorageView q({1, 1, 33, 64}, .1f, Device::MPS), output(q.shape(), 0.f, Device::MPS);
-  const ops::FusedAttention attention(true);
-  StorageView wrong_lengths({33}, 33.f, Device::MPS),
-    cpu_lengths({33}, int32_t(33)), short_lengths({32}, int32_t(33), Device::MPS);
-  for (const auto* lengths : {&wrong_lengths, &cpu_lengths, &short_lengths})
-    EXPECT_FALSE(attention(q, q, q, lengths, 1.f, false, output));
-  auto half = q.to_float16();
-  EXPECT_FALSE(attention(q, half, q, nullptr, 1.f, false, output));
-  EXPECT_FALSE(attention(q, q, q, nullptr, 1.f, true, output));
-  EXPECT_FALSE(attention(q, q, q, nullptr, 1.f, false, q));
   for (dim_t depth : {0, 129})
     EXPECT_FALSE(mps::supports_tiled_attention(DataType::FLOAT32, depth));
   EXPECT_FALSE(mps::supports_tiled_attention(DataType::BFLOAT16, 64));
@@ -146,6 +147,109 @@ TEST(MPSTiledAttentionTest, RejectsUnsupportedShapesMetadataAndAliases) {
   EXPECT_FALSE(mps::tiled_attention(DataType::FLOAT32, q.buffer(), k.buffer(), v.buffer(),
     nullptr, static_cast<char*>(q.buffer()) + sizeof(float), 1, 33, 33, 64, 1.f));
 }
+
+TEST(MPSTiledAttentionTest, RejectsMalformedMasksBeforeChangingOutput) {
+  SKIP_IF_NO_DEVICE(Device::MPS);
+  StorageView q({1, 4, 32, 64}, float16_t(.1f), Device::MPS), k(q), v(q);
+  StorageView output({1}, float16_t(.7f), Device::MPS);
+  StorageView wrong_shape({128}, int32_t(32), Device::MPS);
+  StorageView null_mask({1, 4, 32}, static_cast<int32_t*>(nullptr), Device::MPS);
+  StorageView wrong_dtype({1, 4, 32}, 32.f, Device::MPS);
+  StorageView cpu_mask({1, 4, 32}, int32_t(32));
+  StorageView short_mask({1, 4, 31}, int32_t(32), Device::MPS);
+  const auto* original = output.buffer();
+  for (const auto* mask : {&wrong_shape, &null_mask, &wrong_dtype, &cpu_mask, &short_mask}) {
+    EXPECT_FALSE(ops::FusedAttention(true)(q, k, v, mask, .125f, false, output));
+    EXPECT_EQ(output.buffer(), original);
+    EXPECT_EQ(output.shape(), (Shape{1}));
+    expect_storage_eq(output, StorageView({1}, float16_t(.7f)));
+  }
+  auto full_precision = q.to_float32();
+  EXPECT_FALSE(ops::FusedAttention(true)(q, full_precision, v, nullptr, .125f, false, output));
+  EXPECT_FALSE(ops::FusedAttention(true)(q, k, v, nullptr, .125f, true, output));
+}
+
+TEST(MPSTiledAttentionTest, RejectsInputViewsBeforeOutputReallocation) {
+  SKIP_IF_NO_DEVICE(Device::MPS);
+  StorageView q({1, 4, 32, 64}, float16_t(.1f), Device::MPS);
+  StorageView k({1, 4, 16, 64}, float16_t(.2f), Device::MPS), v(k);
+  const ops::FusedAttention attention(true);
+  for (int input : {0, 1, 2}) {
+    SCOPED_TRACE(input);
+    StorageView output(k.shape(), float16_t(.3f), Device::MPS);
+    const auto* original = output.buffer();
+    StorageView alias(k.shape(), output.data<float16_t>(), Device::MPS);
+    StorageView mask({1, 4, 32}, reinterpret_cast<int32_t*>(output.buffer()), Device::MPS);
+    EXPECT_FALSE(attention(q, input == 0 ? alias : k, input == 1 ? alias : v,
+                           input == 2 ? &mask : nullptr, .125f, false, output));
+    EXPECT_EQ(output.buffer(), original);
+    EXPECT_EQ(output.shape(), k.shape());
+    expect_storage_eq(output, StorageView(k.shape(), float16_t(.3f)));
+  }
+  StorageView partial({1}, q.data<float16_t>() + 1, Device::MPS);
+  EXPECT_FALSE(attention(q, k, v, nullptr, .125f, false, partial));
+}
+
+TEST(MPSTiledAttentionTest, ShortOperatorMatchesReferenceAndAllowsExactQueryAlias) {
+  SKIP_IF_NO_DEVICE(Device::MPS);
+  if (!mps::supports_tiled_attention(DataType::FLOAT32, 64))
+    GTEST_SKIP() << "Tiled matrix pipeline unavailable";
+  for (DataType dtype : {DataType::FLOAT32, DataType::FLOAT16}) {
+    StorageView q({1, 4, 32, 64}), k(q.shape()), v(q.shape());
+    for (dim_t i = 0; i < q.size(); ++i) {
+      q.at<float>(i) = std::sin(float(i) * .17f);
+      k.at<float>(i) = std::cos(float(i) * .13f);
+      v.at<float>(i) = std::sin(float(i) * .23f);
+    }
+    q = q.to(dtype).to_float32(); k = k.to(dtype).to_float32(); v = v.to(dtype).to_float32();
+    StorageView lengths({1, 4, 32}, DataType::INT32);
+    for (dim_t i = 0; i < lengths.size(); ++i)
+      lengths.at<int32_t>(i) = int32_t(i % 37) - 2;
+    auto qgpu = q.to(dtype).to(Device::MPS);
+    const auto kgpu = k.to(dtype).to(Device::MPS), vgpu = v.to(dtype).to(Device::MPS);
+    const auto mask = lengths.to(Device::MPS);
+    if (dtype == DataType::FLOAT32) {
+      StorageView output(dtype, Device::MPS);
+      EXPECT_FALSE(ops::FusedAttention(true)(qgpu, kgpu, vgpu, &mask, .125f, false, output));
+      continue;
+    }
+    for (bool masked : {false, true}) {
+      const auto expected = reference_attention(q, k, v, masked ? &lengths : nullptr, .125f);
+      StorageView output(dtype, Device::MPS);
+      ASSERT_TRUE(ops::FusedAttention(true)(qgpu, kgpu, vgpu, masked ? &mask : nullptr,
+                                           .125f, false, output));
+      auto in_place = qgpu;
+      ASSERT_TRUE(ops::FusedAttention(true)(in_place, kgpu, vgpu, masked ? &mask : nullptr,
+                                           .125f, false, in_place));
+      expect_storage_eq(output.to_float32(), expected, dtype == DataType::FLOAT16 ? 5e-4f : 1e-5f);
+      expect_storage_eq(in_place.to_float32(), output.to_float32(), 0);
+    }
+  }
+}
+
+TEST(MPSTiledAttentionTest, SlowerShapesRetainGenericAttentionWhenOptedIn) {
+  SKIP_IF_NO_DEVICE(Device::MPS);
+  for (DataType dtype : {DataType::FLOAT32, DataType::FLOAT16})
+    for (const Shape& shape : {Shape{1, 4, 128, 64}, Shape{1, 4, 512, 64},
+                              Shape{1, 12, 1500, 64}, Shape{1, 4, 2048, 64},
+                              Shape{1, 16, 1024, 128}, Shape{1, 4, 32, 65}}) {
+      SCOPED_TRACE(::testing::Message() << dtype_name(dtype) << ' ' << shape[2] << ' ' << shape[3]);
+      auto q = StorageView(shape, .1f).to(dtype).to(Device::MPS);
+      auto k = q, v = q;
+      auto output = StorageView({1}, .7f).to(dtype).to(Device::MPS);
+      const auto* original = output.buffer();
+      EXPECT_FALSE(ops::FusedAttention(true)(q, k, v, nullptr, .125f, false, output));
+      EXPECT_EQ(output.buffer(), original);
+      EXPECT_EQ(output.shape(), (Shape{1}));
+      // Exercise the actual shared fallback on the Whisper encoder shape.
+      if (shape[2] == 1500) {
+        layers::dot_product_attention(q, k, v, nullptr, nullptr, nullptr, nullptr, nullptr,
+          0, 0, 0, output, nullptr, true, .125f, false, false, 1,
+          nullptr, nullptr, false, 0, 0, 0, 0, true);
+        expect_storage_eq(output.to_float32(), q.to_float32(), dtype == DataType::FLOAT16 ? 2e-4f : 1e-5f);
+      }
+    }
+}
 #endif
 
 class TiledAttentionDispatchTest : public ::testing::TestWithParam<Device> {
@@ -161,8 +265,9 @@ TEST_P(TiledAttentionDispatchTest, SharedHelperRetainsGenericFallbacks) {
     if (mayiuse_bfloat16(device)) types.push_back(DataType::BFLOAT16);
   }
   for (DataType dtype : types)
-    for (dim_t depth : {7, 129}) {
-      StorageView q({1, 2, 33, depth}), k(q.shape()), v(q.shape());
+    for (const Shape& shape : {Shape{1, 4, 32, 64}, Shape{1, 2, 33, 7}, Shape{1, 2, 33, 129}}) {
+      const dim_t depth = shape[3];
+      StorageView q(shape), k(q.shape()), v(q.shape());
       for (dim_t i = 0; i < q.size(); ++i) {
         q.at<float>(i) = std::sin(float(i) * .17f);
         k.at<float>(i) = std::cos(float(i) * .13f);

@@ -11,6 +11,7 @@
 #include "ctranslate2/devices.h"
 #include "ctranslate2/ops/ops.h"
 #include "ctranslate2/ops/fused_attention.h"
+#include "mps/kernels.h"
 
 using namespace ctranslate2;
 
@@ -262,12 +263,21 @@ void benchmark_matrix_and_indexing() {
   }
 }
 
-void benchmark_bidirectional_attention() {
+void benchmark_bidirectional_attention(bool short_only = false) {
   const size_t samples = samples_from_env(20);
   struct Shape { dim_t batch, heads, queries, keys, depth; };
-  const std::vector<Shape> shapes{{1, 4, 32, 32, 64}, {1, 4, 128, 128, 64},
+  std::vector<Shape> shapes{{1, 4, 32, 32, 64}, {1, 4, 128, 128, 64},
     {1, 4, 512, 512, 64}, {2, 4, 512, 512, 64}, {1, 12, 1500, 1500, 64},
     {1, 4, 2048, 2048, 64}, {1, 16, 1024, 1024, 128}, {1, 4, 33, 512, 65}};
+  if (short_only) {
+    shapes.clear();
+    for (dim_t heads : {1, 4, 12})
+      for (dim_t queries : {2, 16, 32})
+        for (dim_t depth : {7, 32, 64})
+          shapes.push_back({1, heads, queries, queries, depth});
+    shapes.push_back({2, 4, 32, 16, 64});
+    shapes.push_back({1, 4, 32, 33, 64});
+  }
   for (DataType dtype : {DataType::FLOAT16, DataType::FLOAT32})
     for (const auto& s : shapes) {
       StorageView q({s.batch, s.heads, s.queries, s.depth}),
@@ -281,7 +291,8 @@ void benchmark_bidirectional_attention() {
         for (dim_t row = 0; row < s.queries; ++row)
           lengths.at<int32_t>(b * s.queries + row) = s.keys - (b % 3) * (s.keys / 4);
       lengths = lengths.to(Device::MPS);
-      StorageView scores(dtype, Device::MPS), generic(dtype, Device::MPS), tiled(dtype, Device::MPS);
+      StorageView scores(dtype, Device::MPS), generic(dtype, Device::MPS), tiled(dtype, Device::MPS),
+        selected(dtype, Device::MPS);
       const float scale = 1.f / std::sqrt(float(s.depth));
       for (bool masked : {false, true}) {
         const auto* mask = masked ? &lengths : nullptr;
@@ -291,28 +302,47 @@ void benchmark_bidirectional_attention() {
           ops::MatMul()(scores, v, generic);
         };
         const auto run_tiled = [&] {
-          if (!ops::FusedAttention(true)(q, k, v, mask, scale, false, tiled))
+          tiled.resize_as(q);
+          if (!mps::tiled_attention(dtype, q.buffer(), k.buffer(), v.buffer(),
+                                    mask ? mask->data<int32_t>() : nullptr, tiled.buffer(),
+                                    s.batch * s.heads, s.queries, s.keys, s.depth, scale))
             throw std::runtime_error("Tiled attention unavailable on this device/shape");
         };
-        run_generic(); run_tiled();
-        const auto a = generic.to_float32().to_vector<float>(), b = tiled.to_float32().to_vector<float>();
+        bool selected_tiled = false;
+        const auto run_selected = [&] {
+          selected_tiled = ops::FusedAttention(true)(q, k, v, mask, scale, false, selected);
+          if (!selected_tiled) {
+            ops::MatMul(false, true, scale)(q, k, scores);
+            ops::SoftMax()(scores, mask, scores);
+            ops::MatMul()(scores, v, selected);
+          }
+        };
+        run_generic(); run_tiled(); run_selected();
+        const auto a = generic.to_float32().to_vector<float>(), b = tiled.to_float32().to_vector<float>(),
+          c = selected.to_float32().to_vector<float>();
         float error = 0;
         for (size_t i = 0; i < a.size(); ++i) {
-          if (!std::isfinite(a[i]) || !std::isfinite(b[i]))
+          if (!std::isfinite(a[i]) || !std::isfinite(b[i]) || !std::isfinite(c[i]))
             throw std::runtime_error("Nonfinite attention output");
-          error = std::max(error, std::abs(a[i] - b[i]));
+          error = std::max(error, std::max(std::abs(a[i] - b[i]), std::abs(a[i] - c[i])));
         }
         if (error > (dtype == DataType::FLOAT32 ? 1e-4f : 2e-3f))
           throw std::runtime_error("Attention parity check failed");
         for (bool sync_each : {false, true})
           for (int round = 0; round < 3; ++round) {
-            double generic_ms, tiled_ms;
-            if (round % 2 == 0) {
+            double generic_ms, tiled_ms, selected_ms;
+            if (round == 0) {
               generic_ms = benchmark(run_generic, samples, sync_each);
               tiled_ms = benchmark(run_tiled, samples, sync_each);
+              selected_ms = benchmark(run_selected, samples, sync_each);
+            } else if (round == 1) {
+              tiled_ms = benchmark(run_tiled, samples, sync_each);
+              selected_ms = benchmark(run_selected, samples, sync_each);
+              generic_ms = benchmark(run_generic, samples, sync_each);
             } else {
-              tiled_ms = benchmark(run_tiled, samples, sync_each);
+              selected_ms = benchmark(run_selected, samples, sync_each);
               generic_ms = benchmark(run_generic, samples, sync_each);
+              tiled_ms = benchmark(run_tiled, samples, sync_each);
             }
             std::cout << "attention dtype=" << dtype_name(dtype) << " batch=" << s.batch
               << " heads=" << s.heads << " queries=" << s.queries << " keys=" << s.keys
@@ -320,6 +350,8 @@ void benchmark_bidirectional_attention() {
               << " mode=" << (sync_each ? "synchronized" : "queued")
               << std::fixed << std::setprecision(6) << " generic_ms=" << generic_ms
               << " tiled_ms=" << tiled_ms << " speedup=" << generic_ms / tiled_ms
+              << " selected_path=" << (selected_tiled ? "tiled" : "generic")
+              << " selected_ms=" << selected_ms << " selected_speedup=" << generic_ms / selected_ms
               << std::scientific << " max_abs_error=" << error << " samples=" << samples << '\n';
           }
       }
@@ -355,5 +387,7 @@ int main(int argc, char* argv[]) {
     benchmark_matrix_and_indexing();
   if (requested == "bidirectional-attention")
     benchmark_bidirectional_attention();
+  if (requested == "bidirectional-attention-short")
+    benchmark_bidirectional_attention(true);
   return 0;
 }

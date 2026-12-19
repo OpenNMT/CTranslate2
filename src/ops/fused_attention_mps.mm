@@ -3,6 +3,9 @@
 #include "mps/kernels.h"
 #include "mps/ops_utils.h"
 
+#include <cmath>
+#include <cstdint>
+
 namespace ctranslate2 {
   namespace ops {
 
@@ -64,9 +67,43 @@ namespace ctranslate2 {
       const dim_t num_heads = interleaved_layout ? queries.dim(2) : queries.dim(1);
       const dim_t query_length = interleaved_layout ? queries.dim(1) : queries.dim(2);
       const dim_t matrix_batch = queries.dim(0) * num_heads;
-      if (_allow_tiled && (!standard_layout
-                          || (values_lengths && values_lengths->size() != matrix_batch * query_length)))
-        return false;
+      if (_allow_tiled) {
+        // Measured FP16 single-tile wins through fewer dispatches. Larger shapes,
+        // including Whisper's 1500-token encoder, are faster with generic GEMM
+        // attention on M1. Keep them generic even when the caller opts in.
+        if (!standard_layout || queries.dtype() != DataType::FLOAT16
+            || queries.dim(0) <= 0 || num_heads <= 0 || matrix_batch < 4 || matrix_batch > 12
+            || query_length < 16 || query_length > 32
+            || keys.dim(2) < 16 || keys.dim(2) > 32
+            || (queries.dim(3) != 32 && queries.dim(3) != 64)
+            || !std::isfinite(queries_scale)
+            || !queries.buffer() || !keys.buffer() || !values.buffer()
+            || (!output.buffer() && !output.empty()))
+          return false;
+        const auto aligned = [](const StorageView& x) {
+          return reinterpret_cast<uintptr_t>(x.buffer()) % x.item_size() == 0;
+        };
+        if (!aligned(queries) || !aligned(keys) || !aligned(values) || !aligned(output)
+            || (values_lengths && (!values_lengths->buffer() || !aligned(*values_lengths)
+                || values_lengths->shape() != Shape{queries.dim(0), num_heads, query_length})))
+          return false;
+
+        // Validate views before resize_as: reallocating output could otherwise
+        // invalidate a non-owning input view into its current allocation.
+        const auto overlaps = [&](const StorageView& input) {
+          if (!output.buffer())
+            return false;
+          const auto a = reinterpret_cast<uintptr_t>(input.buffer());
+          const auto b = reinterpret_cast<uintptr_t>(output.buffer());
+          const uint64_t input_bytes = uint64_t(input.size()) * input.item_size();
+          const uint64_t output_bytes = uint64_t(queries.size()) * queries.item_size();
+          return a <= b ? b - a < input_bytes : a - b < output_bytes;
+        };
+        if (overlaps(keys) || overlaps(values) || (values_lengths && overlaps(*values_lengths))
+            || (overlaps(queries)
+                && (output.buffer() != queries.buffer() || output.size() != queries.size())))
+          return false;
+      }
       output.resize_as(queries);
       if (_allow_tiled)
         return mps::tiled_attention(queries.dtype(), queries.buffer(), keys.buffer(), values.buffer(),

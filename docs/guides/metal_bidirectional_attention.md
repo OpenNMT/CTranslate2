@@ -6,12 +6,13 @@ query-by-key attention matrix. The implementation is independent of any model.
 
 ## Calling the operator
 
-`ops::FusedAttention(/*allow_tiled=*/true)` opts into the tiled path. Its inputs
-must be contiguous MPS tensors with the following shapes:
+`ops::FusedAttention(/*allow_tiled=*/true)` allows the operator to select the tiled
+path. It does not force a kernel that benchmarks slower. Inputs must be
+contiguous MPS tensors with the following shapes:
 
 | Tensor | Shape | Type |
 | --- | --- | --- |
-| Queries | batch, heads, queries, depth | FP32 or FP16 |
+| Queries | batch, heads, queries, depth | FP16 |
 | Keys and values | batch, heads, keys, depth | Same as queries |
 | Optional prefix lengths | batch, heads, queries | INT32 |
 | Output | Same as queries | Same type and device as queries |
@@ -21,11 +22,19 @@ can have a different prefix. Omitting lengths gives full bidirectional attention
 expanded causal prefixes also work. A fully masked query produces zero. Scores,
 softmax statistics and output accumulators are FP32 even with FP16 inputs.
 
-The tiled kernel requires an Apple GPU family 7 or newer device exposing a
+The operator selects tiled attention only for the qualified FP16 region:
+16–32 queries, 16–32 keys, depth 32 or 64, and 4–12 batch-times-head matrices.
+All other shapes and FP32 inputs return `false` so the shared helper retains
+generic attention. This excludes Whisper's 1500-token encoder, longer contexts,
+depth-128 attention, and tiny cases where generic dispatch was faster.
+
+The underlying FP32/FP16 kernel requires an Apple GPU family 7 or newer device exposing a
 32-lane, 128-thread simdgroup matrix pipeline. Query length must be 2–4096,
 key length 1–4096, and head depth 1–128. Head and sequence tails are supported.
 The scale must be finite. Exact query/output aliasing is supported; partial
-overlap or output overlap with keys, values or lengths is rejected.
+overlap or output overlap with keys, values or lengths is rejected before
+resizing output. Prefix lengths must have the exact BHT shape and a non-null,
+element-aligned buffer. A flat tensor with the same number of elements is rejected.
 
 The operator returns `false` for unsupported configurations. Callers must then
 use their generic attention implementation. The shared `dot_product_attention`
@@ -50,6 +59,7 @@ build/tests/ctranslate2_test tests/data \
 CT2_MPS_DISABLE_TILED_ATTENTION=1 build/tests/ctranslate2_test tests/data \
   --gtest_filter='*TiledAttentionDispatchTest.*'
 CT2_MPS_BENCH_SAMPLES=20 build/tests/benchmark_mps bidirectional-attention
+CT2_MPS_BENCH_SAMPLES=200 build/tests/benchmark_mps bidirectional-attention-short
 ```
 
 The tests compare against a double-precision scalar reference using the actual
@@ -60,17 +70,29 @@ One identity-value case exposes the softmax probabilities themselves for the
 reference comparison. Attention-score requests must populate their result even
 when the tiled option is set; softcap, causal-window, bidirectional-window and
 interleaved-query fallback paths are checked individually.
-Specialized execution tests explicitly skip on unsupported GPUs.
+Specialized execution tests explicitly skip on unsupported GPUs. Large-context
+and FP32 numerical tests call the underlying kernel directly, independently of
+the operator's performance gate. Operator tests cover short-shape selection,
+rejected views before output reallocation, malformed masks, and Whisper fallback.
 
-The benchmark compares the operator with MPS `MatMul + SoftMax + MatMul` on
+The benchmark compares raw tiled execution and the operator's selected path
+with MPS `MatMul + SoftMax + MatMul` on
 identical inputs. It checks numerical parity first and performs five warm-up
-calls before each measurement. Three rounds alternate path order. Queued mode
+calls before each measurement. Three rounds rotate path order. Queued mode
 synchronizes after a batch of calls; synchronized mode waits after every call.
-Reported milliseconds include host dispatch and GPU completion. Both outputs
+Reported milliseconds include host dispatch and GPU completion. All outputs
 and the generic score tensor coexist during measurement, so these runs do not
-measure peak-memory savings. Operator timings are not model-level speedups.
+measure peak-memory savings. `selected_path` identifies the operator's decision;
+`selected_ms` and `selected_speedup` include generic fallback dispatch overhead.
+`tiled_ms` measures the raw kernel even when the operator rejects that shape.
+Operator timings are not model-level speedups.
 
-### M1 measurements
+The [dispatch and Whisper report](../benchmarks/metal_bidirectional_attention/m1-20261219-dispatch/README.md)
+contains current selected-path timings, the expanded short-shape sweep and real
+Whisper encoder/decoder measurements against upstream. Whisper uses generic
+attention even when the encoder explicitly opts in; no Whisper speedup is claimed.
+
+### Historical raw-kernel measurements
 
 Measured on 2026-12-18 using an Apple M1 MacBook Air, 7 GPU cores, 8 GB unified
 memory, macOS 27.0.1, and a Release arm64 build with Accelerate and Ruy. The base
@@ -97,18 +119,16 @@ rounds of 20 calls per path, after the warm-ups described above.
 | FP32 | 1 × 16 | 1024 × 1024 | 128 | 8.5935 | 21.2234 | 0.40× | 0.42× |
 | FP32 | 1 × 4 | 33 × 512 | 65 | 0.1638 | 0.3782 | 0.43× | 0.68× |
 
-Speedup is generic time divided by tiled time; values below one mean the tiled
-path is slower. The short case benefits from fewer dispatches, but the current
-kernel loses to generic GEMM-based attention at larger sizes on this machine.
+Speedup is generic time divided by tiled time; values below one mean the raw
+kernel is slower. These are the experiments that motivated the operator's
+performance gate; rejected shapes no longer select this slower kernel.
 Short queued rounds last only a few milliseconds and show substantial timing
 variation; synchronized measurements are steadier. Prefix masking helps some
 shapes: the queued 2 × 4-head, 512-token case measures 1.23× for FP16 and 1.19×
 for FP32, while most longer cases still lose. The command emits every masked
 and unmasked round so results can be checked on another device.
-These measurements do not justify enabling it by default for Whisper or other
-models. The 128-depth kernels particularly need further work. Other Apple GPU
-generations, cold latency, full-model quality/throughput and peak memory remain
-to be qualified.
+The 128-depth kernels particularly need further work. Other Apple GPU generations
+and peak memory remain to be qualified. Model defaults remain unchanged.
 
 Both unmasked and prefix-masked benchmark outputs passed parity checks. Across
 all benchmark shapes, maximum absolute differences from generic attention were
@@ -117,9 +137,8 @@ differences, separate from the scalar-reference tolerances in the regression
 tests. See [CUDA bidirectional attention](cuda_bidirectional_attention.md) for
 the subsequent CUDA implementation gated behind `WITH_FLASH_ATTN`.
 
-The local native CPU/Metal suite passed 674 tests with 33 skips; the CPU-only
-build passed 403 with 16 skips. Storage/translation Python regressions passed
-73 with 5 skips. The shared-helper tests also passed with tiled attention
-explicitly disabled. Native CPU/Metal and Python tests were revalidated after
-combining the CUDA work. Additional Apple GPUs remain untested; CUDA results
-are reported separately in the linked CUDA guide.
+After the dispatch and safety fixes, the local native CPU/Metal suite passed
+678 tests with 33 skips. Storage/translation Python regressions passed 73 with
+5 skips. The shared-helper tests also passed with tiled attention explicitly
+disabled, including the qualified short shape. Additional Apple GPUs remain
+untested; CUDA results are reported separately in the linked CUDA guide.
