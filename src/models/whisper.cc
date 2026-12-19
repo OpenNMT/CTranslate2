@@ -6,6 +6,7 @@
 
 #include "dispatch.h"
 #include "dtw.h"
+#include "env.h"
 
 #ifdef CT2_WITH_CUDA
 #  include "cuda/utils.h"
@@ -768,6 +769,7 @@ namespace ctranslate2 {
       const size_t _timestamp_begin_id;
       const size_t _timestamp_end_id;
       const size_t _max_initial_timestamp_id;
+      const bool _use_fused_timestamp_rules;
 
     public:
       ApplyTimestampRules(const size_t eot_id,
@@ -780,6 +782,7 @@ namespace ctranslate2 {
         , _timestamp_begin_id(timestamp_begin_id)
         , _timestamp_end_id(timestamp_end_id)
         , _max_initial_timestamp_id(max_initial_timestamp_id)
+        , _use_fused_timestamp_rules(read_bool_from_env("CT2_USE_FUSED_TIMESTAMP_RULES", true))
       {
       }
 
@@ -855,7 +858,7 @@ namespace ctranslate2 {
         // Apply all changes to the logits before checking the timestamp probability.
         disable_tokens.apply();
 
-        if (logits.device() != Device::CPU && logits.device() != Device::CUDA) {
+        if (!_use_fused_timestamp_rules) {
           apply_with_disable_tokens(logits, disable_tokens, rules);
           return;
         }
@@ -867,7 +870,7 @@ namespace ctranslate2 {
       }
 
     private:
-      // The same rules through DisableTokens and a log softmax, for devices without the op.
+      // Common reference path, selectable on every backend for troubleshooting.
       void apply_with_disable_tokens(StorageView& logits,
                                      DisableTokens& disable_tokens,
                                      const std::vector<int32_t>& rules) {

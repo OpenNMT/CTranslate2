@@ -32,24 +32,22 @@ namespace ctranslate2 {
       // Decompose the linear index
       const int c_offset = idx / kernel_size;
       const int k_offset = idx - c_offset * kernel_size;
-      const int ti_idx = blockIdx.y;
       const int batch_group = blockIdx.z;
       const int batch_idx = batch_group / groups;
       const int group_idx = batch_group - batch_idx * groups;
-
-      // Calculate input position
-      const int ti = ti_idx * stride - padding;
-      const int window_i = dilation * k_offset + ti;
 
       // Calculate input offset
       const int batch_offset = batch_idx * in_batch_stride;
       const int group_offset = group_idx * in_group_stride;
       const int channel_offset = c_offset * input_length;
 
-      // Fill output
-      const int input_idx = batch_offset + group_offset + channel_offset + window_i;
-      const int output_idx = (batch_group * output_length + ti_idx) * k + idx;
-      output[output_idx] = window_i >= 0 && window_i < input_length ? input[input_idx] : T(0.f);
+      for (int ti_idx = blockIdx.y; ti_idx < output_length; ti_idx += gridDim.y) {
+        const int ti = ti_idx * stride - padding;
+        const int window_i = dilation * k_offset + ti;
+        const int input_idx = batch_offset + group_offset + channel_offset + window_i;
+        const int output_idx = (batch_group * output_length + ti_idx) * k + idx;
+        output[output_idx] = window_i >= 0 && window_i < input_length ? input[input_idx] : T(0.f);
+      }
     }
 
     // Generic template implementation
@@ -83,7 +81,7 @@ namespace ctranslate2 {
       const dim_t in_group_stride = in_batch_stride / _groups;
       const int threads = 256;
       const dim3 grid((k + threads - 1) / threads,
-                      output_length,
+                      output_length < 65535 ? output_length : 65535,
                       batch_size * _groups);
 
       im2col_transposed_kernel<<<grid, threads, 0, cuda::get_cuda_stream()>>>(

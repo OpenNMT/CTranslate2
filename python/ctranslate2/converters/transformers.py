@@ -2622,7 +2622,6 @@ class Gemma3Loader(ModelLoader):
             rotary_base=rope_local_base_freq,  # Default to local base freq
             num_heads_kv=num_heads_kv,
             head_dim=head_dim,
-            sliding_window=sliding_window,  # Default to local sliding window
             pre_post_layer_norm=True,
             quant_type=quant_type,
             quant_group_size=quant_group_size,
@@ -2658,6 +2657,7 @@ class Gemma3Loader(ModelLoader):
                 layer.self_attention.sliding_window = np.dtype("int32").type(
                     sliding_window
                 )
+                layer.self_attention.absolute_window = sliding_window > 0
 
         text_model = getattr(model.model, "language_model", model.model)
         self.set_decoder(spec.decoder, text_model, quant_type)
@@ -4691,6 +4691,9 @@ class T5GemmaLoader(ModelLoader):
                 qkv_split_layers[2], layer.self_attn.v_proj, quant_type=quant_type
             )
             utils.fuse_linear(layer_spec.self_attention.linear[0], qkv_split_layers)
+            softcap = getattr(encoder_config, "attn_logit_softcapping", None)
+            if softcap:
+                layer_spec.self_attention.attn_logit_softcapping = np.float32(softcap)
             self.set_linear(
                 layer_spec.self_attention.linear[1],
                 layer.self_attn.o_proj,
@@ -4753,6 +4756,9 @@ class T5GemmaLoader(ModelLoader):
                 qkv_split_layers[2], layer.self_attn.v_proj, quant_type=quant_type
             )
             utils.fuse_linear(layer_spec.self_attention.linear[0], qkv_split_layers)
+            softcap = getattr(decoder_config, "attn_logit_softcapping", None)
+            if softcap:
+                layer_spec.self_attention.attn_logit_softcapping = np.float32(softcap)
             self.set_linear(
                 layer_spec.self_attention.linear[1],
                 layer.self_attn.o_proj,
@@ -4769,6 +4775,10 @@ class T5GemmaLoader(ModelLoader):
                 layer_spec.external_post_encoder_attention_layer_norm,
                 layer.post_cross_attn_layernorm,
             )
+
+            softcap = getattr(decoder_config, "attn_logit_softcapping", None)
+            if softcap:
+                layer_spec.attention.attn_logit_softcapping = np.float32(softcap)
 
             # Cross-attention Q projection
             self.set_linear(

@@ -301,6 +301,7 @@ namespace ctranslate2 {
       std::unique_ptr<layers::DramaTower> tower;
       std::unique_ptr<layers::FishDACDecoder> codec;
       std::unique_ptr<layers::FishDACReferenceEncoder> reference_encoder;
+      std::mutex reference_encoder_mutex;
       dim_t max_context;
       dim_t vocabulary;
       int32_t eos;
@@ -679,6 +680,7 @@ namespace ctranslate2 {
         throw std::runtime_error(
             "This checkpoint has no reference encoder; reconvert from the official codec.pth");
       // Construct lazily: decoder-only checkpoints and generation remain compatible.
+      std::lock_guard<std::mutex> lock(_impl->reference_encoder_mutex);
       if (!_impl->reference_encoder)
         _impl->reference_encoder =
             std::make_unique<layers::FishDACReferenceEncoder>(*_impl->model());

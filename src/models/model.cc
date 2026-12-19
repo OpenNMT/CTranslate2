@@ -198,6 +198,15 @@ namespace ctranslate2 {
                                                      _saved_compute_type,
                                                      device,
                                                      device_index);
+      // T5Gemma2 residuals can overflow FP16. The merged attention flag is
+      // available before shared norm aliases are registered.
+      const bool float32_activations = update_weight && device != Device::CPU
+        && _effective_compute_type == ComputeType::FLOAT16
+        && get_flag_with_default("decoder/layer_0/self_attention/merged_encoder_attention", false);
+      if (float32_activations) {
+        _effective_compute_type = ComputeType::FLOAT32;
+        register_variable("float32_activations", StorageView(int8_t(1)));
+      }
       _preferred_size_multiple = get_preferred_size_multiple(_effective_compute_type,
                                                              device,
                                                              device_index);
@@ -206,6 +215,8 @@ namespace ctranslate2 {
         DataType weight_dtype = DataType::FLOAT32;
         DataType float_dtype = DataType::FLOAT32;
         std::tie(weight_dtype, float_dtype) = compute_type_to_data_type(_effective_compute_type);
+        if (float32_activations)
+          weight_dtype = DataType::FLOAT16;
         if (_use_flash_attention && (float_dtype != DataType::FLOAT16 && float_dtype != DataType::BFLOAT16))
           throw std::runtime_error("FlashAttention only support fp16 and bf16 data type");
 

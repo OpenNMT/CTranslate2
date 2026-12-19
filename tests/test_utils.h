@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include "ctranslate2/devices.h"
 #include "ctranslate2/storage_view.h"
 
 #include "type_dispatch.h"
@@ -69,6 +70,18 @@ inline void expect_storage_eq(const StorageView& got,
   assert_vector_eq(got.shape(), expected.shape());
   TYPE_DISPATCH(got.dtype(), expect_array_eq(got_cpu.data<T>(), expected_cpu.data<T>(), got.size(), static_cast<T>(abs_diff)));
 }
+
+#ifdef CT2_WITH_MPS
+constexpr Device gpu_device = Device::MPS;
+#elif defined(CT2_WITH_CUDA)
+constexpr Device gpu_device = Device::CUDA;
+#endif
+
+#define SKIP_IF_NO_DEVICE(device) \
+  do { \
+    if (!ctranslate2::get_device_count(device)) \
+      GTEST_SKIP() << "No " << ctranslate2::device_to_str(device) << " device"; \
+  } while (0)
 
 struct FloatType {
   Device device;

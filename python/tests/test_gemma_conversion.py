@@ -96,7 +96,9 @@ def _make_gemma_case(
 
 @pytest.fixture(scope="module", params=[2, 3], ids=["gemma2", "gemma3"])
 def gemma_case(request, tmp_path_factory):
-    return _make_gemma_case(request.param, tmp_path_factory)
+    # Cross the Gemma 3 local window during prefill and cached decoding.
+    options = {"sliding_window": 4} if request.param == 3 else {}
+    return _make_gemma_case(request.param, tmp_path_factory, **options)
 
 
 @pytest.fixture(
@@ -394,6 +396,7 @@ def test_gemma2_warns_once_when_flash_attention_falls_back(tmp_path_factory, cap
 
 def test_gemma_exports_attention_and_logit_settings(gemma_case):
     from ctranslate2.specs.attention_spec import RotaryScalingType
+    from ctranslate2.specs.model_spec import OPTIONAL
 
     family, model, loader, _, _ = gemma_case
     spec = loader.get_model_spec(copy.deepcopy(model))
@@ -403,7 +406,10 @@ def test_gemma_exports_attention_and_logit_settings(gemma_case):
     if family == 3:
         local, full = [layer.self_attention for layer in spec.decoder.layer]
         assert local.rotary_base == 2_048
-        assert local.sliding_window == 32
+        assert getattr(spec.decoder, "sliding_window", OPTIONAL) is OPTIONAL
+        assert local.sliding_window == model.config.sliding_window
+        assert local.absolute_window
+        assert full.absolute_window is OPTIONAL
         assert full.rotary_base == 65_536
         assert full.sliding_window == 0
         assert full.rotary_scaling_type == RotaryScalingType.Linear
@@ -414,6 +420,7 @@ def test_gemma_exports_attention_and_logit_settings(gemma_case):
     "device,compute_type",
     [
         ("cpu", "float32"),
+        pytest.param("cuda", "float32", marks=test_utils.require_cuda),
         pytest.param("mps", "float32", marks=test_utils.require_mps),
         pytest.param("mps", "float16", marks=test_utils.require_mps),
     ],
@@ -471,3 +478,41 @@ def test_gemma_scores_and_cached_decode_match_transformers(
         rtol=0,
         atol=tolerance,
     )
+
+
+def test_t5gemma_exports_attention_softcap():
+    torch = pytest.importorskip("torch")
+    transformers = pytest.importorskip("transformers", minversion="4.57")
+    if not hasattr(transformers, "T5GemmaModuleConfig"):
+        pytest.skip("T5Gemma is not available in this Transformers version")
+    from ctranslate2.converters.transformers import T5GemmaLoader
+
+    module = dict(
+        vocab_size=64,
+        hidden_size=32,
+        intermediate_size=64,
+        num_hidden_layers=2,
+        num_attention_heads=4,
+        num_key_value_heads=2,
+        head_dim=8,
+        sliding_window=32,
+        layer_types=["full_attention"] * 2,
+        attn_logit_softcapping=7.0,
+        max_position_embeddings=128,
+    )
+    config = transformers.T5GemmaConfig(
+        encoder=transformers.T5GemmaModuleConfig(**module),
+        decoder=transformers.T5GemmaModuleConfig(
+            cross_attention_hidden_size=32, **module
+        ),
+    )
+    torch.manual_seed(0)
+    model = transformers.T5GemmaForConditionalGeneration(config).eval()
+
+    spec = T5GemmaLoader().get_model_spec(model)
+    layers = list(spec.encoder.layer) + list(spec.decoder.layer)
+    assert len(layers) == 4
+    for layer in layers:
+        assert layer.self_attention.attn_logit_softcapping == pytest.approx(7.0)
+    for layer in spec.decoder.layer:
+        assert layer.attention.attn_logit_softcapping == pytest.approx(7.0)

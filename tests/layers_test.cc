@@ -3,6 +3,9 @@
 #include "ctranslate2/padder.h"
 
 class LayerDeviceFPTest : public ::testing::TestWithParam<FloatType> {
+  void SetUp() override {
+    SKIP_IF_NO_DEVICE(GetParam().device);
+  }
 };
 
 TEST(LayerTest, MakeRelativePositions1D) {
@@ -328,6 +331,112 @@ INSTANTIATE_TEST_SUITE_P(CUDA, LayerDeviceFPTest,
                                            FloatType{Device::CUDA, DataType::BFLOAT16, 1e-2}),
                          fp_test_name);
 #endif
+#if defined(CT2_WITH_MPS) || defined(CT2_WITH_CUDA)
+class T5GemmaPrecisionModel : public models::Model {
+public:
+  T5GemmaPrecisionModel(DataType saved_dtype, Device device, bool merged) {
+    register_variable("decoder/layer_0/self_attention/merged_encoder_attention",
+                      StorageView(int8_t(merged)));
+    register_variable("embeddings/weight", StorageView({4, 4}, std::vector<float>{
+        0, 1, 2, 3, 1, 2, 3, 4, 2, 3, 4, 5, 3, 4, 5, 6}).to(saved_dtype));
+    register_variable("norm/gamma", StorageView({4}, 1.5f).to(saved_dtype));
+    register_variable("decoder/layer_0/post_feedforward_layer_norm/gamma",
+                      StorageView({4}, 1.f).to(saved_dtype));
+    register_variable(merged ? "decoder/layer_0/self_attention/memory_kv/weight"
+                              : "decoder/layer_0/self_attention/linear_0/weight",
+                      StorageView({4, 4}, .5f).to(saved_dtype));
+    set_compute_type(device == gpu_device ? ComputeType::FLOAT16 : ComputeType::FLOAT32,
+                     device, 0);
+    set_device(device);
+  }
+protected:
+  std::unique_ptr<Model> clone() const override { return nullptr; }
+};
+
+TEST(GPULayerTest, T5GemmaPromotesNormsAtLoadOnlyForGPUHalfCompute) {
+  SKIP_IF_NO_DEVICE(gpu_device);
+  for (DataType saved_dtype : {DataType::FLOAT16, DataType::FLOAT32})
+    for (Device device : {Device::CPU, gpu_device})
+      for (bool merged : {false, true}) {
+        SCOPED_TRACE(::testing::Message() << int(saved_dtype) << ' '
+                                          << int(device) << ' ' << merged);
+        T5GemmaPrecisionModel model(saved_dtype, device, merged);
+        const DataType norm_dtype = device == Device::CPU || merged
+          ? DataType::FLOAT32 : DataType::FLOAT16;
+        layers::LayerNorm norm(model, "norm");
+        EXPECT_EQ(model.effective_compute_type(), device == gpu_device && !merged
+                  ? ComputeType::FLOAT16 : ComputeType::FLOAT32);
+        EXPECT_EQ(model.get_variable("norm/gamma").dtype(), norm_dtype);
+        EXPECT_EQ(norm.output_type(), norm_dtype);
+        expect_storage_eq(model.get_variable("norm/gamma").to_float32(),
+                          StorageView({4}, 1.5f));
+        const auto& weight = model.get_variable(merged
+          ? "decoder/layer_0/self_attention/memory_kv/weight"
+          : "decoder/layer_0/self_attention/linear_0/weight");
+        const auto weight_dtype = device == gpu_device ? DataType::FLOAT16 : DataType::FLOAT32;
+        EXPECT_EQ(weight.dtype(), weight_dtype);
+        EXPECT_EQ(model.get_variable("embeddings/weight").dtype(), weight_dtype);
+      }
+}
+
+TEST(GPULayerTest, T5GemmaPaddingRemovalRetainsMixedPrecisionResults) {
+  SKIP_IF_NO_DEVICE(gpu_device);
+  T5GemmaPrecisionModel model(DataType::FLOAT16, gpu_device, true);
+  ASSERT_TRUE(Padder::allow_padding_removal(gpu_device, model.effective_compute_type()));
+  layers::Embeddings embeddings(model, "embeddings");
+  layers::Dense dense(model, "decoder/layer_0/self_attention/memory_kv");
+  StorageView ids({2, 5}, std::vector<int32_t>{0, 1, 2, 0, 0, 1, 2, 3, 0, 1}, gpu_device);
+  StorageView padded(DataType::FLOAT32, gpu_device), expected(DataType::FLOAT32, gpu_device);
+  embeddings(ids, padded);
+  dense(padded, expected);
+  Padder padder(StorageView({2}, std::vector<int32_t>{3, 5}, gpu_device), 5);
+  padder.remove_padding(padded);
+  EXPECT_EQ(padded.shape(), (Shape{8, 4}));
+  StorageView actual(DataType::FLOAT32, gpu_device);
+  dense(padded, actual);
+  padder.add_padding(actual);
+  const auto x = actual.to_vector<float>(), y = expected.to_vector<float>();
+  for (dim_t row : {0, 1})
+    for (dim_t time = 0; time < (row == 0 ? 3 : 5); ++time)
+      for (dim_t col = 0; col < 4; ++col)
+        EXPECT_FLOAT_EQ(x[(row*5+time)*4+col], y[(row*5+time)*4+col]);
+}
+
+class PreservedEmbeddingModel : public models::Model {
+public:
+  PreservedEmbeddingModel(Device device, DataType saved_dtype, ComputeType compute_type) {
+    register_variable("embeddings/weight", StorageView({2, 2},
+                      std::vector<float>{1, 2, 3, 4}).to(saved_dtype));
+    set_compute_type(compute_type, device, 0);
+    set_device(device);
+  }
+protected:
+  bool is_quantizable(const std::string&) const override { return false; }
+  bool is_convertible(const StorageView&, const std::string&) const override { return false; }
+  std::unique_ptr<Model> clone() const override { return nullptr; }
+};
+
+TEST(GPULayerTest, PreservedEmbeddingStorageDoesNotEnableT5GemmaPromotion) {
+  SKIP_IF_NO_DEVICE(gpu_device);
+  for (Device device : {Device::CPU, gpu_device})
+    for (DataType saved_dtype : {DataType::FLOAT16, DataType::FLOAT32})
+      for (ComputeType compute_type : {ComputeType::FLOAT16, ComputeType::FLOAT32}) {
+        if (device == Device::CPU && compute_type == ComputeType::FLOAT16)
+          continue;
+        PreservedEmbeddingModel model(device, saved_dtype, compute_type);
+        layers::Embeddings embeddings(model, "embeddings");
+        StorageView ids({2}, std::vector<int32_t>{1, 0}, device);
+        StorageView output(saved_dtype, device);
+        for (int repeat = 0; repeat < 2; ++repeat) {
+          embeddings(ids, output);
+          EXPECT_EQ(output.dtype(), saved_dtype);
+          expect_storage_eq(output.to_float32(), StorageView({2, 2}, std::vector<float>{3, 4, 1, 2}));
+        }
+      }
+}
+
+#endif
+
 #ifdef CT2_WITH_MPS
 class QuantizedDenseModel : public models::Model {
 public:

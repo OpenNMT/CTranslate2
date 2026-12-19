@@ -147,6 +147,10 @@ namespace ctranslate2 {
                                              dim_t k,
                                              int activation);
 
+    void dense_f16_fp32(const float* input, const float16_t* weight,
+                         const float16_t* bias, const float* residual, float* output,
+                         dim_t rows, dim_t columns, dim_t depth);
+
     void gemv(DataType dtype,
               bool transpose_a,
               bool transpose_b,
@@ -208,6 +212,10 @@ namespace ctranslate2 {
                                   dim_t vocabulary_size);
     void mask_attention_window(DataType dtype, void* scores, const int32_t* lengths, dim_t rows,
                                 dim_t queries, dim_t keys, dim_t offset, dim_t window);
+
+    void timestamp_rules(DataType dtype, void* logits, const int32_t* rules,
+                          dim_t batch_size, dim_t vocabulary_size,
+                          dim_t timestamp_begin, dim_t timestamp_end, float mask_value);
 
     void prepare_length_mask(const int32_t* lengths,
                              dim_t batch_size,

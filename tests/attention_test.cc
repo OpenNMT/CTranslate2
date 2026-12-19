@@ -7,7 +7,11 @@
 #include <algorithm>
 #include <cmath>
 
-class WindowAttentionTest : public ::testing::TestWithParam<Device> {};
+class WindowAttentionTest : public ::testing::TestWithParam<Device> {
+  void SetUp() override {
+    SKIP_IF_NO_DEVICE(GetParam());
+  }
+};
 
 TEST_P(WindowAttentionTest, SoftcapPrecedesWindowAndCausalMask) {
   const Device device = GetParam();
@@ -51,6 +55,7 @@ INSTANTIATE_TEST_SUITE_P(MPS, WindowAttentionTest, ::testing::Values(Device::MPS
 #  include "cuda/utils.h"
 
 TEST(AttentionTest, Float16ScoreAccumulation) {
+  SKIP_IF_NO_DEVICE(Device::CUDA);
   const ctranslate2::cuda::UseTrueFp16GemmInScope use_true_fp16_gemm(true);
   // The unscaled dot product (160000) overflows FP16; the scaled score (20000) fits.
   for (const dim_t heads : {1, 2}) {
@@ -74,6 +79,7 @@ TEST(AttentionTest, Float16ScoreAccumulation) {
 }
 
 TEST(AttentionTest, LowPrecisionAlignmentWithCachedAlibi) {
+  SKIP_IF_NO_DEVICE(Device::CUDA);
   for (const DataType dtype : {DataType::FLOAT16, DataType::BFLOAT16}) {
     SCOPED_TRACE(dtype_name(dtype));
     StorageView queries = StorageView({1, 1, 1, 64}, 1.f).to(Device::CUDA).to(dtype);
@@ -137,8 +143,10 @@ TEST(AttentionTest, BidirectionalPrefixDispatchAndFallback) {
 TEST(AttentionTest, AlignmentScorePrecision) {
   std::vector<FloatType> types{{Device::CPU, DataType::FLOAT32, 0.001f}};
 #ifdef CT2_WITH_CUDA
-  types.push_back({Device::CUDA, DataType::FLOAT16, 0.001f});
-  types.push_back({Device::CUDA, DataType::BFLOAT16, 0.002f});
+  if (get_device_count(Device::CUDA)) {
+    types.push_back({Device::CUDA, DataType::FLOAT16, 0.001f});
+    types.push_back({Device::CUDA, DataType::BFLOAT16, 0.002f});
+  }
 #endif
   for (const auto& type : types) {
     const Device device = type.device;
@@ -313,6 +321,9 @@ TEST_F(CrossAttentionTest, GroupedQueryAttention) {
 // projects encoder memory through a separate `memory_kv` linear and concatenates
 // the result onto the self-attention K/V before softmax.
 class MergedAttentionTest : public ::testing::TestWithParam<Device> {
+  void SetUp() override {
+    SKIP_IF_NO_DEVICE(GetParam());
+  }
 };
 
 TEST_P(MergedAttentionTest, PaddedBatchWithBeams) {

@@ -4,7 +4,11 @@ import math
 from eole.config.run import PredictConfig
 from eole.constants import PositionEncodingType
 from eole.inputters.inputter import vocabs_to_dict
-from eole.models.model import get_model_class
+
+try:
+    from eole.models import get_model_class
+except ImportError:
+    from eole.models.model import get_model_class
 
 from ctranslate2.converters import utils
 from ctranslate2.converters.converter import Converter

@@ -365,10 +365,9 @@ jobs:
         if: runner.os == 'Linux'
         env:
           CT2_USE_MKL: 1
-        # The runner has no GPU, so skip the tests that need a CUDA device.
+        # The runner has no GPU: tests that need a device skip themselves at runtime.
         run: |
-          tests/ctranslate2_test tests/data \
-            --gtest_filter='-CUDA/*:OpTest.*CUDA*:AttentionTest.Float16ScoreAccumulation:AttentionTest.LowPrecisionAlignmentWithCachedAlibi:AttentionTest.AlignmentScorePrecision'
+          tests/ctranslate2_test tests/data
 
       - name: Test (Windows)
         if: runner.os == 'Windows'
@@ -466,6 +465,7 @@ jobs:
           python -m pytest -v \
             python/tests/test_storage_view.py python/tests/test_translator.py \
             python/tests/test_*t5gemma*.py \
+            python/tests/test_whisper_timestamp_rules.py \
             --junitxml=python-mps-results.xml
 
       - name: Upload hardware details and test reports
@@ -485,9 +485,9 @@ jobs:
     if: github.event.action != 'labeled' || github.event.label.name == 'full_ci'
     # macOS runners are scarce and the Intel wheel is the slowest build: on pull requests without
     # the "full_ci" label the macOS jobs run on a cheap runner and skip every step.
-    runs-on: ${{ (matrix.os == 'macos-15-intel' && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full_ci')) || (matrix.os == 'macos-15' && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full_ci')) && 'ubuntu-22.04' || matrix.os }}
+    runs-on: ${{ (startsWith(matrix.os, 'macos-15') && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full_ci')) && 'ubuntu-22.04' || matrix.os }}
     env:
-      SKIP_BUILD: ${{ (matrix.os == 'macos-15-intel' && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full_ci')) || (matrix.os == 'macos-15' && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full_ci')) }}
+      SKIP_BUILD: ${{ startsWith(matrix.os, 'macos-15') && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full_ci') }}
     strategy:
       matrix:
         os: [ubuntu-22.04, windows-2022]
@@ -750,6 +750,8 @@ jobs:
             -c 'import ctranslate2; print(ctranslate2.__version__)'
 
   test-legacy-converters:
+    # PR builds without full_ci only produce cp312/cp314 wheels, but this job needs cp310.
+    if: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full_ci') }}
     needs: [build-python-wheels]
     runs-on: ubuntu-22.04
 

@@ -22,6 +22,69 @@
 #  include "mps/utils.h"
 #endif
 
+#if defined(CT2_WITH_MPS) || defined(CT2_WITH_CUDA)
+TEST(GPUPrimitiveTest, HalfWeightGemmRetainsFloatActivationsAndResults) {
+  SKIP_IF_NO_DEVICE(gpu_device);
+  for (dim_t rows : {1, 7, 8, 9, 33})
+    for (dim_t depth : {13, 640, 2048})
+      for (bool bias : {false, true})
+        for (bool residual : {false, true}) {
+          SCOPED_TRACE(::testing::Message() << rows << ' ' << depth << ' '
+                                            << bias << ' ' << residual);
+          constexpr dim_t columns = 65;
+          StorageView input({rows, depth}), weight({columns, depth}, DataType::FLOAT16),
+            b({columns}, DataType::FLOAT16), r({rows, columns}), expected({rows, columns});
+          for (dim_t i = 0; i < input.size(); ++i)
+            input.data<float>()[i] = .21739f * std::sin(float(i) * .17f);
+          for (dim_t i = 0; i < weight.size(); ++i)
+            weight.data<float16_t>()[i] = float16_t(.031f * std::cos(float(i) * .13f));
+          for (dim_t i = 0; i < columns; ++i)
+            b.data<float16_t>()[i] = float16_t(float(i) * .003f);
+          for (dim_t i = 0; i < r.size(); ++i)
+            r.data<float>()[i] = std::sin(float(i) * .23f);
+          for (dim_t m = 0; m < rows; ++m)
+            for (dim_t n = 0; n < columns; ++n) {
+              double sum = 0;
+              for (dim_t k = 0; k < depth; ++k)
+                sum += double(input.data<float>()[m*depth+k])
+                  * float(weight.data<float16_t>()[n*depth+k]);
+              if (bias) sum += float(b.data<float16_t>()[n]);
+              if (residual) sum += r.data<float>()[m*columns+n];
+              expected.data<float>()[m*columns+n] = sum;
+            }
+          auto x = input.to(gpu_device), w = weight.to(gpu_device),
+            gb = b.to(gpu_device), gr = r.to(gpu_device);
+          StorageView output({rows, columns}, std::numeric_limits<float>::quiet_NaN(),
+                              gpu_device);
+          ops::Gemm(1, 0, false, true)(x, w, output, nullptr,
+                                       bias ? &gb : nullptr,
+                                       residual ? &gr : nullptr);
+          expect_storage_eq(output, expected, 1e-5f);
+        }
+  StorageView input({1, 1}, 1.0001f, gpu_device),
+    weight({1, 1}, std::vector<float16_t>{float16_t(1)}, gpu_device),
+    output({1, 1}, DataType::FLOAT32, gpu_device);
+  ops::Gemm(1, 0, false, true)(input, weight, output);
+  expect_storage_eq(output, StorageView({1, 1}, 1.0001f), 1e-7f);
+}
+
+TEST(GPUPrimitiveTest, HalfWeightGemmFloatBiasResidualActivationAndInPlace) {
+  SKIP_IF_NO_DEVICE(gpu_device);
+  const StorageView input({1, 3}, std::vector<float>{1.0001f, -2.f, 3.f});
+  const StorageView weight = StorageView({2, 3}, std::vector<float>{1, 0, 1, 0, 1, 0}).to_float16();
+  const StorageView bias({2}, std::vector<float>{.25f, -.5f});
+  const StorageView residual({1, 2}, std::vector<float>{.125f, -.25f});
+  const ops::ActivationType relu = ops::ActivationType::ReLU;
+  const ops::Gemm gemm(1, 0, false, true, false, false, &relu);
+  StorageView expected;
+  gemm(input, weight.to_float32(), expected, nullptr, &bias, &residual);
+  auto output = input.to(gpu_device);
+  auto w = weight.to(gpu_device), b = bias.to(gpu_device), r = residual.to(gpu_device);
+  gemm(output, w, output, nullptr, &b, &r);
+  expect_storage_eq(output, expected, 1e-6f);
+}
+#endif
+
 TEST(OpTest, Transpose1D) {
   StorageView x({4}, std::vector<float>{1, 2, 3, 4});
   StorageView y;
@@ -138,9 +201,15 @@ TEST(OpTest, QuantizeINT16) {
 }
 
 class OpDeviceTest : public ::testing::TestWithParam<Device> {
+  void SetUp() override {
+    SKIP_IF_NO_DEVICE(GetParam());
+  }
 };
 
 class OpDeviceFPTest : public ::testing::TestWithParam<FloatType> {
+  void SetUp() override {
+    SKIP_IF_NO_DEVICE(GetParam().device);
+  }
 };
 
 
@@ -603,6 +672,18 @@ static const StorageView gemm_y({4, 2}, std::vector<float>{
     0.399763, 0.328475, 0.448811, 0.777195,
     -0.327203, 0.279757, -0.434141, -0.743254});
 
+#ifdef CT2_WITH_CUDA
+TEST(CUDAOpTest, HalfWeightGemmLargeBatch) {
+  SKIP_IF_NO_DEVICE(gpu_device);
+  constexpr dim_t rows = 65535 * 8 + 1;
+  StorageView input({rows, 1}, 70000.f, Device::CUDA);
+  StorageView weight({1, 1}, std::vector<float16_t>{float16_t(2)}, Device::CUDA);
+  StorageView output(DataType::FLOAT32, Device::CUDA);
+  ops::Gemm(1, 0, false, true)(input, weight, output);
+  expect_storage_eq(output, StorageView({rows, 1}, 140000.f));
+}
+#endif
+
 TEST_P(OpDeviceFPTest, Gemm) {
   const Device device = GetParam().device;
   const DataType dtype = GetParam().dtype;
@@ -930,8 +1011,6 @@ TEST_P(OpDeviceFPTest, TopPMask) {
 
 TEST_P(OpDeviceFPTest, TimestampRules) {
   const Device device = GetParam().device;
-  if (device == Device::MPS)
-    GTEST_SKIP() << "Whisper applies its timestamp rules through DisableTokens on MPS";
   const DataType dtype = GetParam().dtype;
   const float error = GetParam().error;
   constexpr float inf = std::numeric_limits<float>::infinity();
@@ -960,6 +1039,66 @@ TEST_P(OpDeviceFPTest, TimestampRules) {
   ops::TimestampRules(5, 7, -inf)(logits, rules);
 
   expect_storage_eq(logits.to_float32(), expected, error);
+}
+
+TEST_P(OpDeviceFPTest, TimestampRulesLargeAndExtreme) {
+  const Device device = GetParam().device;
+  const DataType dtype = GetParam().dtype;
+  constexpr float inf = std::numeric_limits<float>::infinity();
+  constexpr dim_t rows = 11;
+  for (const dim_t depth : {17, 257, 51865}) {
+    const dim_t timestamp_end = depth - 3;  // Leave two unrelated trailing tokens.
+    const dim_t timestamp_begin = std::max<dim_t>(5, timestamp_end - 1500);
+    std::vector<float> data(rows * depth, 0.f);
+    std::vector<int32_t> ranges(rows * ops::TimestampRules::rule_size, 0);
+    for (dim_t row = 0; row < rows; ++row) {
+      float* x = data.data() + row * depth;
+      int32_t* rule = ranges.data() + row * ops::TimestampRules::rule_size;
+      rule[6] = row != 0 && row != 10;
+      for (dim_t i = 0; i < depth; ++i)
+        x[i] = i < timestamp_begin ? 0.f : -0.5f;
+      if (row == 1)
+        std::fill(x + timestamp_begin, x + timestamp_end + 1, -1000.f);
+      if (row == 3 || row == 8) {
+        rule[0] = timestamp_begin + (row == 8 ? 1 : 0);
+        rule[1] = timestamp_end + 1;
+        x[timestamp_begin] = 0.f;  // Row 8 is an exact strict-comparison tie.
+      }
+      if (row == 4) {
+        x[4] = 30.f;
+        rule[0] = 4;
+        rule[1] = 5;
+      }
+      if (row == 5)
+        std::fill(x, x + depth, -inf);
+      if (row == 6 || row == 7)
+        for (dim_t i = 0; i < depth; ++i)
+          x[i] += row == 6 ? 1000.f : -1000.f;
+      // Values beyond timestamp_end must not contribute to either reduction.
+      x[depth - 2] = x[depth - 1] = 30000.f;
+      if (row == 0 || row == 9 || row == 10) {
+        rule[0] = 0;
+        rule[1] = 2;
+        rule[2] = 1;
+        rule[3] = 3;  // Overlapping ranges.
+        rule[4] = depth;
+        rule[5] = depth - 1;  // Reversed range is empty.
+      }
+    }
+    const StorageView rounded = StorageView({rows, depth}, data).to(dtype).to_float32();
+    const StorageView host_rules({rows, ops::TimestampRules::rule_size}, ranges);
+    for (float mask : {-inf, std::numeric_limits<float>::lowest(), -10000.f}) {
+      SCOPED_TRACE(::testing::Message() << depth << " mask=" << mask);
+      const float rounded_mask = StorageView(mask).to(dtype).to_float32().as_scalar<float>();
+      StorageView expected(rounded);
+      ops::TimestampRules(timestamp_begin, timestamp_end, rounded_mask)(expected, host_rules);
+      for (int repeat = 0; repeat < 3; ++repeat) {
+        StorageView actual = rounded.to(dtype).to(device);
+        ops::TimestampRules(timestamp_begin, timestamp_end, mask)(actual, host_rules.to(device));
+        expect_storage_eq(actual.to_float32(), expected);
+      }
+    }
+  }
 }
 
 TEST_P(OpDeviceFPTest, SoftMax) {
@@ -1673,38 +1812,88 @@ TEST_P(OpDeviceFPTest, Conv1D) {
 TEST_P(OpDeviceFPTest, Conv1DPointwiseBatchedGroups) {
   const auto device = GetParam().device;
   const auto dtype = GetParam().dtype;
-  for (dim_t time : {7, 64, 151})
-    for (dim_t groups : {1, 2})
-      for (bool with_bias : {false, true}) {
-        StorageView x({2, 6, time}), w({10, 6 / groups, 1}), bias(Shape{10});
-        for (dim_t i = 0; i < x.size(); ++i) x.at<float>(i) = std::sin(float(i) * .13f);
-        for (dim_t i = 0; i < w.size(); ++i) w.at<float>(i) = std::cos(float(i) * .27f) * .2f;
-        for (dim_t i = 0; i < bias.size(); ++i) bias.at<float>(i) = float(i) * .01f;
-        x = x.to(dtype).to_float32(); w = w.to(dtype).to_float32();
-        bias = bias.to(dtype).to_float32();
-        StorageView expected({2, 10, time});
-        for (dim_t b = 0; b < 2; ++b)
-          for (dim_t o = 0; o < 10; ++o)
-            for (dim_t t = 0; t < time; ++t) {
-              double value = 0;
-              for (dim_t c = 0; c < 6 / groups; ++c)
-                value += double(x.at<float>((b * 6 + (o / (10 / groups)) * (6 / groups) + c) * time + t))
-                  * w.at<float>(o * (6 / groups) + c);
-              expected.at<float>((b * 10 + o) * time + t) = float(value);
-            }
-        expected = expected.to(dtype).to_float32();
-        if (with_bias)
-          for (dim_t i = 0; i < expected.size(); ++i)
-            expected.at<float>(i) += bias.at<float>((i / time) % 10);
-        StorageView output(dtype, device);
-        const ops::Conv1D convolution(1, 0, 9, groups);
-        if (with_bias)
-          convolution(x.to(dtype).to(device), w.to(dtype).to(device), bias.to(dtype).to(device), output);
-        else
-          convolution(x.to(dtype).to(device), w.to(dtype).to(device), output);
-        expect_storage_eq(output.to_float32(), expected.to(dtype).to_float32(),
-                          std::max(GetParam().error, 1e-5f));
+  for (dim_t batch : {1, 2})
+    for (dim_t time : {1, 7, 64, 151})
+      for (dim_t groups : {1, 2, 6})
+        for (bool with_bias : {false, true})
+          for (bool with_activation : {false, true}) {
+            const dim_t out_channels = groups == 6 ? 6 : 10;
+            SCOPED_TRACE(::testing::Message() << "batch=" << batch << " time=" << time
+                         << " groups=" << groups << " bias=" << with_bias
+                         << " activation=" << with_activation);
+            StorageView x({batch, 6, time}), w({out_channels, 6 / groups, 1}),
+              bias(Shape{out_channels});
+            for (dim_t i = 0; i < x.size(); ++i) x.at<float>(i) = std::sin(float(i) * .13f);
+            for (dim_t i = 0; i < w.size(); ++i) w.at<float>(i) = std::cos(float(i) * .27f) * .2f;
+            for (dim_t i = 0; i < bias.size(); ++i) bias.at<float>(i) = float(i) * .01f;
+            x = x.to(dtype).to_float32(); w = w.to(dtype).to_float32();
+            bias = bias.to(dtype).to_float32();
+            StorageView expected({batch, out_channels, time});
+            for (dim_t b = 0; b < batch; ++b)
+              for (dim_t o = 0; o < out_channels; ++o)
+                for (dim_t t = 0; t < time; ++t) {
+                  double value = 0;
+                  for (dim_t c = 0; c < 6 / groups; ++c)
+                    value += double(x.at<float>((b * 6 + (o / (out_channels / groups)) * (6 / groups) + c) * time + t))
+                      * w.at<float>(o * (6 / groups) + c);
+                  expected.at<float>((b * out_channels + o) * time + t) = float(value);
+                }
+            expected = expected.to(dtype).to_float32();
+            if (with_bias)
+              for (dim_t i = 0; i < expected.size(); ++i)
+                expected.at<float>(i) += bias.at<float>((i / time) % out_channels);
+            if (with_activation)
+              for (dim_t i = 0; i < expected.size(); ++i)
+                expected.at<float>(i) = std::max(0.f, expected.at<float>(i));
+            StorageView output(dtype, device);
+            const ops::ActivationType activation = ops::ActivationType::ReLU;
+            const ops::Conv1D convolution(1, 0, 9, groups, with_activation ? &activation : nullptr);
+            if (with_bias)
+              convolution(x.to(dtype).to(device), w.to(dtype).to(device), bias.to(dtype).to(device), output);
+            else
+              convolution(x.to(dtype).to(device), w.to(dtype).to(device), output);
+            expect_storage_eq(output.to_float32(), expected.to(dtype).to_float32(),
+                              std::max(GetParam().error, 1e-5f));
+          }
+}
+
+TEST_P(OpDeviceFPTest, Conv1DLongOutput) {
+  const Device device = GetParam().device;
+  const DataType dtype = GetParam().dtype;
+  const StorageView weight({2, 1, 3}, std::vector<float>{1, 2, -1, -1, 1, 2});
+  const StorageView bias({2}, std::vector<float>{1, -2});
+  const ops::Conv1D op(1, 0, 1, 2);
+
+  // Exercise the CUDA grid-Y boundary and more than two grid strides.
+  for (const dim_t length : {65534, 65535, 65536, 131071}) {
+    SCOPED_TRACE(length);
+    StorageView input({2, 2, length + 2});
+    for (dim_t i = 0; i < input.size(); ++i)
+      input.data<float>()[i] = float(i % 13 - 6);
+
+    for (const bool with_bias : {false, true}) {
+      SCOPED_TRACE(with_bias);
+      StorageView expected({2, 2, length});
+      for (dim_t b = 0; b < 2; ++b) {
+        for (dim_t c = 0; c < 2; ++c) {
+          for (dim_t t = 0; t < length; ++t) {
+            float value = with_bias ? bias.data<float>()[c] : 0;
+            for (dim_t k = 0; k < 3; ++k)
+              value += input.data<float>()[(b * 2 + c) * (length + 2) + t + k]
+                       * weight.data<float>()[c * 3 + k];
+            expected.data<float>()[(b * 2 + c) * length + t] = value;
+          }
+        }
       }
+      StorageView output(dtype, device);
+      if (with_bias)
+        op(input.to(device).to(dtype), weight.to(device).to(dtype),
+           bias.to(device).to(dtype), output);
+      else
+        op(input.to(device).to(dtype), weight.to(device).to(dtype), output);
+      expect_storage_eq(output.to_float32(), expected, GetParam().error);
+    }
+  }
 }
 
 TEST_P(OpDeviceFPTest, Conv1DNoBias) {
@@ -2839,48 +3028,183 @@ TEST(MPSBackendTest, FusedBeamSearchTopKWithExhaustedCandidates) {
   }
 }
 
+TEST(MPSBackendTest, OneDimensionalDispatchRejectsOversizedGrid) {
+  // Validate the wide-grid boundary without allocating multi-gigabyte tensors.
+  const dim_t oversized = dim_t(UINT32_MAX) + 1;
+  EXPECT_THROW(mps::rotary(DataType::FLOAT32, nullptr, nullptr, nullptr, nullptr,
+                           1, oversized / 2, 2, 2, false), std::invalid_argument);
+  EXPECT_THROW(mps::im2col_conv1d(DataType::FLOAT32, nullptr, nullptr,
+                                  1, 1, oversized, 1, 1, 0, 1, oversized, 1,
+                                  oversized, oversized), std::invalid_argument);
+  const dim_t dims[] = {1, 2, oversized / 2, 1}, perm[] = {0, 2, 1, 3};
+  EXPECT_THROW(mps::transpose_4d(DataType::FLOAT32, nullptr, dims, perm, nullptr),
+               std::invalid_argument);
+  // Individual GEMM dimensions/strides fit uint, but the batch span does not.
+  // It must leave the tiled path before the wide dispatch rejects the grid.
+  EXPECT_THROW(mps::gemm_batch_strided(DataType::BFLOAT16, false, false,
+                                      2, 2, 1, 1.f, nullptr, 1, 2,
+                                      nullptr, 2, 2, 0.f, nullptr, 2, 4,
+                                      oversized / 4), std::invalid_argument);
+}
+
 TEST(MPSBackendTest, MatrixGemmOddRowStridesAndBatchGaps) {
+  struct BatchGap { dim_t a, b, c; };
   for (DataType dtype : {DataType::FLOAT32, DataType::FLOAT16})
     for (bool transpose_a : {false, true})
       for (bool transpose_b : {false, true})
-        for (dim_t batch : {1, 3}) {
-          constexpr dim_t m = 7, n = 11, k = 17;
-          const dim_t ar = transpose_a ? k : m, ac = transpose_a ? m : k;
-          const dim_t br = transpose_b ? n : k, bc = transpose_b ? k : n;
-          const dim_t lda = ac + 2, ldb = bc + 2, ldc = n + 2;
-          const dim_t sa = (ar + 1) * lda, sb = (br + 1) * ldb, sc = (m + 1) * ldc;
-          StorageView a({batch * sa + 1}), b({batch * sb + 1}), c({batch * sc + 1});
-          for (dim_t i = 0; i < a.size(); ++i) a.at<float>(i) = std::sin(float(i) * .09f);
-          for (dim_t i = 0; i < b.size(); ++i) b.at<float>(i) = std::cos(float(i) * .07f);
-          for (dim_t i = 0; i < c.size(); ++i) c.at<float>(i) = -.25f;
-          a = a.to(dtype); b = b.to(dtype); c = c.to(dtype);
-          const auto ah = a.to_float32(), bh = b.to_float32();
-          a = a.to(Device::MPS); b = b.to(Device::MPS); c = c.to(Device::MPS);
-          auto run = [&](auto* pointer) {
-            using T = typename std::remove_pointer<decltype(pointer)>::type;
-            primitives<Device::MPS>::gemm_batch_strided<T, T>(
-              transpose_a, transpose_b, m, n, k, .75f,
-              a.data<T>() + 1, lda, sa, b.data<T>() + 1, ldb, sb,
-              .5f, c.data<T>() + 1, ldc, sc, batch);
-          };
-          if (dtype == DataType::FLOAT32) run(static_cast<float*>(nullptr));
-          else run(static_cast<float16_t*>(nullptr));
-          const auto result = c.to_float32().to(Device::CPU);
-          for (dim_t z = 0; z < batch; ++z)
-            for (dim_t i = 0; i < m; ++i)
-              for (dim_t j = 0; j < ldc; ++j) {
-                double expected = -.25;
-                if (j < n) {
-                  expected = -.125;
-                  for (dim_t p = 0; p < k; ++p)
-                    expected += .75 * ah.at<float>(1 + z * sa + (transpose_a ? p * lda + i : i * lda + p))
-                      * bh.at<float>(1 + z * sb + (transpose_b ? j * ldb + p : p * ldb + j));
+        for (dim_t batch : {1, 3})
+          for (dim_t m : {5, 33})
+            for (dim_t n : {7, 35}) {
+              constexpr dim_t k = 17;
+              const dim_t ar = transpose_a ? k : m, ac = transpose_a ? m : k;
+              const dim_t br = transpose_b ? n : k, bc = transpose_b ? k : n;
+              const dim_t lda = ac + 2, ldb = bc + 2, ldc = n + 2;
+              // Tight batches, element gaps, and whole-row gaps in every
+              // matrix together or in just one operand/output.
+              for (const BatchGap gap : {BatchGap{0, 0, 0}, {1, 1, 1},
+                                         {lda, ldb, ldc}, {lda, 0, 0},
+                                         {0, ldb, 0}, {0, 0, ldc}}) {
+                const dim_t sa = ar * lda + gap.a;
+                const dim_t sb = br * ldb + gap.b;
+                const dim_t sc = m * ldc + gap.c;
+                SCOPED_TRACE(::testing::Message() << "dtype=" << dtype_name(dtype)
+                             << " trans_a=" << transpose_a << " trans_b=" << transpose_b
+                             << " batch=" << batch << " m=" << m << " n=" << n
+                             << " gaps=" << gap.a << ',' << gap.b << ',' << gap.c);
+                StorageView a({batch * sa + 1}), b({batch * sb + 1}), c({batch * sc + 1});
+                for (dim_t i = 0; i < a.size(); ++i) a.at<float>(i) = std::sin(float(i) * .09f);
+                for (dim_t i = 0; i < b.size(); ++i) b.at<float>(i) = std::cos(float(i) * .07f);
+                for (dim_t i = 0; i < c.size(); ++i) c.at<float>(i) = -.25f;
+                a = a.to(dtype); b = b.to(dtype); c = c.to(dtype);
+                const auto ah = a.to_float32(), bh = b.to_float32();
+                a = a.to(Device::MPS); b = b.to(Device::MPS); c = c.to(Device::MPS);
+                auto run = [&](auto* pointer) {
+                  using T = typename std::remove_pointer<decltype(pointer)>::type;
+                  primitives<Device::MPS>::gemm_batch_strided<T, T>(
+                    transpose_a, transpose_b, m, n, k, .75f,
+                    a.data<T>() + 1, lda, sa, b.data<T>() + 1, ldb, sb,
+                    .5f, c.data<T>() + 1, ldc, sc, batch);
+                };
+                if (dtype == DataType::FLOAT32) run(static_cast<float*>(nullptr));
+                else run(static_cast<float16_t*>(nullptr));
+                const auto result = c.to_float32().to(Device::CPU);
+                for (dim_t z = 0; z < batch; ++z) {
+                  for (dim_t i = 0; i < m; ++i)
+                    for (dim_t j = 0; j < ldc; ++j) {
+                      double expected = -.25;
+                      if (j < n) {
+                        expected = -.125;
+                        for (dim_t p = 0; p < k; ++p)
+                          expected += .75 * ah.at<float>(1 + z * sa + (transpose_a ? p * lda + i : i * lda + p))
+                            * bh.at<float>(1 + z * sb + (transpose_b ? j * ldb + p : p * ldb + j));
+                      }
+                      EXPECT_NEAR(result.at<float>(1 + z * sc + i * ldc + j), expected,
+                                  dtype == DataType::FLOAT32 ? 3e-6 : 3e-3 + 2e-3 * std::abs(expected));
+                    }
+                  for (dim_t i = m * ldc; i < sc; ++i)
+                    EXPECT_EQ(result.at<float>(1 + z * sc + i), -.25f);
                 }
-                EXPECT_NEAR(result.at<float>(1 + z * sc + i * ldc + j), expected,
-                            dtype == DataType::FLOAT32 ? 3e-6 : 3e-3 + 2e-3 * std::abs(expected));
+                EXPECT_EQ(result.at<float>(0), -.25f);
               }
-          EXPECT_EQ(result.at<float>(0), -.25f);
+            }
+}
+
+TEST(MPSBackendTest, TransposeMiddleDimensionsHandlesAlignmentAndTails) {
+  for (DataType dtype : {DataType::FLOAT32, DataType::FLOAT16, DataType::BFLOAT16})
+    for (dim_t depth : {7, 8, 132})
+      for (dim_t offset : {0, 1}) {
+        const dim_t dims[] = {2, 3, 5, depth}, perm[] = {0, 2, 1, 3};
+        const dim_t size = 2 * 3 * 5 * depth;
+        StorageView host({size + 2});
+        for (dim_t i = 0; i < host.size(); ++i)
+          host.at<float>(i) = float(i % 97 - 48) / 16;
+        const auto input = host.to(dtype).to(Device::MPS);
+        StorageView output({size + 2}, -123.f);
+        output = output.to(dtype).to(Device::MPS);
+        const size_t bytes = offset * input.item_size();
+        mps::transpose_4d(dtype, static_cast<const char*>(input.buffer()) + bytes,
+                          dims, perm, static_cast<char*>(output.buffer()) + bytes);
+        const auto result = output.to_float32().to(Device::CPU);
+        for (dim_t b = 0; b < 2; ++b)
+          for (dim_t i = 0; i < 3; ++i)
+            for (dim_t j = 0; j < 5; ++j)
+              for (dim_t d = 0; d < depth; ++d)
+                EXPECT_EQ(result.at<float>(offset + ((b * 5 + j) * 3 + i) * depth + d),
+                          host.at<float>(offset + ((b * 3 + i) * 5 + j) * depth + d));
+        if (offset)
+          EXPECT_EQ(result.at<float>(0), -123.f);
+        EXPECT_EQ(result.at<float>(offset + size), -123.f);
+      }
+}
+
+TEST(MPSBackendTest, RotaryNarrowIndicesMatchScalarWithPartialDepth) {
+  for (DataType dtype : {DataType::FLOAT32, DataType::FLOAT16, DataType::BFLOAT16})
+    for (dim_t ndims : {6, 10})
+      for (bool interleave : {false, true}) {
+        StorageView input({2, 7, 10}), sin({7, ndims}), cos(sin.shape());
+        for (dim_t i = 0; i < input.size(); ++i)
+          input.at<float>(i) = float(i % 31 - 15) / 16;
+        for (dim_t i = 0; i < sin.size(); ++i) {
+          sin.at<float>(i) = std::sin(float(i) * .1f);
+          cos.at<float>(i) = std::cos(float(i) * .1f);
         }
+        input = input.to(dtype).to_float32();
+        sin = sin.to(dtype).to_float32(); cos = cos.to(dtype).to_float32();
+        StorageView expected(input.shape());
+        for (dim_t b = 0; b < 2; ++b)
+          for (dim_t t = 0; t < 7; ++t)
+            for (dim_t d = 0; d < 10; ++d) {
+              const dim_t at = (b * 7 + t) * 10 + d;
+              float value = input.at<float>(at);
+              if (d < ndims) {
+                const bool first = interleave ? d % 2 == 0 : d < ndims / 2;
+                const dim_t pair = d + (first ? 1 : -1) * (interleave ? 1 : ndims / 2);
+                value = value * cos.at<float>(t * ndims + d)
+                  + (first ? -1.f : 1.f) * input.at<float>((b * 7 + t) * 10 + pair)
+                    * sin.at<float>(t * ndims + d);
+              }
+              expected.at<float>(at) = value;
+            }
+        const auto x = input.to(dtype).to(Device::MPS), s = sin.to(dtype).to(Device::MPS),
+          c = cos.to(dtype).to(Device::MPS);
+        StorageView output(input.shape(), dtype, Device::MPS);
+        mps::rotary(dtype, x.buffer(), s.buffer(), c.buffer(), output.buffer(),
+                    2, 7, ndims, 10, interleave);
+        expect_storage_eq(output.to_float32(), expected,
+                          dtype == DataType::FLOAT32 ? 3e-7f
+                          : dtype == DataType::FLOAT16 ? 2e-3f : 1e-2f);
+      }
+}
+
+TEST(MPSBackendTest, Im2ColNarrowIndicesPreserveGroupsAndPaddedStrides) {
+  for (DataType dtype : {DataType::FLOAT32, DataType::FLOAT16, DataType::BFLOAT16})
+    for (dim_t stride : {1, 2})
+      for (dim_t dilation : {1, 3}) {
+        constexpr dim_t length = 7, groups = 2, channels = 3, kernel = 3;
+        const dim_t padding = dilation, k = channels * kernel;
+        const dim_t time = (length + 2 * padding - dilation * (kernel - 1) - 1) / stride + 1;
+        const dim_t group_stride = channels * length + 3, batch_stride = groups * group_stride + 5;
+        StorageView host({2 * batch_stride});
+        for (dim_t i = 0; i < host.size(); ++i)
+          host.at<float>(i) = float(i % 31 - 15) / 16;
+        const auto input = host.to(dtype).to(Device::MPS);
+        StorageView output({2 * groups * time * k}, dtype, Device::MPS);
+        mps::im2col_conv1d(dtype, input.buffer(), output.buffer(), 2, groups,
+                           length, kernel, stride, padding, dilation, time, k,
+                           batch_stride, group_stride);
+        const auto actual = output.to_float32().to(Device::CPU);
+        for (dim_t b = 0; b < 2; ++b)
+          for (dim_t g = 0; g < groups; ++g)
+            for (dim_t t = 0; t < time; ++t)
+              for (dim_t c = 0; c < channels; ++c)
+                for (dim_t w = 0; w < kernel; ++w) {
+                  const dim_t pos = t * stride - padding + w * dilation;
+                  const float expected = pos < 0 || pos >= length ? 0
+                    : host.at<float>(b * batch_stride + g * group_stride + c * length + pos);
+                  EXPECT_EQ(actual.at<float>(((b * groups + g) * time + t) * k + c * kernel + w),
+                            expected);
+                }
+      }
 }
 
 TEST(MPSBackendTest, BatchedDecodeGemmBroadcastAndInteriorOffsets) {
@@ -4455,6 +4779,7 @@ TEST_P(OpDeviceTest, ConvTranspose1DValidationPreservesOutput) {
 
 #ifdef CT2_WITH_CUDA
 TEST(OpTest, SoftMaxCUDARowOffsetPast32Bits) {
+  SKIP_IF_NO_DEVICE(Device::CUDA);
   // rows * cols is just past 2^32, as for the attention scores of a long prompt
   // (batch * heads * query_len * key_len). The row offset must not wrap.
   const dim_t rows = (dim_t(1) << 20) + 1;
@@ -4474,6 +4799,7 @@ TEST(OpTest, SoftMaxCUDARowOffsetPast32Bits) {
 }
 
 TEST(OpTest, AlibiAddCUDARowOffsetPast32Bits) {
+  SKIP_IF_NO_DEVICE(Device::CUDA);
   // Same shape as above, laid out as {batch, heads, query_len, key_len}.
   const dim_t rows = (dim_t(1) << 20) + 1;
   const dim_t cols = 4096;
