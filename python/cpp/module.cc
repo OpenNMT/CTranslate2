@@ -1,5 +1,6 @@
 #include <pybind11/pybind11.h>
 
+#include <ctranslate2/allocator.h>
 #include <ctranslate2/devices.h>
 #include <ctranslate2/models/model.h>
 #include <ctranslate2/random.h>
@@ -77,6 +78,15 @@ PYBIND11_MODULE(_ext, m)
                  >>> ctranslate2.get_supported_compute_types("cuda")
                  {'float32', 'int8_float16', 'float16', 'int8', 'int8_float32'}
          )pbdoc");
+
+  m.def("clear_cpu_allocator_cache", &ctranslate2::clear_cpu_allocator_cache,
+        py::call_guard<py::gil_scoped_release>(),
+        R"pbdoc(
+            Releases unused buffers in the process-wide CTranslate2 CPU allocator cache.
+
+            This is a no-op if CPU caching is disabled. Live allocations and the
+            backing allocator's own cache are unaffected.
+        )pbdoc");
 
   m.def("set_random_seed", &ctranslate2::set_random_seed, py::arg("seed"),
         "Sets the seed of random generators.");

@@ -22,6 +22,11 @@ namespace {
       ::operator delete(ptr);
     }
 
+    void clear_cache() override {
+      ++clear_calls;
+    }
+
+    int clear_calls = 0;
     int allocation_calls = 0;
     int free_calls = 0;
     int failures_remaining = 0;
@@ -43,6 +48,42 @@ namespace {
     cache.free(reused, -1);
     cache.clear_cache();
     EXPECT_EQ(base.free_calls, 2);
+  }
+
+  TEST(CpuCachingAllocatorTest, ClearingCachedBlocksPreservesLiveAllocations) {
+    TestAllocator base;
+    ctranslate2::cpu::CachingAllocator cache(base, 256 * 1024);
+    auto* live = static_cast<char*>(cache.allocate(32 * 1024, -1));
+    *live = 'x';
+    cache.free(cache.allocate(32 * 1024, -1), -1);
+    ASSERT_EQ(base.free_calls, 0);
+
+    cache.clear_cached_blocks();
+    EXPECT_EQ(base.free_calls, 1);
+    EXPECT_EQ(base.clear_calls, 0);
+    EXPECT_EQ(*live, 'x');
+    cache.clear_cached_blocks();
+    EXPECT_EQ(base.free_calls, 1);
+
+    void* fresh = cache.allocate(32 * 1024, -1);
+    EXPECT_EQ(base.allocation_calls, 3);
+    cache.free(fresh, -1);
+    cache.free(live, -1);
+    cache.clear_cache();
+    EXPECT_EQ(base.free_calls, 3);
+    EXPECT_EQ(base.clear_calls, 1);
+  }
+
+  TEST(CpuCachingAllocatorTest, ExplicitProcessWideClearPreservesLiveAllocations) {
+    auto& allocator = ctranslate2::get_allocator<ctranslate2::Device::CPU>();
+    auto* live = static_cast<char*>(allocator.allocate(32 * 1024, -1));
+    *live = 'x';
+    allocator.free(allocator.allocate(32 * 1024, -1), -1);
+    ctranslate2::clear_cpu_allocator_cache();
+    ctranslate2::clear_cpu_allocator_cache();
+    EXPECT_EQ(*live, 'x');
+    allocator.free(live, -1);
+    ctranslate2::clear_cpu_allocator_cache();
   }
 
   TEST(CpuCachingAllocatorTest, ClearsIdleBlocksAndRetriesOnce) {
