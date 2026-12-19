@@ -139,15 +139,19 @@ namespace {
           std::vector<dim_t> rows{0, 1, s.queries / 2, s.queries - 1};
           std::sort(rows.begin(), rows.end()); rows.erase(std::unique(rows.begin(), rows.end()), rows.end());
           const auto reference = cuda_attention_test::reference_attention(hq, hk, hv, masked ? &hl : nullptr, scale, rows);
-          float reference_error = 0;
+          float reference_error = 0, generic_reference_error = 0;
           for (dim_t head = 0; head < s.batch * s.heads; ++head)
             for (size_t r = 0; r < rows.size(); ++r)
-              for (dim_t d = 0; d < s.depth; ++d)
+              for (dim_t d = 0; d < s.depth; ++d) {
                 reference_error = std::max(reference_error, std::abs(
                   b.at<float>((head * s.queries + rows[r]) * s.depth + d)
                   - reference.at<float>((head * dim_t(rows.size()) + r) * s.depth + d)));
+                generic_reference_error = std::max(generic_reference_error, std::abs(
+                  a.at<float>((head * s.queries + rows[r]) * s.depth + d)
+                  - reference.at<float>((head * dim_t(rows.size()) + r) * s.depth + d)));
+              }
           const float tolerance = dtype == DataType::FLOAT16 ? .003f : .02f;
-          if (max_error > tolerance || reference_error > tolerance)
+          if (max_error > tolerance || reference_error > tolerance || generic_reference_error > tolerance)
             throw std::runtime_error("Benchmark numerical parity failed");
           for (const bool synchronized : {false, true}) {
             for (int round = 0; round < rounds; ++round) {
@@ -170,7 +174,8 @@ namespace {
                 << " event_speedup=" << baseline.event_ms / tiled.event_ms
                 << std::scientific << " max_abs_vs_generic=" << max_error
                 << " rms_vs_generic=" << std::sqrt(squared / a.size())
-                << " sampled_max_abs_vs_fp64=" << reference_error << std::endl;
+                << " sampled_max_abs_vs_fp64=" << reference_error
+                << " sampled_generic_max_abs_vs_fp64=" << generic_reference_error << std::endl;
             }
           }
         }
