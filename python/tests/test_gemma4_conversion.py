@@ -44,6 +44,7 @@ def test_gemma4_converts_heterogeneous_head_dim():
 
 def test_gemma4_sliding_window_prefill_and_generation(tmp_path):
     import torch
+
     import ctranslate2
 
     torch.manual_seed(42)
@@ -54,9 +55,7 @@ def test_gemma4_sliding_window_prefill_and_generation(tmp_path):
     assert spec.decoder.layer[0].self_attention.absolute_window is True
     assert spec.decoder.layer[1].self_attention.sliding_window == 0
 
-    tokens = ["<pad>", "</s>", "<bos>", "<unk>"] + [
-        "t%d" % i for i in range(4, 64)
-    ]
+    tokens = ["<pad>", "</s>", "<bos>", "<unk>"] + ["t%d" % i for i in range(4, 64)]
     spec.register_vocabulary(tokens)
     spec.config.bos_token = "<bos>"
     spec.config.eos_token = "</s>"
