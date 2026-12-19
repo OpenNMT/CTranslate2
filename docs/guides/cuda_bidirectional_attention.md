@@ -40,8 +40,9 @@ the kernel's PTX target also prevents an empty SM75 kernel body, JIT-compiled
 on a newer GPU, from being selected. Availability is cached per thread, device,
 dtype, head-depth specialization and mask variant.
 
-Queries and keys must be nonempty. Depths 1–128 are supported. Sequence tails
-and unequal query/key lengths are allowed. Batch times heads is limited to
+Queries and keys must be nonempty. Depths 1–128 are supported, using 64-, 96- or
+128-wide kernel specializations. Sequence tails and unequal query/key lengths
+are allowed. Batch times heads is limited to
 65535. Because some offsets in the bundled kernel still use `int`, the product
 `batch * heads * round_up(queries, 64) * round_up(keys, 64)` must fit in a signed
 32-bit integer. No matrix of that size is allocated by the fused path.
@@ -91,8 +92,9 @@ SM80+ compiled image; an unexpected rejection on a supported build fails them.
 The CUDA tests compare against a double-precision, max-subtracted scalar
 reference using the exact rounded inputs. Coverage includes FP16/BF16, varying
 prefixes for every query, negative/oversized counts, empty rows and head groups,
-multiple batches/heads, depths 1/7/32/64/65/127/128, query/key tails, unequal
-lengths, large scores, identity values exposing probabilities, 8193-key and
+multiple batches/heads, exact zero outputs for empty rows, depths
+1/7/32/64/65/95/96/97/127/128, query/key tails, unequal lengths, large scores,
+identity values exposing probabilities, 8193-key and
 4097-query contexts, aliases, unaligned views, malformed metadata, option-off
 fallback and work on a non-default backend stream. Existing shared-helper
 tests are also instantiated for CUDA and cover scores, softcap, causal windows,
@@ -122,7 +124,9 @@ tests FP16 and BF16 with FP32 GEMM accumulation and TF32 disabled. Values have a
 nonzero mean so an unwritten/zero output cannot pass long-context parity simply
 through cancellation. Both paths are checked for finite outputs and maximum
 absolute error. Four query positions per head are additionally checked against
-the FP64 reference before timing. Errors are reported against both references.
+the FP64 reference before timing. Errors against generic attention and the
+sampled FP64 reference are reported; both paths are checked against the sampled
+reference.
 The benchmark's maximum-absolute-error gates are `3e-3` for FP16 and `2e-2`
 for BF16; these thresholds are not measured errors.
 
@@ -158,30 +162,74 @@ The branch starts from Metal commit `d0aca543` and includes fetched upstream
 master `83bc9231`; upstream was already an ancestor of that Metal commit.
 CUDA work is in subsequent, separate commits.
 
-Local Linux x86-64 Release builds used NVCC 12.4.131, GCC 12.4.0,
-`CMAKE_CUDA_ARCHITECTURES=86-real`, CUDA runtime package 12.8.90 and cuBLAS
-package 12.8.4.1. Both CUDA option-on and option-off configurations, their test
-executables and the benchmark compile. With `CUDA_VISIBLE_DEVICES=-1`, each
-native suite passed **403 tests with 279 skips**. A CPU-only build passed
-**403 with 16 skips**. CUDA execution cases were skipped in these runs.
-SM75-only PTX compilation of the new translation unit also passed; all eight
-attention variants contain empty bodies for that target and production
-dispatch checks `ptxVersion >= 80` before selecting them.
+GPU qualification used an NVIDIA GeForce RTX 3090 (24 GB, SM86), driver
+595.112.07, on Linux x86-64. Release builds used NVCC 12.4.131, GCC 12.4.0,
+`CMAKE_CUDA_ARCHITECTURES=86-real`, loaded CUDA runtime 12.4.127 (API 12040),
+and cuBLAS package 12.8.4.1 (API 120804). The driver API reported 13020.
+Both CUDA option-on and option-off configurations, their test executables and
+the benchmark build successfully.
 
-The available GPU is an NVIDIA GeForce RTX 3090, 24 GB, driver 595.112.07. It
-was occupied by other work, so **CUDA numerical tests, runtime validation of
-the SM75-PTX rejection, and all queued/synchronized benchmarks are pending**.
-There are no measured CUDA numerical errors, wins or regressions to report
-for this revision. The benchmark and test commands above are ready for an idle
-GPU window. Metal hardware was unavailable; its kernel/dispatch sources and
-model defaults have no changes relative to the Metal base.
+| Configuration | Passed | Skipped |
+| --- | --- | --- |
+| CUDA, FlashAttention ON | 674 | 9 |
+| CUDA, FlashAttention OFF | 668 | 15 |
+| CPU only | 403 | 16 |
 
-Remaining qualification includes GPU memory checking, additional NVIDIA
-architectures and CUDA versions, multi-GPU use, tuning the 64×64 tile sizes,
-small/odd-shape copy overhead, full-model behavior and peak memory. Prefixes
-mask scores in every key tile; they currently do not prune fully masked tiles.
-HIP is not supported by this CUDA specialization.
+All nine targeted CUDA attention tests passed with FlashAttention enabled.
+Compute Sanitizer 2024.1.1.0 (CUDA package 12.4.127) reported zero errors for
+memcheck, initcheck and synccheck, and zero errors or warnings for racecheck. An
+additional memcheck run with `--track-stream-ordered-races all` also passed.
+
+SM75-only PTX compilation of the new translation unit passed; all 12 attention
+variants contain empty bodies for that target. To qualify runtime rejection,
+that object was relinked with the normal SM86 generic kernels. On the RTX 3090,
+both fallback tests passed, including FP16/BF16 depths 64, 65 and 128. The
+operator rejected the JIT-loaded unsupported image and the shared helper
+retained generic attention. This checks image rejection on SM86; it does not
+qualify execution on a physical SM75 GPU.
+
+## Measured performance
+
+The [complete RTX 3090 report](../benchmarks/cuda_bidirectional_attention/rtx3090-20261219/README.md)
+contains both raw runs, all shapes/masks, numerical errors, CUDA-event timings,
+metadata and test/sanitizer evidence. The measured source revision is
+`dafc2672`. Each run used 500 calls per round and seven rounds per path/mode.
+Speedups below are medians of paired generic/fused wall-time ratios from the
+primary run; a second complete run confirmed the trends. Clocks were unlocked,
+desktop graphics processes remained, and no power or clock settings changed.
+
+| Type | Batch/heads/queries/keys/depth | Prefixes | Queued speedup | Synchronized speedup |
+| --- | --- | --- | --- | --- |
+| FP16 | 1/4/32/32/64 | Full | 1.59× | 1.28× |
+| BF16 | 1/4/32/32/64 | Full | 1.60× | 1.33× |
+| FP16 | 1/12/1500/1500/64, Whisper | Full | 7.17× | 6.88× |
+| BF16 | 1/12/1500/1500/64, Whisper | Full | 7.29× | 7.01× |
+| FP16 | 1/16/1024/1024/128 | Full | 2.06× | 2.02× |
+| BF16 | 1/16/1024/1024/128 | Full | 2.11× | 2.06× |
+| FP16 | 1/4/33/512/65 | Full | **0.54×** | **0.62×** |
+| BF16 | 1/4/33/512/65 | Full | **0.63×** | **0.70×** |
+
+Whisper's per-query prefix cases achieved 6.45–6.59× queued and 6.23–6.33×
+synchronized speedups across both runs and dtypes. D65 remains a regression:
+its packing, temporary storage and low block count outweigh fusion. Using
+the D96 specialization reduces wasted head-width work, but does not make
+this short, unequal shape faster than generic attention.
+
+Across all benchmark shapes and both runs, maximum absolute differences from
+generic attention were **2.44141e-4 (FP16)** and **1.95313e-3 (BF16)**.
+Sampled maximum absolute errors against FP64 were **1.55956e-4 (FP16)** and
+**1.04359e-3 (BF16)**. All outputs checked were finite. These are operator
+measurements against CUDA MatMul + SoftMax + MatMul; they do not establish
+PyTorch, whole-model or peak-memory speedups.
+
+Remaining qualification includes additional NVIDIA architectures and CUDA
+versions, multi-GPU use, small/odd-shape copy overhead, full-model behavior
+and peak memory. Prefixes mask scores in every key tile; they currently do
+not prune fully masked tiles. HIP is not supported by this CUDA specialization.
+Metal hardware was unavailable; its kernel/dispatch sources and model defaults
+have no changes relative to the Metal base.
 
 AI assistance disclosure: Codex assisted with the CUDA implementation,
-regression tests, benchmark, build/CPU validation and documentation. GPU
-qualification has not been performed for this revision.
+regression tests, benchmark, GPU/CPU validation and documentation. The GPU
+results above were measured on the stated RTX 3090; broader qualification
+remains as listed.
