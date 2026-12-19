@@ -33,7 +33,7 @@ namespace {
 
 TEST_F(CUDATiledAttentionTest, PerQueryPrefixesTailsAndAliasesMatchDoubleReference) {
   for (const auto dtype : {DataType::FLOAT16, DataType::BFLOAT16})
-    for (const dim_t depth : {1, 7, 32, 64, 65, 127, 128})
+    for (const dim_t depth : {1, 7, 32, 64, 65, 95, 96, 97, 127, 128})
       for (const dim_t queries : {1, 33, 65}) {
         SCOPED_TRACE(::testing::Message() << dtype_name(dtype) << ' ' << depth << ' ' << queries);
         const dim_t keys = queries == 65 ? 139 : 37;
@@ -59,6 +59,13 @@ TEST_F(CUDATiledAttentionTest, PerQueryPrefixesTailsAndAliasesMatchDoubleReferen
           StorageView output(dtype, Device::CUDA);
           ASSERT_TRUE(ops::FusedAttention(true)(dq, dk, dv, masked ? &dl : nullptr, scale, false, output));
           expect_storage_eq(output.to_float32(), expected, dtype == DataType::FLOAT16 ? .003f : .02f);
+          if (masked) {
+            const auto host = output.to_float32().to(Device::CPU);
+            for (dim_t row = 0; row < lengths.size(); ++row)
+              if (lengths.at<int32_t>(row) <= 0) {
+                for (dim_t d = 0; d < depth; ++d) EXPECT_EQ(host.at<float>(row * depth + d), 0.f);
+              }
+          }
           auto in_place = dq;
           ASSERT_TRUE(ops::FusedAttention(true)(in_place, dk, dv, masked ? &dl : nullptr, scale, false, in_place));
           expect_storage_eq(in_place.to_float32(), output.to_float32(), 0);
@@ -118,6 +125,34 @@ TEST_F(CUDATiledAttentionTest, LongAndUnequalSequencesMatchDoubleReference) {
       ASSERT_TRUE(ops::FusedAttention(true)(q.to(dtype).to(Device::CUDA), k.to(dtype).to(Device::CUDA),
         v.to(dtype).to(Device::CUDA), &dl, .37f, false, output));
       expect_storage_eq(output.to_float32(), expected, dtype == DataType::FLOAT16 ? .002f : .02f);
+    }
+}
+
+TEST_F(CUDATiledAttentionTest, MultipleTilesKeepIndependentRowsAndHandleTails) {
+  for (const auto dtype : {DataType::FLOAT16, DataType::BFLOAT16})
+    for (const dim_t depth : {64, 128}) {
+      SCOPED_TRACE(::testing::Message() << dtype_name(dtype) << ' ' << depth);
+      constexpr dim_t queries = 257, keys = 259;
+      StorageView q({1, 2, queries, depth}), k({1, 2, keys, depth}), v(k.shape());
+      StorageView lengths({1, 2, queries}, DataType::INT32);
+      for (dim_t i = 0; i < q.size(); ++i) q.at<float>(i) = std::sin(float(i) * .013f);
+      for (dim_t i = 0; i < k.size(); ++i) k.at<float>(i) = std::cos(float(i) * .019f);
+      for (dim_t i = 0; i < v.size(); ++i) v.at<float>(i) = .2f + std::sin(float(i) * .027f);
+      for (dim_t i = 0; i < lengths.size(); ++i)
+        lengths.at<int32_t>(i) = i % 9 == 0 ? 0 : (i * 17) % (keys + 1);
+      q = q.to(dtype).to_float32(); k = k.to(dtype).to_float32(); v = v.to(dtype).to_float32();
+      const auto dq = q.to(dtype).to(Device::CUDA), dk = k.to(dtype).to(Device::CUDA),
+        dv = v.to(dtype).to(Device::CUDA), dl = lengths.to(Device::CUDA);
+      const float scale = 1.f / std::sqrt(float(depth));
+      for (const bool masked : {false, true}) {
+        const auto expected = cuda_attention_test::reference_attention(q, k, v, masked ? &lengths : nullptr, scale);
+        StorageView output(dtype, Device::CUDA);
+        ASSERT_TRUE(ops::FusedAttention(true)(dq, dk, dv, masked ? &dl : nullptr, scale, false, output));
+        expect_storage_eq(output.to_float32(), expected, dtype == DataType::FLOAT16 ? .003f : .02f);
+        auto in_place = dq;
+        ASSERT_TRUE(ops::FusedAttention(true)(in_place, dk, dv, masked ? &dl : nullptr, scale, false, in_place));
+        expect_storage_eq(in_place.to_float32(), output.to_float32(), 0);
+      }
     }
 }
 
@@ -207,39 +242,41 @@ TEST_F(CUDAAttentionFallbackTest, RejectsUnsupportedMetadataTypesAndOverlapWitho
 }
 
 TEST_F(CUDAAttentionFallbackTest, BuildOptionAndUnsupportedImageRetainGenericAttention) {
-  for (const auto dtype : {DataType::FLOAT32, DataType::FLOAT16, DataType::BFLOAT16}) {
-    if ((dtype == DataType::FLOAT16 && !mayiuse_float16(Device::CUDA))
-        || (dtype == DataType::BFLOAT16 && !mayiuse_bfloat16(Device::CUDA)))
-      continue;
-    StorageView q = StorageView({2, 2, 33, 64}, .1f).to(dtype).to(Device::CUDA),
-      k = StorageView({2, 2, 37, 64}, .2f).to(dtype).to(Device::CUDA),
-      v = StorageView({2, 2, 37, 64}, .5f).to(dtype).to(Device::CUDA);
-    StorageView lengths({2, 2, 33}, int32_t(37));
-    const std::vector<int32_t> limits{0, -1, std::numeric_limits<int32_t>::min(), 1,
-      17, 37, 41, std::numeric_limits<int32_t>::max()};
-    for (dim_t i = 0; i < lengths.size(); ++i) lengths.at<int32_t>(i) = limits[i % limits.size()];
-    const auto dl = lengths.to(Device::CUDA);
-    StorageView fused(dtype, Device::CUDA), generic(dtype, Device::CUDA), output(dtype, Device::CUDA);
-    const bool selected = ops::FusedAttention(true)(q, k, v, &dl, .125f, false, fused);
+  for (const auto dtype : {DataType::FLOAT32, DataType::FLOAT16, DataType::BFLOAT16})
+    for (const dim_t depth : {64, 65, 128}) {
+      SCOPED_TRACE(::testing::Message() << dtype_name(dtype) << ' ' << depth);
+      if ((dtype == DataType::FLOAT16 && !mayiuse_float16(Device::CUDA))
+          || (dtype == DataType::BFLOAT16 && !mayiuse_bfloat16(Device::CUDA)))
+        continue;
+      StorageView q = StorageView({2, 2, 33, depth}, .1f).to(dtype).to(Device::CUDA),
+        k = StorageView({2, 2, 37, depth}, .2f).to(dtype).to(Device::CUDA),
+        v = StorageView({2, 2, 37, depth}, .5f).to(dtype).to(Device::CUDA);
+      StorageView lengths({2, 2, 33}, int32_t(37));
+      const std::vector<int32_t> limits{0, -1, std::numeric_limits<int32_t>::min(), 1,
+        17, 37, 41, std::numeric_limits<int32_t>::max()};
+      for (dim_t i = 0; i < lengths.size(); ++i) lengths.at<int32_t>(i) = limits[i % limits.size()];
+      const auto dl = lengths.to(Device::CUDA);
+      StorageView fused(dtype, Device::CUDA), generic(dtype, Device::CUDA), output(dtype, Device::CUDA);
+      const bool selected = ops::FusedAttention(true)(q, k, v, &dl, .125f, false, fused);
 #ifndef CT2_WITH_FLASH_ATTN
-    EXPECT_FALSE(selected);
-#endif
-    if (dtype == DataType::FLOAT32 || ctranslate2::cuda::get_device_properties().major < 8
-        || std::getenv("CT2_TEST_CUDA_UNSUPPORTED_ATTENTION_IMAGE")) {
       EXPECT_FALSE(selected);
+#endif
+      if (dtype == DataType::FLOAT32 || ctranslate2::cuda::get_device_properties().major < 8
+          || std::getenv("CT2_TEST_CUDA_UNSUPPORTED_ATTENTION_IMAGE")) {
+        EXPECT_FALSE(selected);
+      }
+      for (float scale : {.125f, 0.f, -.125f}) {
+        layers::dot_product_attention(q, k, v, &dl, nullptr, nullptr, nullptr, nullptr, 0, 0, 0,
+                                      generic, nullptr, true, scale);
+        layers::dot_product_attention(q, k, v, &dl, nullptr, nullptr, nullptr, nullptr, 0, 0, 0,
+                                      output, nullptr, true, scale, false, false, 1,
+                                      nullptr, nullptr, false, 0, 0, 0, 0, true);
+        expect_storage_eq(output.to_float32(), generic.to_float32(), dtype == DataType::FLOAT32 ? 1e-6f : .01f);
+        const auto host = output.to_float32().to(Device::CPU);
+        for (dim_t row = 0; row < lengths.size(); ++row)
+          for (dim_t d = 0; d < depth; ++d)
+            EXPECT_NEAR(host.at<float>(row * depth + d), lengths.at<int32_t>(row) <= 0 ? 0.f : .5f, .01f);
+      }
     }
-    for (float scale : {.125f, 0.f, -.125f}) {
-      layers::dot_product_attention(q, k, v, &dl, nullptr, nullptr, nullptr, nullptr, 0, 0, 0,
-                                    generic, nullptr, true, scale);
-      layers::dot_product_attention(q, k, v, &dl, nullptr, nullptr, nullptr, nullptr, 0, 0, 0,
-                                    output, nullptr, true, scale, false, false, 1,
-                                    nullptr, nullptr, false, 0, 0, 0, 0, true);
-      expect_storage_eq(output.to_float32(), generic.to_float32(), dtype == DataType::FLOAT32 ? 1e-6f : .01f);
-      const auto host = output.to_float32().to(Device::CPU);
-      for (dim_t row = 0; row < lengths.size(); ++row)
-        for (dim_t d = 0; d < 64; ++d)
-          EXPECT_NEAR(host.at<float>(row * 64 + d), lengths.at<int32_t>(row) <= 0 ? 0.f : .5f, .01f);
-    }
-  }
 }
 #endif

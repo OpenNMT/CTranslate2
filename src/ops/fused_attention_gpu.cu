@@ -229,6 +229,9 @@ namespace ctranslate2 {
         if (q.dim(3) <= 64)
           return lengths ? run_attention<T, 64, true>(q, k, v, lengths, scale, output)
                          : run_attention<T, 64, false>(q, k, v, lengths, scale, output);
+        if (q.dim(3) <= 96)
+          return lengths ? run_attention<T, 96, true>(q, k, v, lengths, scale, output)
+                         : run_attention<T, 96, false>(q, k, v, lengths, scale, output);
         return lengths ? run_attention<T, 128, true>(q, k, v, lengths, scale, output)
                        : run_attention<T, 128, false>(q, k, v, lengths, scale, output);
       }
