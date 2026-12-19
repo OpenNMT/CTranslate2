@@ -177,6 +177,7 @@ namespace ctranslate2 {
       const StorageView* _beta;
       const StorageView& _gamma;
       const bool _use_residual;
+      const bool _round_before_scale;
       float _epsilon;
     };
 

@@ -1,5 +1,7 @@
 #include "test_utils.h"
+#include "ctranslate2/devices.h"
 #include "ctranslate2/layers/attention.h"
+#include "ctranslate2/ops/fused_attention.h"
 #include "layers/attention_utils.h"
 
 #include <algorithm>
@@ -97,6 +99,45 @@ TEST(AttentionTest, LowPrecisionAlignmentWithCachedAlibi) {
   }
 }
 
+#endif
+
+#ifdef CT2_WITH_CUDA
+TEST(AttentionTest, BidirectionalPrefixDispatchAndFallback) {
+  if (get_device_count(Device::CUDA) == 0)
+    GTEST_SKIP() << "Requires a CUDA device";
+  for (const auto dtype : {DataType::FLOAT16, DataType::BFLOAT16}) {
+    constexpr dim_t batch = 3, heads = 2, query_time = 65, key_time = 69, depth = 128;
+    const auto q = StorageView({batch, heads, query_time, depth}, 0.125f).to(dtype).to(Device::CUDA);
+    const auto k = StorageView({batch, heads, key_time, depth}, 0.25f).to(dtype).to(Device::CUDA);
+    StorageView v({batch, heads, key_time, depth});
+    for (dim_t i = 0; i < v.size(); ++i)
+      v.data<float>()[i] = 0.5f + float((i / depth) % key_time) / 64;
+    v = v.to(dtype).to(Device::CUDA);
+    StorageView lengths({batch, heads, query_time}, int32_t(0));
+    StorageView expected(q.shape(), 0.f);
+    for (dim_t b = 0; b < batch; ++b) {
+      const dim_t length = b == 0 ? 0 : (b == 1 ? 1 : key_time - 1);
+      for (dim_t i = 0; i < heads * query_time; ++i) {
+        lengths.data<int32_t>()[b * heads * query_time + i] = length;
+        for (dim_t d = 0; d < depth; ++d)
+          expected.data<float>()[(b * heads * query_time + i) * depth + d]
+            = length ? 0.5f + float(length - 1) / 128 : 0.f;
+      }
+    }
+    const auto mask = lengths.to(Device::CUDA);
+    StorageView output(dtype, Device::CUDA);
+    const bool fused = ops::FusedAttention(true, true)(q, k, v, &mask, 0.125f, false, output);
+#ifndef CT2_WITH_OMNIVOICE_FUSED_ATTENTION
+    EXPECT_FALSE(fused);
+#endif
+    if (fused)
+      expect_storage_eq(output.to_float32(), expected, 0.02f);
+    layers::dot_product_attention(q, k, v, &mask, nullptr, nullptr, nullptr, nullptr,
+                                  0, 0, 0, output, nullptr, true, 0.125f, false, false,
+                                  1, nullptr, nullptr, false, 0, 0, 0, 0, true);
+    expect_storage_eq(output.to_float32(), expected, 0.02f);
+  }
+}
 #endif
 
 TEST(AttentionTest, AlignmentScorePrecision) {

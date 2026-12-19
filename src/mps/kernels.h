@@ -6,6 +6,23 @@
 
 namespace ctranslate2 {
   namespace mps {
+    void snake(const float* x, const float* alpha, float* y,
+               dim_t size, dim_t channels, dim_t time);
+    void convtranspose_pack(const float* x, float* y, dim_t channels, dim_t time,
+                             dim_t start, dim_t count);
+    void convtranspose_col2im(const float* columns, const float* bias, float* y,
+                              dim_t channels, dim_t length, dim_t kernel, dim_t stride,
+                              dim_t padding, dim_t dilation, dim_t start, dim_t count);
+
+    void omnivoice_unmask(const float* logits, const int32_t* metadata, int32_t* ids,
+                          dim_t batch, dim_t books, dim_t time, dim_t vocab,
+                          int32_t mask_id, float guidance, float penalty, float temperature,
+                          uint32_t seed, uint32_t step, int32_t* invalid_logits);
+
+    void audio_embedding(DataType dtype, const int32_t* ids, const int32_t* mask,
+                          const void* text, const void* audio, void* output,
+                          dim_t batch, dim_t books, dim_t time, dim_t text_vocab,
+                          dim_t audio_vocab, dim_t depth);
 
     enum class UnaryOp {
       EXP,
@@ -332,6 +349,10 @@ namespace ctranslate2 {
                  dim_t depth,
                  bool log);
 
+    // Hardware capability only; tiled_attention also validates shapes and flags.
+    // Paravirtual Metal devices may not expose the required simdgroup matrices.
+    bool supports_tiled_attention(DataType dtype, dim_t depth);
+
     void mask_merged_attention(DataType dtype, void* scores,
                                const int32_t* self_lengths,
                                const int32_t* memory_lengths, dim_t rows,
@@ -342,6 +363,11 @@ namespace ctranslate2 {
     // Computes softmax(scale * Q * K^T) * V for contiguous FP16 attention
     // matrices. Returns false when the shape is outside the specialized
     // decoder path so callers can use the generic operators.
+    bool tiled_attention(DataType dtype, const void* queries, const void* keys,
+                         const void* values, const int32_t* lengths, void* output,
+                         dim_t matrix_batch, dim_t queries_length, dim_t keys_length,
+                         dim_t depth, float scale);
+
     bool fused_attention(DataType dtype,
                          const void* queries,
                          const void* keys,
@@ -407,7 +433,8 @@ namespace ctranslate2 {
                   dim_t batch_size,
                   dim_t depth,
                   float epsilon,
-                  bool use_residual);
+                  bool use_residual,
+                  bool round_before_scale = false);
 
     void rotary(DataType dtype,
                 const void* input,
@@ -418,7 +445,8 @@ namespace ctranslate2 {
                 dim_t max_time,
                 dim_t ndims,
                 dim_t depth,
-                bool interleave);
+                bool interleave,
+                bool round_products = false);
 
     void im2col_conv1d(DataType dtype,
                        const void* input,

@@ -142,6 +142,7 @@ set(SOURCES
   src/layers/attention.cc
   src/layers/drama/gated_self_attention.cc
   src/layers/flash_attention.cc
+  src/layers/omnivoice.cc
   src/layers/common.cc
   src/layers/drama/drama_projection.cc
   src/layers/drama/moe.cc
@@ -166,6 +167,7 @@ set(SOURCES
   src/models/drama3.cc
   src/models/drama3_memory.cc
   src/models/model_factory.cc
+  src/models/omnivoice.cc
   src/models/model_reader.cc
   src/models/sequence_to_sequence.cc
   src/models/transformer.cc
@@ -257,6 +259,10 @@ set(SOURCES
   src/ops/awq/gemv.cc
   src/ops/awq/gemv_cpu.cc
   src/ops/sum.cc
+  src/ops/audio_embedding.cc
+  src/ops/audio_embedding_cpu.cc
+  src/ops/omnivoice_unmask.cc
+  src/ops/omnivoice_unmask_cpu.cc
   src/padder.cc
   src/profiler.cc
   src/random.cc
@@ -271,6 +277,9 @@ set(SOURCES
   src/vocabulary_map.cc
 )
 set(CUDA_SOURCES
+  src/ops/fused_attention_gpu.cu
+  src/ops/audio_embedding_gpu.cu
+  src/ops/omnivoice_unmask_gpu.cu
   src/ops/causal_depthwise_conv1d_gpu.cu
   src/ops/conv_transpose1d_gpu.cu
   src/ops/gated_delta_net_gpu.cu
@@ -572,8 +581,13 @@ if (WITH_CUDA)
   set(CMAKE_CUDA_HOST_COMPILER ${CMAKE_CXX_COMPILER})
   set(CMAKE_CUDA_STANDARD 17)
   set(CMAKE_CUDA_STANDARD_REQUIRED ON)
+  set_source_files_properties(src/ops/fused_attention_gpu.cu PROPERTIES
+    COMPILE_OPTIONS "--expt-relaxed-constexpr;--expt-extended-lambda")
   enable_language(CUDA)
   find_package(CUDAToolkit 11.0 REQUIRED)
+  if(WITH_FLASH_ATTN AND CUDAToolkit_VERSION VERSION_GREATER_EQUAL 12.0)
+    add_definitions(-DCT2_WITH_OMNIVOICE_FUSED_ATTENTION)
+  endif()
   list(APPEND CMAKE_MODULE_PATH ${PROJECT_SOURCE_DIR}/cmake)
   if (WITH_TENSOR_PARALLEL)
     find_package(MPI REQUIRED)
@@ -862,6 +876,10 @@ if(WITH_MPS)
   target_compile_definitions(${PROJECT_NAME} PUBLIC CT2_WITH_MPS)
 
   set(MPS_SOURCES
+    src/ops/audio_embedding_mps.mm
+    src/ops/omnivoice_unmask_mps.mm
+    src/ops/snake_mps.mm
+    src/ops/conv_transpose1d_mps.mm
     src/mps/allocator.mm
     src/mps/kernels.mm
     src/mps/ops_utils.mm

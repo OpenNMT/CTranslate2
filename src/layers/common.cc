@@ -476,7 +476,9 @@ namespace ctranslate2 {
     LayerNorm::LayerNorm(const models::Model& model, const std::string& scope)
       : _beta(model.get_variable_if_exists(scope + "/beta"))
       , _gamma(model.get_variable(scope + "/gamma"))
-      , _use_residual(model.get_flag_with_default((scope + "/layer_norm_use_residual"), false)) {
+      , _use_residual(model.get_flag_with_default((scope + "/layer_norm_use_residual"), false))
+      , _round_before_scale(model.config.contains("rms_norm_round_before_scale")
+                            && model.config.at("rms_norm_round_before_scale").get<bool>()) {
       auto epsilon_it = model.config.find("layer_norm_epsilon");
       if (epsilon_it == model.config.end() || epsilon_it->is_null())
         _epsilon = _beta ? 1e-5 : 1e-6;
@@ -497,7 +499,7 @@ namespace ctranslate2 {
         const ops::LayerNorm norm_op(-1, _epsilon);
         norm_op(*_beta, _gamma, input, output);
       } else {
-        const ops::RMSNorm norm_op(_epsilon, _use_residual);
+        const ops::RMSNorm norm_op(_epsilon, _use_residual, _round_before_scale);
         norm_op(_gamma, input, output);
       }
     }

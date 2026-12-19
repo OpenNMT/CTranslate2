@@ -29,7 +29,8 @@ namespace ctranslate2 {
                                dim_t window = 0,
                                dim_t offset = 0,
                                float attn_logit_softcapping = 0,
-                               dim_t bidirectional_window = 0);
+                               dim_t bidirectional_window = 0,
+                               bool prefer_tiled_attention = false);
 
   }
 }

@@ -105,7 +105,9 @@ namespace ctranslate2 {
                                                 rotary_high_freq_factor,
                                                 original_max_position_embeddings,
                                                 max_position_embeddings,
-                                                transpose);
+                                                transpose,
+                                                model.config.contains("rotary_round_products")
+                                                  && model.config.at("rotary_round_products").get<bool>());
     }
 
 
@@ -186,7 +188,8 @@ namespace ctranslate2 {
                                        const float high_freq_factor,
                                        const dim_t original_max_position_embeddings,
                                        const dim_t max_position_embeddings,
-                                       const bool transpose)
+                                       const bool transpose,
+                                       const bool round_products)
       : _dim(dim)
       , _interleave(interleave)
       , _scaling_type(scaling_type)
@@ -201,7 +204,7 @@ namespace ctranslate2 {
       , _rotary_high_freq_factor(high_freq_factor)
       , _original_max_position_embeddings(original_max_position_embeddings)
       , _max_position_embeddings(max_position_embeddings)
-      , _rotary_op(dim, interleave)
+      , _rotary_op(dim, interleave, round_products)
       , _transpose(transpose)
     {
       if (_rotary_scaling_long_factor && _rotary_scaling_long_factor->device() != Device::CPU)

@@ -7,6 +7,8 @@ namespace ctranslate2 {
 
     class FusedAttention : public Op {
     public:
+      explicit FusedAttention(bool allow_tiled = false, bool bidirectional_prefix = false)
+        : _allow_tiled(allow_tiled), _bidirectional_prefix(bidirectional_prefix) {}
       bool operator()(const StorageView& queries,
                       const StorageView& keys,
                       const StorageView& values,
@@ -18,6 +20,9 @@ namespace ctranslate2 {
       bool supports_interleaved_queries(Device device, DataType dtype) const;
 
     private:
+      const bool _allow_tiled;
+      // Prefix lengths are identical for every query and head of an item.
+      const bool _bidirectional_prefix;
       template <Device D>
       bool compute(const StorageView& queries,
                    const StorageView& keys,

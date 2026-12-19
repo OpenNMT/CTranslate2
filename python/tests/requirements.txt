@@ -4,4 +4,6 @@ protobuf;platform_system=='Linux'
 pytest
 wurlitzer==3.1.*;sys_platform=='linux'
 torch==2.12
+# TorchAudio 2.11 uses the stable ABI and supports PyTorch 2.11 and later.
+torchaudio==2.11.1;platform_system=='Linux'
 safetensors

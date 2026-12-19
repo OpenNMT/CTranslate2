@@ -113,6 +113,9 @@ namespace ctranslate2 {
     bool gpu_has_fp16_tensor_cores(int device = -1);
     bool have_same_compute_capability(const std::vector<int>& devices);
 
+    // Query the same process-wide policy used by get_allocator<Device::CUDA>().
+    bool uses_async_allocator();
+
     bool use_true_fp16_gemm();
     void use_true_fp16_gemm(bool use);
 

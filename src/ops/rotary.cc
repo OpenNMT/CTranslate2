@@ -5,9 +5,10 @@
 namespace ctranslate2 {
   namespace ops {
 
-    Rotary::Rotary(const dim_t ndims, const bool interleave)
+    Rotary::Rotary(const dim_t ndims, const bool interleave, const bool round_products)
       : _ndims(ndims)
       , _interleave(interleave)
+      , _round_products(round_products)
     {
     }
 

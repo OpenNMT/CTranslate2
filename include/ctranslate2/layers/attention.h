@@ -106,6 +106,7 @@ namespace ctranslate2 {
       dim_t _relative_right_max_position;
       const bool _absolute_window;
       const float _attn_logit_softcapping;
+      const bool _prefer_tiled_attention;
       const bool _merge_time_and_head_dims;
       const dim_t _cache_time_dim;
       std::unique_ptr<const LayerNorm> _q_norm;  // Query normalization
