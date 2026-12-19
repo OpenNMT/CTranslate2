@@ -47,6 +47,19 @@ def test_storageview_cpu(dtype, name):
     assert test_utils.array_equal(x, y)
 
 
+def test_clear_cpu_allocator_cache_preserves_live_storage():
+    array = np.arange(8, dtype=np.float32)
+    view = ctranslate2.StorageView.from_array(array)
+    # Conversion allocates CTranslate2-owned buffers rather than borrowing the array.
+    live = view.to(ctranslate2.DataType.float16)
+    unused = view.to(ctranslate2.DataType.float16)
+    del unused
+
+    for _ in range(2):
+        assert ctranslate2.clear_cpu_allocator_cache() is None
+        np.testing.assert_array_equal(np.array(live), array)
+
+
 @test_utils.on_available_devices
 def test_storageview_to_device(device):
     x = np.ones(10, dtype="float32")
