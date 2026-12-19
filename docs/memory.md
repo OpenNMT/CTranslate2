@@ -10,6 +10,22 @@ del translator
 
 In some cases, you might want to temporarily unload the model and load it back later. The [`Translator`](python/ctranslate2.Translator.rst) object provides the methods `unload_model` and `load_model` for this purpose. The model can be either fully unloaded or moved to the CPU memory.
 
+## Clearing cached CPU buffers
+
+The CPU allocator cache is shared across all models in a process and is
+disabled by default. To enable it, set
+`CT2_CPU_ALLOCATOR_CACHE_MB` before the first use of the CPU allocator
+(including a call to clear its cache).
+
+Unloading a model does not clear this shared cache. To release unused buffers
+explicitly, call
+[`ctranslate2.clear_cpu_allocator_cache()`](python/ctranslate2.clear_cpu_allocator_cache.rst)
+from Python or `ctranslate2::clear_cpu_allocator_cache()` from C++
+(declared in `ctranslate2/allocator.h`). This does nothing if CPU caching
+is disabled, does not affect buffers still in use, and does not flush
+the backing allocator's own cache. Other allocations can repopulate the cache,
+and releasing the buffers does not guarantee a matching drop in process RSS.
+
 ## Host memory after GPU model loading on Linux
 
 GPU model loading stages and converts weights in CPU memory. On Linux with
