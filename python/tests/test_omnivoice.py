@@ -254,12 +254,9 @@ def _reference_generate(
                 confidence.numpy() - np.arange(books, dtype=np.float32)[:, None] * 5
             )
             if temperature:
-                positions = (
-                    b * books * time
-                    + np.arange(books)[:, None] * time
-                    + np.arange(target)
-                )
-                scores = scores / temperature + _noise(seed, step, positions)
+                positions = np.arange(books * target).reshape(books, target)
+                request_seed = seed[b] if isinstance(seed, (list, tuple)) else seed
+                scores = scores / temperature + _noise(request_seed, step, positions)
             scores[all_ids[b, :, start : lengths[b]] != 12] = -float("inf")
             k = (
                 remaining[b]
@@ -431,9 +428,10 @@ def audio_decoder_case(omnivoice_case, tmp_path_factory):
     spec.validate()
     spec.optimize(quantization="float16")
     assert spec.audio_decoder.conv1.weight.dtype == "float32"
+    assert not hasattr(spec.audio_decoder, "dummy_text")
     path = tmp_path_factory.mktemp("omnivoice-decoder")
     spec.save(str(path))
-    return source, str(path)
+    return source, str(path), spec
 
 
 @pytest.mark.parametrize(
@@ -448,7 +446,7 @@ def audio_decoder_case(omnivoice_case, tmp_path_factory):
 def test_omnivoice_waveform_decoder(audio_decoder_case, device, frames):
     import torch
 
-    source, path = audio_decoder_case
+    source, path, _ = audio_decoder_case
     codes = np.random.default_rng(41).integers(
         0, 12, size=(2, 3, frames), dtype=np.int32
     )
@@ -503,6 +501,7 @@ def test_omnivoice_converter_accepts_hub_snapshot_symlinks(omnivoice_case, tmp_p
         dict(time_shift=0),
         dict(position_temperature=-1),
         dict(guidance_scale=float("nan")),
+        dict(seeds=[17]),
     ],
 )
 def test_omnivoice_generation_rejects_invalid_options(omnivoice_case, options):
@@ -554,7 +553,7 @@ def test_omnivoice_text_to_waveform_frontend(audio_decoder_case):
 
     from ctranslate2.models import OmniVoiceTTS
 
-    _, path = audio_decoder_case
+    _, path, _ = audio_decoder_case
     tags = [
         "<|lang_start|>",
         "<|lang_end|>",
@@ -584,3 +583,107 @@ def test_omnivoice_text_to_waveform_frontend(audio_decoder_case):
         tts.prepare_inputs("Hello", 0.0005, reference_text="Hello")
     with pytest.raises(ValueError, match="duration"):
         tts.prepare_inputs("Hello", float("nan"))
+
+
+@pytest.mark.parametrize(
+    "device",
+    [
+        "cpu",
+        pytest.param("mps", marks=test_utils.require_mps),
+        pytest.param("cuda", marks=test_utils.require_cuda),
+    ],
+)
+@pytest.mark.parametrize("temperature", [0, 5])
+def test_omnivoice_request_seeds_ignore_padding_and_batch_order(
+    omnivoice_case, device, temperature
+):
+    source, path, _, _ = omnivoice_case
+    model = ctranslate2.models.OmniVoice(
+        path, device=device, compute_type="float32", intra_threads=2
+    )
+    ids, mask, lengths = inputs()
+    ids[mask[:, None, :].repeat(3, axis=1).astype(bool)] = 12
+    seeds, targets = [17, 0xFFFFFFFF], [4, 3]
+
+    def generate(i, m, length, target, **kwargs):
+        return [
+            np.asarray(x)
+            for x in model.generate_tokens(
+                *[
+                    ctranslate2.StorageView.from_array(np.ascontiguousarray(x))
+                    for x in (i, m, length)
+                ],
+                target,
+                num_steps=8,
+                position_temperature=temperature,
+                **kwargs,
+            )
+        ]
+
+    expected = generate(ids, mask, lengths, targets, seeds=seeds)
+    reference = _reference_generate(
+        source, ids, mask, lengths, targets, 8, 2, temperature, seeds
+    )
+    for actual, ref in zip(expected, reference):
+        np.testing.assert_array_equal(actual, ref)
+    for padding in [0, 10]:
+        padded = np.pad(ids, ((0, 0), (0, 0), (0, padding)))
+        padded_mask = np.pad(mask, ((0, 0), (0, padding)))
+        actual = generate(
+            padded[::-1].copy(),
+            padded_mask[::-1].copy(),
+            lengths[::-1].copy(),
+            targets[::-1],
+            seeds=seeds[::-1],
+        )
+        for result, reference in zip(actual, expected[::-1]):
+            np.testing.assert_array_equal(result, reference)
+    for b in range(2):
+        end = lengths[b]
+        actual = generate(
+            ids[b : b + 1, :, :end],
+            mask[b : b + 1, :end],
+            lengths[b : b + 1],
+            [targets[b]],
+            seed=seeds[b],
+        )
+        np.testing.assert_array_equal(actual[0], expected[b])
+
+
+def test_omnivoice_serialized_config_is_hardware_independent(omnivoice_case):
+    import json
+
+    config = json.loads((Path(omnivoice_case[1]) / "config.json").read_text())
+    assert "mps_tiled_attention" not in config
+
+
+@pytest.mark.parametrize("invalid", ["missing", "dtype", "bias", "snake", "residual"])
+def test_omnivoice_decoder_rejects_invalid_weights_at_load(
+    audio_decoder_case, tmp_path, invalid
+):
+    from ctranslate2.specs.model_spec import NumpyVariable
+
+    spec = copy.deepcopy(audio_decoder_case[2])
+    if invalid == "missing":
+        del spec.audio_decoder.block[-1].unit[-1].conv2.weight
+    elif invalid == "dtype":
+        spec.audio_decoder.projection.weight = spec.audio_decoder.projection.weight.to(
+            "float16"
+        )
+    elif invalid == "bias":
+        spec.audio_decoder.conv1.bias = NumpyVariable(np.zeros((99,), dtype=np.float32))
+    elif invalid == "snake":
+        spec.audio_decoder.block[-1].unit[-1].snake2.alpha = NumpyVariable(
+            np.ones((99,), dtype=np.float32)
+        )
+    else:
+        spec.audio_decoder.block[-1].unit[-1].conv2.weight = NumpyVariable(
+            np.zeros((99, 99, 1), dtype=np.float32)
+        )
+    spec.save(str(tmp_path))
+    with pytest.raises(
+        (ValueError, IndexError), match="(OmniVoice decoder|variable audio_decoder)"
+    ):
+        ctranslate2.models.OmniVoice(
+            str(tmp_path), compute_type="float32", intra_threads=2
+        )

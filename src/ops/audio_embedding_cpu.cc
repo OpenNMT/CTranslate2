@@ -6,13 +6,13 @@ namespace ctranslate2 {
   namespace ops {
 
     template <Device D, typename T>
-    void AudioEmbedding::compute(const StorageView& ids, const StorageView& audio_mask,
-                                 const StorageView& text_weight,
+    void AudioEmbedding::compute(const StorageView& ids, const StorageView* audio_mask,
+                                 const StorageView* text_weight,
                                  const StorageView& audio_weight,
                                  StorageView& output) const {
       const auto* input = ids.data<int32_t>();
-      const auto* mask = audio_mask.data<int32_t>();
-      const auto* text = text_weight.data<T>();
+      const auto* mask = audio_mask ? audio_mask->data<int32_t>() : nullptr;
+      const auto* text = text_weight ? text_weight->data<T>() : nullptr;
       const auto* audio = audio_weight.data<T>();
       auto* out = output.data<T>();
       const dim_t books = ids.dim(1), time = ids.dim(2), depth = output.dim(2);
@@ -22,7 +22,7 @@ namespace ctranslate2 {
           const dim_t b = row / time, t = row % time;
           for (dim_t d = 0; d < depth; ++d) {
             float value = 0;
-            if (!mask[row])
+            if (mask && !mask[row])
               value = text[input[b * books * time + t] * depth + d];
             else
               for (dim_t c = 0; c < books; ++c)
@@ -34,7 +34,7 @@ namespace ctranslate2 {
     }
 
     template void AudioEmbedding::compute<Device::CPU, float>(
-      const StorageView&, const StorageView&, const StorageView&, const StorageView&, StorageView&) const;
+      const StorageView&, const StorageView*, const StorageView*, const StorageView&, StorageView&) const;
 
   }
 }

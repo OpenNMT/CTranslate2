@@ -9,6 +9,7 @@
 #include "ctranslate2/ops/ops.h"
 #include "ctranslate2/ops/fused_attention.h"
 #include "ctranslate2/ops/omnivoice_unmask.h"
+#include "ctranslate2/ops/audio_embedding.h"
 #include "ctranslate2/primitives.h"
 #include "ctranslate2/random.h"
 #ifdef CT2_WITH_MPS
@@ -3289,7 +3290,10 @@ TEST(MPSBackendTest, TiledAttentionMatchesScalarSoftmaxAcrossTailsAndMasks) {
         StorageView output(dtype, Device::MPS);
         const auto qgpu = q.to(dtype).to(Device::MPS), kgpu = k.to(dtype).to(Device::MPS),
           vgpu = v.to(dtype).to(Device::MPS), lgpu = lengths.to(Device::MPS);
-        ASSERT_TRUE(ops::FusedAttention(true)(qgpu, kgpu, vgpu, &lgpu, scale, false, output));
+        // Qualify the kernel independently of the operator's performance gate.
+        output.resize_as(qgpu);
+        ASSERT_TRUE(mps::tiled_attention(dtype, qgpu.buffer(), kgpu.buffer(), vgpu.buffer(),
+          lgpu.data<int32_t>(), output.buffer(), 2, queries, keys, depth, scale));
         const auto actual = output.to_float32().to(Device::CPU);
         for (dim_t i = 0; i < expected.size(); ++i) {
           // The deliberately large row has ~thousands-valued scores: FP32
@@ -3301,6 +3305,41 @@ TEST(MPSBackendTest, TiledAttentionMatchesScalarSoftmaxAcrossTailsAndMasks) {
         EXPECT_FALSE(mps::tiled_attention(dtype, qgpu.buffer(), kgpu.buffer(), vgpu.buffer(),
           nullptr, const_cast<void*>(kgpu.buffer()), 2, queries, keys, depth, scale));
       }
+}
+
+TEST(MPSBackendTest, TiledAttentionDispatchAndBufferSafety) {
+  StorageView q({1, 4, 32, 64}, float16_t(.1f), Device::MPS), k(q), v(q);
+  StorageView output({1}, float16_t(.7f), Device::MPS);
+  StorageView wrong_shape({128}, int32_t(32), Device::MPS);
+  StorageView null_mask({1, 4, 32}, static_cast<int32_t*>(nullptr), Device::MPS);
+  StorageView cpu_mask({1, 4, 32}, int32_t(32));
+  const ops::FusedAttention attention(true);
+  const auto* original = output.buffer();
+  for (const auto* mask : {&wrong_shape, &null_mask, &cpu_mask}) {
+    EXPECT_FALSE(attention(q, k, v, mask, .125f, false, output));
+    EXPECT_EQ(output.buffer(), original);
+    EXPECT_EQ(output.shape(), Shape({1}));
+  }
+  for (int input : {0, 1, 2}) {
+    StorageView alias(q.shape(), output.data<float16_t>(), Device::MPS);
+    StorageView mask({1, 4, 32}, reinterpret_cast<int32_t*>(output.buffer()), Device::MPS);
+    EXPECT_FALSE(attention(q, input == 0 ? alias : k, input == 1 ? alias : v,
+                           input == 2 ? &mask : nullptr, .125f, false, output));
+    EXPECT_EQ(output.buffer(), original);
+    EXPECT_EQ(output.shape(), Shape({1}));
+  }
+  auto fp32 = q.to_float32();
+  StorageView fp32_output(DataType::FLOAT32, Device::MPS);
+  EXPECT_FALSE(attention(fp32, fp32, fp32, nullptr, .125f, false, fp32_output));
+  StorageView long_q({1, 4, 1500, 64}, float16_t(.1f), Device::MPS);
+  EXPECT_FALSE(attention(long_q, long_q, long_q, nullptr, .125f, false, output));
+  if (!mps::supports_tiled_attention(DataType::FLOAT16, 64))
+    GTEST_SKIP() << "Tiled matrix pipeline unavailable";
+  ASSERT_TRUE(attention(q, k, v, nullptr, .125f, false, output));
+  expect_storage_eq(output.to_float32(), v.to_float32(), 1e-3f);
+  auto in_place = q;
+  ASSERT_TRUE(attention(in_place, k, v, nullptr, .125f, false, in_place));
+  expect_storage_eq(in_place, output, 0);
 }
 
 TEST(MPSBackendTest, TiledAttentionRejectsUnsupportedParameters) {
@@ -3446,6 +3485,60 @@ void expect_snake_reference(const StorageView& x, const StorageView& alpha,
 }
 }
 
+TEST_P(OpDeviceTest, AudioOnlyEmbeddingMatchesHybridAudioSum) {
+  const auto device = GetParam();
+  StorageView ids({2, 3, 7}, DataType::INT32), weights({15, 35});
+  for (dim_t i = 0; i < ids.size(); ++i) ids.at<int32_t>(i) = int32_t(i % 5);
+  for (dim_t i = 0; i < weights.size(); ++i) weights.at<float>(i) = std::sin(float(i) * .17f);
+  StorageView mask({2, 7}, int32_t(1), device), text({1, 35}, 0.f, device);
+  StorageView expected(DataType::FLOAT32, device), actual(DataType::FLOAT32, device);
+  const auto input = ids.to(device), audio = weights.to(device);
+  ops::AudioEmbedding()(input, mask, text, audio, expected);
+  ops::AudioEmbedding()(input, audio, actual);
+  expect_storage_eq(actual, expected, 0);
+  EXPECT_EQ(actual.shape(), (Shape{2, 7, 35}));
+}
+
+TEST_P(OpDeviceTest, OmniVoiceNoiseUsesRequestSeedAndLogicalTargetPosition) {
+  const auto device = GetParam();
+  constexpr dim_t books = 3, length = 11, start = 4, vocab = 8;
+  for (int32_t seed : {17, -1}) {
+    const auto run = [&](dim_t batch, dim_t time, dim_t item) {
+      StorageView logits({2 * batch, books, time, vocab}, 0.f);
+      StorageView metadata({batch, 4}, int32_t(0));
+      for (dim_t b = 0; b < batch; ++b) {
+        metadata.at<int32_t>(4*b) = start;
+        metadata.at<int32_t>(4*b+1) = length;
+        metadata.at<int32_t>(4*b+2) = b == item ? 7 : 0;
+        metadata.at<int32_t>(4*b+3) = seed;
+      }
+      for (dim_t c = 0; c < books; ++c)
+        for (dim_t t = 0; t < length; ++t) {
+          const dim_t prediction = (c*length+t) % (vocab-1);
+          logits.at<float>(((item*books+c)*time+start+t)*vocab+prediction) = 1.f;
+          logits.at<float>((((item+batch)*books+c)*time+t)*vocab+prediction) = 1.f;
+        }
+      StorageView ids({2*batch, books, time}, int32_t(vocab-1), device);
+      StorageView status({1}, int32_t(0), device);
+      ops::OmniVoiceUnmask(vocab-1, 2.f, 0.f, 5.f, 3)(
+        logits.to(device), metadata.to(device), ids, status);
+      expect_storage_eq(status, StorageView({1}, int32_t(0)));
+      const auto host = ids.to(Device::CPU);
+      std::vector<int32_t> result;
+      for (dim_t c = 0; c < books; ++c)
+        for (dim_t t = 0; t < length; ++t) {
+          const auto token = host.at<int32_t>((item*books+c)*time+start+t);
+          EXPECT_EQ(token, host.at<int32_t>(((item+batch)*books+c)*time+t));
+          result.push_back(token);
+        }
+      return result;
+    };
+    const auto expected = run(1, start+length, 0);
+    EXPECT_EQ(run(1, start+length+10, 0), expected);
+    EXPECT_EQ(run(3, start+length+10, 2), expected);
+  }
+}
+
 TEST_P(OpDeviceTest, OmniVoiceUnmaskMatchesCpuAcrossSortSizesAndTies) {
   const auto device = GetParam();
   for (dim_t time : {1, 11, 178, 1501})
@@ -3455,10 +3548,10 @@ TEST_P(OpDeviceTest, OmniVoiceUnmaskMatchesCpuAcrossSortSizesAndTies) {
       if (!ties)
         for (dim_t row = 0; row < 4 * books * time; ++row)
           logits.at<float>(row * 37 + (row * 7) % 36) = 3.f + float(row % 29) * .03f;
-      StorageView metadata({2, 3}, std::vector<int32_t>{0, int32_t(time), 1,
-        0, int32_t(time), int32_t(books * time)});
+      StorageView metadata({2, 4}, std::vector<int32_t>{0, int32_t(time), 1, 17,
+        0, int32_t(time), int32_t(books * time), 23});
       StorageView expected({4, books, time}, int32_t(36)), expected_status({1}, int32_t(0));
-      const ops::OmniVoiceUnmask op(36, 2.f, ties ? 0.f : 5.f, ties ? 0.f : 5.f, 17, 3);
+      const ops::OmniVoiceUnmask op(36, 2.f, ties ? 0.f : 5.f, ties ? 0.f : 5.f, 3);
       op(logits, metadata, expected, expected_status);
       StorageView ids({4, books, time}, int32_t(36), device), status({1}, int32_t(0), device);
       op(logits.to(device), metadata.to(device), ids, status);
@@ -3535,18 +3628,18 @@ TEST_P(OpDeviceTest, OmniVoiceUnmaskReportsNonFiniteLogits) {
                         std::numeric_limits<float>::infinity()}) {
     StorageView logits({2, 1, 3, 5}, 0.f);
     logits.data<float>()[1 * 5 + 2] = invalid;
-    StorageView metadata({1, 3}, std::vector<int32_t>{1, 2, 2}, device);
+    StorageView metadata({1, 4}, std::vector<int32_t>{1, 2, 2, 17}, device);
     StorageView ids({2, 1, 3}, int32_t(4), device);
     StorageView status({1}, int32_t(0), device);
-    ops::OmniVoiceUnmask(4, 2.f, 5.f, 5.f, 17, 0)(logits.to(device), metadata, ids, status);
+    ops::OmniVoiceUnmask(4, 2.f, 5.f, 5.f, 0)(logits.to(device), metadata, ids, status);
     expect_storage_eq(status, StorageView({1}, int32_t(1)));
   }
   // Unconditional logits are unused when guidance is disabled.
   StorageView logits({2, 1, 3, 5}, 0.f);
   logits.data<float>()[3 * 5 + 2] = std::numeric_limits<float>::quiet_NaN();
-  StorageView metadata({1, 3}, std::vector<int32_t>{1, 2, 2}, device);
+  StorageView metadata({1, 4}, std::vector<int32_t>{1, 2, 2, 17}, device);
   StorageView ids({2, 1, 3}, int32_t(4), device), status({1}, int32_t(0), device);
-  ops::OmniVoiceUnmask(4, 0.f, 5.f, 0.f, 17, 0)(logits.to(device), metadata, ids, status);
+  ops::OmniVoiceUnmask(4, 0.f, 5.f, 0.f, 0)(logits.to(device), metadata, ids, status);
   expect_storage_eq(status, StorageView({1}, int32_t(0)));
 }
 

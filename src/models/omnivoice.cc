@@ -3,6 +3,7 @@
 #include <stdexcept>
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <limits>
 
 #include "ctranslate2/ops/omnivoice_unmask.h"
@@ -143,7 +144,9 @@ namespace ctranslate2 {
         const std::vector<dim_t>& target_lengths, const OmniVoiceGenerationOptions& options) {
       validate_inputs(input_ids, audio_mask, lengths);
       const dim_t batch = input_ids.dim(0), time = input_ids.dim(2);
-      if (target_lengths.size() != size_t(batch) || !options.num_steps || options.num_steps > 10000
+      if (target_lengths.size() != size_t(batch)
+          || (!options.seeds.empty() && options.seeds.size() != size_t(batch))
+          || !options.num_steps || options.num_steps > 10000
           || !std::isfinite(options.time_shift) || options.time_shift <= 0
           || !std::isfinite(options.guidance_scale) || !std::isfinite(options.layer_penalty)
           || !std::isfinite(options.position_temperature) || options.position_temperature < 0
@@ -153,14 +156,16 @@ namespace ctranslate2 {
       StorageView ids({2 * batch, _books, time}, mask_id);
       StorageView mask({2 * batch, time}, int32_t(0));
       StorageView all_lengths({2 * batch}, int32_t(0));
-      StorageView metadata({batch, 3}, int32_t(0));
+      StorageView metadata({batch, 4}, int32_t(0));
       for (dim_t b = 0; b < batch; ++b) {
         const dim_t length = lengths.data<int32_t>()[b], target = target_lengths[b];
         if (target <= 0 || target > length)
           throw std::invalid_argument("OmniVoice target length is out of range");
         const dim_t start = length - target;
-        metadata.data<int32_t>()[b * 3] = int32_t(start);
-        metadata.data<int32_t>()[b * 3 + 1] = int32_t(target);
+        metadata.data<int32_t>()[b * 4] = int32_t(start);
+        metadata.data<int32_t>()[b * 4 + 1] = int32_t(target);
+        const uint32_t seed = options.seeds.empty() ? options.seed : options.seeds[b];
+        std::memcpy(metadata.data<int32_t>() + b * 4 + 3, &seed, sizeof(seed));
         all_lengths.data<int32_t>()[b] = int32_t(length);
         all_lengths.data<int32_t>()[batch + b] = int32_t(target);
         std::copy_n(audio_mask.data<int32_t>() + b * time, length,
@@ -242,7 +247,7 @@ namespace ctranslate2 {
                                                    * (timestep(step + 1) - timestep(step))));
             count = std::min(requested, remaining[b]);
           }
-          metadata.data<int32_t>()[b * 3 + 2] = int32_t(count);
+          metadata.data<int32_t>()[b * 4 + 2] = int32_t(count);
           remaining[b] -= count;
           active |= count > 0;
         }
@@ -256,7 +261,7 @@ namespace ctranslate2 {
 #endif
           logits = forward_device(device_ids, device_mask, device_lengths).to_float32();
         ops::OmniVoiceUnmask(mask_id, options.guidance_scale, options.layer_penalty,
-                            options.position_temperature, options.seed, uint32_t(step))(
+                            options.position_temperature, uint32_t(step))(
                               logits, metadata.to(device), device_ids, invalid_logits);
       }
       const auto host_status = invalid_logits.to(Device::CPU);
@@ -270,7 +275,7 @@ namespace ctranslate2 {
         result.emplace_back(Shape{_books, target}, DataType::INT32);
         for (dim_t c = 0; c < _books; ++c)
           std::copy_n(ids.data<int32_t>() + (b * _books + c) * time
-                        + metadata.data<int32_t>()[b * 3], target,
+                        + metadata.data<int32_t>()[b * 4], target,
                       result.back().data<int32_t>() + c * target);
         for (dim_t i = 0; i < result.back().size(); ++i) {
           const auto value = result.back().data<int32_t>()[i];
@@ -286,7 +291,7 @@ namespace ctranslate2 {
                                                  const StorageView& lengths) {
       const auto device = _model->device();
       const auto dtype = _layers.front()->output_type();
-#if defined(CT2_WITH_CUDA) && !defined(CT2_USE_HIP)
+#ifdef CT2_WITH_CUDA
       // OmniVoice follows PyTorch's FP32 accumulation for FP16 projections.
       const cuda::UseTrueFp16GemmInScope accumulate_fp32(false);
 #endif

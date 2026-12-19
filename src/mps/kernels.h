@@ -17,7 +17,7 @@ namespace ctranslate2 {
     void omnivoice_unmask(const float* logits, const int32_t* metadata, int32_t* ids,
                           dim_t batch, dim_t books, dim_t time, dim_t vocab,
                           int32_t mask_id, float guidance, float penalty, float temperature,
-                          uint32_t seed, uint32_t step, int32_t* invalid_logits);
+                          uint32_t step, int32_t* invalid_logits);
 
     void audio_embedding(DataType dtype, const int32_t* ids, const int32_t* mask,
                           const void* text, const void* audio, void* output,

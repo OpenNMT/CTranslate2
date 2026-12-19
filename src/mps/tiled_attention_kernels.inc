@@ -47,6 +47,7 @@
         return a <= b ? b - a < length : a - b < qbytes;
       };
       if (overlaps(keys, kbytes) || overlaps(values, kbytes)
+          || (lengths && overlaps(lengths, size_t(matrix_batch) * queries_length * sizeof(int32_t)))
           || (queries != output && overlaps(queries, qbytes)))
         return false;
       auto state = tiled_attention_pipeline(dtype, depth);

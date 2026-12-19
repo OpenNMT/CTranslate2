@@ -27,7 +27,8 @@ namespace ctranslate2 {
       std::vector<StorageView> generate_tokens(const StorageView& ids, const StorageView& mask,
                   const StorageView& lengths, const std::vector<dim_t>& target_lengths,
                   size_t num_steps, float guidance_scale, float time_shift,
-                  float layer_penalty, float position_temperature, uint32_t seed) {
+                  float layer_penalty, float position_temperature, uint32_t seed,
+                  const std::vector<uint32_t>& seeds) {
         std::shared_lock lock(_mutex);
         assert_model_is_ready();
         models::OmniVoiceGenerationOptions options;
@@ -37,6 +38,7 @@ namespace ctranslate2 {
         options.layer_penalty = layer_penalty;
         options.position_temperature = position_temperature;
         options.seed = seed;
+        options.seeds = seeds;
         return _pool->generate_tokens(ids, mask, lengths, target_lengths, options).get();
       }
     };
@@ -63,7 +65,8 @@ namespace ctranslate2 {
              py::arg("target_lengths"), py::kw_only(), py::arg("num_steps")=32,
              py::arg("guidance_scale")=2.f, py::arg("time_shift")=0.1f,
              py::arg("layer_penalty")=5.f, py::arg("position_temperature")=5.f,
-             py::arg("seed")=0, py::call_guard<py::gil_scoped_release>(),
+             py::arg("seed")=0, py::arg("seeds")=std::vector<uint32_t>{},
+             py::call_guard<py::gil_scoped_release>(),
              "Iteratively unmask audio tokens. Returns one CPU INT32 [C,T] tensor per input.")
         .def("forward", &OmniVoiceWrapper::forward,
              py::arg("input_ids"), py::arg("audio_mask"), py::arg("lengths"),

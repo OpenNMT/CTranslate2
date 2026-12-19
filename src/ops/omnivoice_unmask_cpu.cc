@@ -22,8 +22,8 @@ namespace ctranslate2 {
       std::atomic<bool> invalid{false};
       cpu::parallel_for(0, batch, 1, [&](dim_t begin, dim_t end) {
         for (dim_t b = begin; b < end; ++b) {
-          const dim_t start = meta[b * 3], length = meta[b * 3 + 1];
-          const dim_t count = books * length, k = meta[b * 3 + 2];
+          const dim_t start = meta[b * 4], length = meta[b * 4 + 1];
+          const dim_t count = books * length, k = meta[b * 4 + 2];
           std::vector<int32_t> predictions(count), order(count);
           std::vector<float> scores(count);
           std::iota(order.begin(), order.end(), 0);
@@ -37,7 +37,7 @@ namespace ctranslate2 {
             scores[p] -= c * _layer_penalty;
             if (_position_temperature > 0)
               scores[p] = scores[p] / _position_temperature
-                + omnivoice_gumbel(_seed, _step, uint32_t(b * books * time + c * time + t));
+                + omnivoice_gumbel(uint32_t(meta[b * 4 + 3]), _step, uint32_t(c * length + t));
             if (tokens[cond] != _mask_id)
               scores[p] = -INFINITY;
           }

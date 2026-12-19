@@ -18,6 +18,8 @@ namespace ctranslate2 {
       float layer_penalty = 5.f;
       float position_temperature = 5.f;
       uint32_t seed = 0;
+      // Empty applies seed independently to every request.
+      std::vector<uint32_t> seeds;
     };
 
     class OmniVoiceModel : public Model {

@@ -6,12 +6,12 @@ namespace ctranslate2 {
   namespace ops {
 
     // One non-autoregressive generation step. Metadata rows contain the
-    // conditional target start, target length, and number of positions to fill.
+    // conditional target start, target length, number of positions to fill, and request seed (uint32 bits).
     // Conditional and unconditional sequences occupy the first/second batch halves.
     class OmniVoiceUnmask : public Op {
     public:
       OmniVoiceUnmask(int32_t mask_id, float guidance, float layer_penalty,
-                     float position_temperature, uint32_t seed, uint32_t step);
+                     float position_temperature, uint32_t step);
       void operator()(const StorageView& logits, const StorageView& metadata,
                       StorageView& ids, StorageView& invalid_logits) const;
 
@@ -21,7 +21,7 @@ namespace ctranslate2 {
                    StorageView& ids, StorageView& invalid_logits) const;
       int32_t _mask_id;
       float _guidance, _layer_penalty, _position_temperature;
-      uint32_t _seed, _step;
+      uint32_t _step;
     };
 
   }

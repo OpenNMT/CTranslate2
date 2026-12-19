@@ -1,6 +1,6 @@
 R"METAL(
 struct AudioEmbeddingArgs {
-  ulong size, books, time, depth, vocab;
+  ulong size, books, time, depth, vocab, has_text;
 };
 
 #define AUDIO_EMBEDDING_KERNEL(NAME, TYPE, LOAD, STORE)                                 \
@@ -16,7 +16,7 @@ kernel void NAME(device const int* ids [[buffer(0)]],                           
   const ulong row = i / args.depth, d = i % args.depth;                                \
   const ulong b = row / args.time, t = row % args.time;                                \
   float value = 0.f;                                                                  \
-  if (!mask[row])                                                                     \
+  if (args.has_text && !mask[row])                                                     \
     value = LOAD(text, ulong(ids[b * args.books * args.time + t]) * args.depth + d);   \
   else                                                                               \
     for (ulong c = 0; c < args.books; ++c)                                             \
@@ -85,7 +85,7 @@ struct OmniUnmaskArgs {
   ulong batch, books, time, vocab, depth;
   int mask_id;
   float guidance, penalty, temperature;
-  uint seed, step, sort_width, sort_stride;
+  uint step, sort_width, sort_stride;
 };
 
 float omni_gumbel(uint seed, uint step, uint position) {
@@ -108,13 +108,13 @@ kernel void omni_predict(device const float* logits [[buffer(0)]],
                          uint gid [[thread_position_in_grid]]) {
   const ulong row = gid;
   if (row >= a.batch * a.depth) return;
-  const ulong b = row / a.depth, p = row % a.depth, length = meta[b * 3 + 1];
+  const ulong b = row / a.depth, p = row % a.depth, length = meta[b * 4 + 1];
   scores[row] = -INFINITY;
   predictions[row] = 0;
   order[row] = int(p);
   if (p >= a.books * length) return;
   const ulong c = p / length, t = p % length;
-  const ulong cond = (b * a.books + c) * a.time + ulong(meta[b * 3]) + t;
+  const ulong cond = (b * a.books + c) * a.time + ulong(meta[b * 4]) + t;
   const ulong uncond = ((b + a.batch) * a.books + c) * a.time + t;
   float maximum = -INFINITY, best = -INFINITY;
   int prediction = 0;
@@ -138,7 +138,7 @@ kernel void omni_predict(device const float* logits [[buffer(0)]],
   float score = best - maximum - log(sum) - float(c) * a.penalty;
   if (a.temperature > 0.f)
     score = score / a.temperature
-      + omni_gumbel(a.seed, a.step, uint(b * a.books * a.time + c * a.time + t));
+      + omni_gumbel(uint(meta[b * 4 + 3]), a.step, uint(c * length + t));
   if (ids[cond] == a.mask_id) scores[row] = score;
 }
 
@@ -154,13 +154,13 @@ kernel void omni_predict_simd(device const float* logits [[buffer(0)]],
                          uint lane [[thread_index_in_simdgroup]]) {
   const ulong row = ulong(gid) / 32;
   if (row >= a.batch * a.depth) return;
-  const ulong b = row / a.depth, p = row % a.depth, length = meta[b * 3 + 1];
+  const ulong b = row / a.depth, p = row % a.depth, length = meta[b * 4 + 1];
   if (lane == 0) {
     scores[row] = -INFINITY; predictions[row] = 0; order[row] = int(p);
   }
   if (p >= a.books * length) return;
   const ulong c = p / length, t = p % length;
-  const ulong cond = (b * a.books + c) * a.time + ulong(meta[b * 3]) + t;
+  const ulong cond = (b * a.books + c) * a.time + ulong(meta[b * 4]) + t;
   const ulong uncond = ((b + a.batch) * a.books + c) * a.time + t;
   float maximum = -INFINITY, best = -INFINITY;
   int prediction = INT_MAX;
@@ -194,7 +194,7 @@ kernel void omni_predict_simd(device const float* logits [[buffer(0)]],
   float score = best - maximum - log(sum) - float(c) * a.penalty;
   if (a.temperature > 0.f)
     score = score / a.temperature
-      + omni_gumbel(a.seed, a.step, uint(b * a.books * a.time + c * a.time + t));
+      + omni_gumbel(uint(meta[b * 4 + 3]), a.step, uint(c * length + t));
   if (ids[cond] == a.mask_id) scores[row] = score;
 }
 
@@ -259,11 +259,11 @@ kernel void omni_update(device const int* meta [[buffer(0)]],
   const ulong row = gid;
   if (row >= a.batch * a.depth) return;
   const ulong b = row / a.depth, rank = row % a.depth;
-  if (rank >= ulong(meta[b * 3 + 2])) return;
-  const ulong p = order[row], length = meta[b * 3 + 1];
+  if (rank >= ulong(meta[b * 4 + 2])) return;
+  const ulong p = order[row], length = meta[b * 4 + 1];
   const ulong c = p / length, t = p % length;
   const int value = predictions[b * a.depth + p];
-  ids[(b * a.books + c) * a.time + ulong(meta[b * 3]) + t] = value;
+  ids[(b * a.books + c) * a.time + ulong(meta[b * 4]) + t] = value;
   ids[((b + a.batch) * a.books + c) * a.time + t] = value;
 }
 )METAL"

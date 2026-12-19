@@ -39,7 +39,7 @@
     void omnivoice_unmask(const float* logits, const int32_t* metadata, int32_t* ids,
                           dim_t batch, dim_t books, dim_t time, dim_t vocab,
                           int32_t mask_id, float guidance, float penalty, float temperature,
-                          uint32_t seed, uint32_t step, int32_t* invalid_logits) {
+                          uint32_t step, int32_t* invalid_logits) {
       StreamGuard guard;
       uint64_t depth = 1;
       while (depth < uint64_t(books * time)) depth *= 2;
@@ -47,10 +47,10 @@
         uint64_t batch, books, time, vocab, depth;
         int32_t mask_id;
         float guidance, penalty, temperature;
-        uint32_t seed, step, sort_width, sort_stride;
+        uint32_t step, sort_width, sort_stride;
       };
       Args args{uint64_t(batch), uint64_t(books), uint64_t(time), uint64_t(vocab), depth,
-                mask_id, guidance, penalty, temperature, seed, step, 0, 0};
+                mask_id, guidance, penalty, temperature, step, 0, 0};
       StorageView scores({batch, dim_t(depth)}, DataType::FLOAT32, Device::MPS);
       StorageView predictions({batch, dim_t(depth)}, DataType::INT32, Device::MPS);
       StorageView order({batch, dim_t(depth)}, DataType::INT32, Device::MPS);
@@ -62,7 +62,7 @@
       }();
       run_1d(fast ? "omni_predict_simd" : "omni_predict", fast ? size * 32 : size,
         {{logits, size_t(2 * batch * books * time * vocab) * sizeof(float)},
-         {metadata, size_t(batch * 3) * sizeof(int32_t)},
+         {metadata, size_t(batch * 4) * sizeof(int32_t)},
          {ids, size_t(2 * batch * books * time) * sizeof(int32_t)},
          {scores.data<float>(), size * sizeof(float)},
          {predictions.data<int32_t>(), ibytes}, {order.data<int32_t>(), ibytes},
@@ -95,7 +95,7 @@
         }
       }
       run_1d("omni_update", size,
-        {{metadata, size_t(batch * 3) * sizeof(int32_t)},
+        {{metadata, size_t(batch * 4) * sizeof(int32_t)},
          {order.data<int32_t>(), ibytes}, {predictions.data<int32_t>(), ibytes},
          {ids, size_t(2 * batch * books * time) * sizeof(int32_t)}},
         &args, sizeof(args), 4);
@@ -106,14 +106,14 @@
                           dim_t batch, dim_t books, dim_t time, dim_t text_vocab,
                           dim_t audio_vocab, dim_t depth) {
       StreamGuard guard;
-      struct Args { uint64_t size, books, time, depth, vocab; };
+      struct Args { uint64_t size, books, time, depth, vocab, has_text; };
       const uint64_t size = uint64_t(batch) * time * depth;
-      const Args args{size, uint64_t(books), uint64_t(time), uint64_t(depth), uint64_t(audio_vocab)};
+      const Args args{size, uint64_t(books), uint64_t(time), uint64_t(depth), uint64_t(audio_vocab), mask ? 1u : 0u};
       const auto bytes = dtype_size(dtype);
       run_1d(kernel_name("audio_embedding", dtype), size,
         {{ids, size_t(batch * books * time) * sizeof(int32_t)},
-         {mask, size_t(batch * time) * sizeof(int32_t)},
-         {text, size_t(text_vocab * depth) * bytes},
+         {mask ? mask : ids, size_t(batch * time) * sizeof(int32_t)},
+         {text ? text : audio, text ? size_t(text_vocab * depth) * bytes : bytes},
          {audio, size_t(books * audio_vocab * depth) * bytes},
          {output, size_t(size) * bytes}}, &args, sizeof(args), 5);
     }

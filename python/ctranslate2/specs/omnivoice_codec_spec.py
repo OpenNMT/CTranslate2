@@ -58,9 +58,6 @@ class OmniVoiceAudioDecoderSpec(model_spec.LayerSpec):
         self.books = np.int32(books)
         self.vocab = np.int32(config["codebook_size"])
         self.embeddings = _Tensor(weight=np.concatenate(tables))
-        self.dummy_text = _Tensor(
-            weight=np.zeros((1, tables[0].shape[1]), dtype=np.float32)
-        )
         self.projection = _Tensor(
             weight=tensor("fc2.weight")[:, :, None], bias=tensor("fc2.bias")
         )

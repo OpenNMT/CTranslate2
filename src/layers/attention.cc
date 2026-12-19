@@ -425,9 +425,8 @@ namespace ctranslate2 {
         return read_bool_from_env("CT2_OMNIVOICE_FUSED_ATTENTION", true);
 #endif
       return model.device() == Device::MPS
-        && (dtype == DataType::FLOAT32 || dtype == DataType::FLOAT16)
-        && model.config.contains("mps_tiled_attention")
-        && model.config.at("mps_tiled_attention").get<bool>();
+        && dtype == DataType::FLOAT16
+        && model.config.is_object() && model.config.value("model_type", "") == "omnivoice";
     }
 
     MultiHeadAttention::MultiHeadAttention(const models::Model& model,
