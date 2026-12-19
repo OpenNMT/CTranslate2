@@ -1,0 +1,56 @@
+{
+  "date": "2026-12-19",
+  "hardware": {
+    "cpu": "Apple M1",
+    "gpu_cores": 7,
+    "unified_memory_bytes": 8589934592,
+    "os": "27.0.1"
+  },
+  "upstream": "0c06e21d",
+  "candidate_parent": "c84d9b06",
+  "build": {
+    "type": "Release",
+    "architecture": "arm64",
+    "with_mps": true,
+    "with_accelerate": true,
+    "with_ruy": true,
+    "openmp_runtime": "NONE"
+  },
+  "model": {
+    "name": "Systran/faster-whisper-small.en",
+    "revision": "d1d751a5f8271d482d14ca55d9e2deeebbae577f",
+    "sha256": "62b2a45b05ee59acb4a5341b33ee35e041395d378d418a18acfe4c9e768ee37a",
+    "compute_type": "float16",
+    "max_length": 128,
+    "intra_threads": 2,
+    "inter_threads": 1,
+    "flash_attention": false
+  },
+  "validation": {
+    "native_passed": 678,
+    "native_skipped": 33,
+    "python_passed": 73,
+    "python_skipped": 5,
+    "disabled_helper_tests_passed": 2,
+    "whisper_cases": 36,
+    "paired_trials": 40,
+    "tokens_scores_encoder_tensors_bit_identical": true,
+    "profile_generic_batched_gemm_dispatches": 72,
+    "profile_tiled_dispatches": 0,
+    "profile_cpu_fallbacks": 0
+  },
+  "operator_rounds": 3,
+  "standard_samples_per_round": 20,
+  "short_samples_per_round": 200,
+  "sha256": {
+    "src/ops/fused_attention_mps.mm": "dce3f0da8b25d9a149ce729eba223adc05b1fff145aef36e0bab5f6604ce65bb",
+    "src/mps/tiled_attention_kernels.inc": "12ab9954393fe2fffad2bcc0c1f9079d199bb690498745f5c022374659068499",
+    "src/mps/tiled_attention_metal.inc": "3c1682e33a2e909ad55581a7efd97e17a07327d8891cb3b6b3075c331af27228",
+    "tests/tiled_attention_test.cc": "28c06d9ad21dd00db8d59c92e30ef10ad21cee67cac955fa7183d9fbc15c1f83",
+    "tests/benchmark_mps.cc": "1bf69f78d46c9423047e4c3029b294f74bfaf161f17b6be216069a92c33264f0",
+    "tools/benchmark/whisper_attention.py": "9164f9810f599c26a54f014ef9cc3ac62389b384d17e0d724e9d98749e9cd66c",
+    "upstream_library": "2297b3f43faa7035a6d7dd6eedb7c617ea6d307be1bd5db745db393875120037",
+    "production_library": "49be43473804cd3db08ec0c3396293a083f7ccf3523ff74e84f05327a82f1ab5",
+    "encoder-optin_library": "337ff8e738a2d6a32a2096f48c2401b4b8cf7049efb0d0024bc44ca3331ab456"
+  }
+}
