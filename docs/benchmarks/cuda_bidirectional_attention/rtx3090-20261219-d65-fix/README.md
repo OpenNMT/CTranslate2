@@ -1,8 +1,8 @@
 # RTX 3090 bidirectional attention D65 fix, 2026-12-19
 
-The [initial qualification](../rtx3090-20261219/README.md) records the regression before this fix.
+The [initial qualification](https://github.com/TBO22/CTranslate2/blob/04351456ec02c9a67410cb0e347ec174e0314e01/docs/benchmarks/cuda_bidirectional_attention/rtx3090-20261219/README.md) records the regression before this fix.
 
-Source: `af1beccf4b272b7b9c05d59fbf4a224a55db3d4f`. See [metadata.json](metadata.json) for software, build options and test counts, [validation.txt](validation.txt) for test/sanitizer evidence, and [summary.csv](summary.csv) for medians and round ranges from both runs. Raw stdout: [primary](benchmark-primary.txt), [confirmation](benchmark-confirmation.txt).
+Source: `af1beccf4b272b7b9c05d59fbf4a224a55db3d4f`. See [metadata.json](metadata.json) for software, build options and test counts, [validation.txt](https://github.com/TBO22/CTranslate2/blob/04351456ec02c9a67410cb0e347ec174e0314e01/docs/benchmarks/cuda_bidirectional_attention/rtx3090-20261219-d65-fix/validation.txt) for test/sanitizer evidence, and [summary.csv](summary.csv) for medians and round ranges from both runs. Raw stdout (archived on the fork): [primary](https://github.com/TBO22/CTranslate2/blob/04351456ec02c9a67410cb0e347ec174e0314e01/docs/benchmarks/cuda_bidirectional_attention/rtx3090-20261219-d65-fix/benchmark-primary.txt), [confirmation](https://github.com/TBO22/CTranslate2/blob/04351456ec02c9a67410cb0e347ec174e0314e01/docs/benchmarks/cuda_bidirectional_attention/rtx3090-20261219-d65-fix/benchmark-confirmation.txt).
 
 Each entry is the median of seven round means, 500 calls per round. Speedups are medians of paired, within-round generic/fused wall-time ratios; they may differ from the ratio of median times. Queued mode waits after each batch; synchronized mode waits after each call. Both paths record events on the same non-default backend stream. CUDA-event timings and ratios are retained in the CSV/raw output. No clocks or power settings were changed; desktop graphics activity remained.
 

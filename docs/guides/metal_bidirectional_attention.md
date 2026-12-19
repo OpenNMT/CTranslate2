@@ -120,4 +120,6 @@ the subsequent CUDA implementation gated behind `WITH_FLASH_ATTN`.
 The local native CPU/Metal suite passed 674 tests with 33 skips; the CPU-only
 build passed 403 with 16 skips. Storage/translation Python regressions passed
 73 with 5 skips. The shared-helper tests also passed with tiled attention
-explicitly disabled. CUDA execution and additional Apple GPUs were not tested.
+explicitly disabled. Native CPU/Metal and Python tests were revalidated after
+combining the CUDA work. Additional Apple GPUs remain untested; CUDA results
+are reported separately in the linked CUDA guide.

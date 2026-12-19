@@ -205,8 +205,8 @@ qualify execution on a physical SM75 GPU.
 ## Measured performance
 
 The [complete RTX 3090 report](../benchmarks/cuda_bidirectional_attention/rtx3090-20261219-d65-fix/README.md)
-contains both raw runs, all shapes/masks, numerical errors, CUDA-event timings,
-metadata and test/sanitizer evidence. The measured source revision is
+contains all shapes and masks, numerical errors, CUDA-event timings and
+metadata, with links to both raw runs and test/sanitizer evidence on the fork. The measured source revision is
 `af1beccf`. Each run used 500 calls per round and seven rounds per path/mode.
 Speedups below are medians of paired generic/fused wall-time ratios from the
 primary run; a second complete run confirmed the trends. Clocks were unlocked,
@@ -232,7 +232,7 @@ generic attention took 14.66 µs in the new run. BF16 fell from 27.82 µs to
 timing modes, with full attention and independently varying prefixes.
 The implementation executes fused attention directly.
 
-The [initial qualification](../benchmarks/cuda_bidirectional_attention/rtx3090-20261219/README.md)
+The [initial qualification](https://github.com/TBO22/CTranslate2/blob/04351456ec02c9a67410cb0e347ec174e0314e01/docs/benchmarks/cuda_bidirectional_attention/rtx3090-20261219/README.md)
 is retained as the before-fix record. All benchmark cases were rerun; every
 case had a median wall-time speedup above 1 in both new runs. These results
 apply to the tested shapes, not every possible D65 configuration.
@@ -250,8 +250,11 @@ and peak memory. On the FlashAttention path, prefixes mask scores in every
 key tile without pruning fully masked tiles. The direct D65 path bounds its
 work by the maximum of its two independent, clamped prefixes. HIP is not
 supported by this CUDA specialization.
-Metal hardware was unavailable; its kernel/dispatch sources and model defaults
-have no changes relative to the Metal base.
+Metal hardware was unavailable during CUDA qualification. Its kernel and
+dispatch sources have no changes relative to the Metal base; the combined
+branch has since passed the native CPU/Metal and Python regressions on an M1.
+See [Metal bidirectional attention](metal_bidirectional_attention.md) for those
+results and the measured Metal performance limitations.
 
 AI assistance disclosure: Codex assisted with the CUDA implementation,
 regression tests, benchmark, GPU/CPU validation and documentation. The GPU
