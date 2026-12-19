@@ -1,5 +1,9 @@
 # RTX 3090 bidirectional attention measurements, 2026-12-19
 
+The [D65 fix report](../rtx3090-20261219-d65-fix/README.md) supersedes these
+measurements for the current implementation. This report preserves the
+original regression as a before-fix record.
+
 Source: `dafc267261549ae29eadc1a1935a07c04285a941`. See [metadata.json](metadata.json) for software, build options and test counts, [validation.txt](validation.txt) for test/sanitizer evidence, and [summary.csv](summary.csv) for medians and round ranges from both runs. Raw stdout: [primary](benchmark-primary.txt), [confirmation](benchmark-confirmation.txt).
 
 Each entry is the median of seven round means, 500 calls per round. Speedups are medians of paired, within-round generic/fused wall-time ratios;

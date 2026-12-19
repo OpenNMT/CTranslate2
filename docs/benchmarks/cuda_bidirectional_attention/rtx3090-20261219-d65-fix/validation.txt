@@ -1,0 +1,248 @@
+CUDA ON
+[==========] Running 685 tests from 62 test suites.
+[==========] 685 tests from 62 test suites ran. (8305 ms total)
+[  PASSED  ] 676 tests.
+[  SKIPPED ] 9 tests, listed below:
+
+CUDA OFF
+[==========] Running 685 tests from 62 test suites.
+[==========] 685 tests from 62 test suites ran. (6477 ms total)
+[  PASSED  ] 668 tests.
+[  SKIPPED ] 17 tests, listed below:
+
+CPU only
+[==========] Running 419 tests from 48 test suites.
+[==========] 419 tests from 48 test suites ran. (2511 ms total)
+[  PASSED  ] 403 tests.
+[  SKIPPED ] 16 tests, listed below:
+
+SM75-only attention image, generic SM86 kernels
+Note: Google Test filter = CUDAAttentionFallbackTest.*
+[==========] Running 2 tests from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 2 tests from CUDAAttentionFallbackTest
+[ RUN      ] CUDAAttentionFallbackTest.RejectsUnsupportedMetadataTypesAndOverlapWithoutChangingOutput
+[2026-12-19 13:36:55.433] [info] Using CUDA allocator: cuda_malloc_async
+[       OK ] CUDAAttentionFallbackTest.RejectsUnsupportedMetadataTypesAndOverlapWithoutChangingOutput (215 ms)
+[ RUN      ] CUDAAttentionFallbackTest.BuildOptionAndUnsupportedImageRetainGenericAttention
+[       OK ] CUDAAttentionFallbackTest.BuildOptionAndUnsupportedImageRetainGenericAttention (270 ms)
+[----------] 2 tests from CUDAAttentionFallbackTest (486 ms total)
+
+[----------] Global test environment tear-down
+[==========] 2 tests from 1 test suite ran. (486 ms total)
+[  PASSED  ] 2 tests.
+
+
+memcheck
+========= COMPUTE-SANITIZER
+Note: Google Test filter = CUDATiledAttentionTest.*:CUDAAttentionFallbackTest.*:CUDA/TiledAttentionDispatchTest.*
+[==========] Running 11 tests from 3 test suites.
+[----------] Global test environment set-up.
+[----------] 8 tests from CUDATiledAttentionTest
+[ RUN      ] CUDATiledAttentionTest.PerQueryPrefixesTailsAndAliasesMatchDoubleReference
+[2026-12-19 13:42:46.900] [info] Using CUDA allocator: cuda_malloc_async
+[       OK ] CUDATiledAttentionTest.PerQueryPrefixesTailsAndAliasesMatchDoubleReference (1076 ms)
+[ RUN      ] CUDATiledAttentionTest.SoftmaxProbabilitiesAndLargeFiniteScores
+[       OK ] CUDATiledAttentionTest.SoftmaxProbabilitiesAndLargeFiniteScores (22 ms)
+[ RUN      ] CUDATiledAttentionTest.LongAndUnequalSequencesMatchDoubleReference
+[       OK ] CUDATiledAttentionTest.LongAndUnequalSequencesMatchDoubleReference (170 ms)
+[ RUN      ] CUDATiledAttentionTest.MultipleTilesKeepIndependentRowsAndHandleTails
+[       OK ] CUDATiledAttentionTest.MultipleTilesKeepIndependentRowsAndHandleTails (428 ms)
+[ RUN      ] CUDATiledAttentionTest.SmallQueriesAndOddStridesMatchDoubleReference
+[       OK ] CUDATiledAttentionTest.SmallQueriesAndOddStridesMatchDoubleReference (420 ms)
+[ RUN      ] CUDATiledAttentionTest.UnalignedInputsAndOutputRemainCorrect
+[       OK ] CUDATiledAttentionTest.UnalignedInputsAndOutputRemainCorrect (5 ms)
+[ RUN      ] CUDATiledAttentionTest.SmallQuerySoftmaxKeepsLargeFiniteValuesFinite
+[       OK ] CUDATiledAttentionTest.SmallQuerySoftmaxKeepsLargeFiniteValuesFinite (5 ms)
+[ RUN      ] CUDATiledAttentionTest.UsesTheCallingThreadsNonDefaultStream
+[       OK ] CUDATiledAttentionTest.UsesTheCallingThreadsNonDefaultStream (3 ms)
+[----------] 8 tests from CUDATiledAttentionTest (2133 ms total)
+
+[----------] 2 tests from CUDAAttentionFallbackTest
+[ RUN      ] CUDAAttentionFallbackTest.RejectsUnsupportedMetadataTypesAndOverlapWithoutChangingOutput
+[       OK ] CUDAAttentionFallbackTest.RejectsUnsupportedMetadataTypesAndOverlapWithoutChangingOutput (2 ms)
+[ RUN      ] CUDAAttentionFallbackTest.BuildOptionAndUnsupportedImageRetainGenericAttention
+[       OK ] CUDAAttentionFallbackTest.BuildOptionAndUnsupportedImageRetainGenericAttention (1228 ms)
+[----------] 2 tests from CUDAAttentionFallbackTest (1230 ms total)
+
+[----------] 1 test from CUDA/TiledAttentionDispatchTest
+[ RUN      ] CUDA/TiledAttentionDispatchTest.SharedHelperRetainsGenericFallbacks/0
+[       OK ] CUDA/TiledAttentionDispatchTest.SharedHelperRetainsGenericFallbacks/0 (83 ms)
+[----------] 1 test from CUDA/TiledAttentionDispatchTest (83 ms total)
+
+[----------] Global test environment tear-down
+[==========] 11 tests from 3 test suites ran. (3447 ms total)
+[  PASSED  ] 11 tests.
+========= ERROR SUMMARY: 0 errors
+
+
+racecheck
+========= COMPUTE-SANITIZER
+Note: Google Test filter = CUDATiledAttentionTest.*:CUDAAttentionFallbackTest.*:CUDA/TiledAttentionDispatchTest.*
+[==========] Running 11 tests from 3 test suites.
+[----------] Global test environment set-up.
+[----------] 8 tests from CUDATiledAttentionTest
+[ RUN      ] CUDATiledAttentionTest.PerQueryPrefixesTailsAndAliasesMatchDoubleReference
+[2026-12-19 13:42:50.608] [info] Using CUDA allocator: cuda_malloc_async
+[       OK ] CUDATiledAttentionTest.PerQueryPrefixesTailsAndAliasesMatchDoubleReference (11902 ms)
+[ RUN      ] CUDATiledAttentionTest.SoftmaxProbabilitiesAndLargeFiniteScores
+[       OK ] CUDATiledAttentionTest.SoftmaxProbabilitiesAndLargeFiniteScores (274 ms)
+[ RUN      ] CUDATiledAttentionTest.LongAndUnequalSequencesMatchDoubleReference
+[       OK ] CUDATiledAttentionTest.LongAndUnequalSequencesMatchDoubleReference (2304 ms)
+[ RUN      ] CUDATiledAttentionTest.MultipleTilesKeepIndependentRowsAndHandleTails
+[       OK ] CUDATiledAttentionTest.MultipleTilesKeepIndependentRowsAndHandleTails (1701 ms)
+[ RUN      ] CUDATiledAttentionTest.SmallQueriesAndOddStridesMatchDoubleReference
+[       OK ] CUDATiledAttentionTest.SmallQueriesAndOddStridesMatchDoubleReference (4604 ms)
+[ RUN      ] CUDATiledAttentionTest.UnalignedInputsAndOutputRemainCorrect
+[       OK ] CUDATiledAttentionTest.UnalignedInputsAndOutputRemainCorrect (124 ms)
+[ RUN      ] CUDATiledAttentionTest.SmallQuerySoftmaxKeepsLargeFiniteValuesFinite
+[       OK ] CUDATiledAttentionTest.SmallQuerySoftmaxKeepsLargeFiniteValuesFinite (172 ms)
+[ RUN      ] CUDATiledAttentionTest.UsesTheCallingThreadsNonDefaultStream
+[       OK ] CUDATiledAttentionTest.UsesTheCallingThreadsNonDefaultStream (66 ms)
+[----------] 8 tests from CUDATiledAttentionTest (21150 ms total)
+
+[----------] 2 tests from CUDAAttentionFallbackTest
+[ RUN      ] CUDAAttentionFallbackTest.RejectsUnsupportedMetadataTypesAndOverlapWithoutChangingOutput
+[       OK ] CUDAAttentionFallbackTest.RejectsUnsupportedMetadataTypesAndOverlapWithoutChangingOutput (3 ms)
+[ RUN      ] CUDAAttentionFallbackTest.BuildOptionAndUnsupportedImageRetainGenericAttention
+[       OK ] CUDAAttentionFallbackTest.BuildOptionAndUnsupportedImageRetainGenericAttention (9414 ms)
+[----------] 2 tests from CUDAAttentionFallbackTest (9417 ms total)
+
+[----------] 1 test from CUDA/TiledAttentionDispatchTest
+[ RUN      ] CUDA/TiledAttentionDispatchTest.SharedHelperRetainsGenericFallbacks/0
+[       OK ] CUDA/TiledAttentionDispatchTest.SharedHelperRetainsGenericFallbacks/0 (6296 ms)
+[----------] 1 test from CUDA/TiledAttentionDispatchTest (6296 ms total)
+
+[----------] Global test environment tear-down
+[==========] 11 tests from 3 test suites ran. (36864 ms total)
+[  PASSED  ] 11 tests.
+========= RACECHECK SUMMARY: 0 hazards displayed (0 errors, 0 warnings)
+
+
+initcheck
+========= COMPUTE-SANITIZER
+Note: Google Test filter = CUDATiledAttentionTest.*:CUDAAttentionFallbackTest.*:CUDA/TiledAttentionDispatchTest.*
+[==========] Running 11 tests from 3 test suites.
+[----------] Global test environment set-up.
+[----------] 8 tests from CUDATiledAttentionTest
+[ RUN      ] CUDATiledAttentionTest.PerQueryPrefixesTailsAndAliasesMatchDoubleReference
+[2026-12-19 13:43:27.961] [info] Using CUDA allocator: cuda_malloc_async
+[       OK ] CUDATiledAttentionTest.PerQueryPrefixesTailsAndAliasesMatchDoubleReference (1045 ms)
+[ RUN      ] CUDATiledAttentionTest.SoftmaxProbabilitiesAndLargeFiniteScores
+[       OK ] CUDATiledAttentionTest.SoftmaxProbabilitiesAndLargeFiniteScores (21 ms)
+[ RUN      ] CUDATiledAttentionTest.LongAndUnequalSequencesMatchDoubleReference
+[       OK ] CUDATiledAttentionTest.LongAndUnequalSequencesMatchDoubleReference (155 ms)
+[ RUN      ] CUDATiledAttentionTest.MultipleTilesKeepIndependentRowsAndHandleTails
+[       OK ] CUDATiledAttentionTest.MultipleTilesKeepIndependentRowsAndHandleTails (416 ms)
+[ RUN      ] CUDATiledAttentionTest.SmallQueriesAndOddStridesMatchDoubleReference
+[       OK ] CUDATiledAttentionTest.SmallQueriesAndOddStridesMatchDoubleReference (400 ms)
+[ RUN      ] CUDATiledAttentionTest.UnalignedInputsAndOutputRemainCorrect
+[       OK ] CUDATiledAttentionTest.UnalignedInputsAndOutputRemainCorrect (4 ms)
+[ RUN      ] CUDATiledAttentionTest.SmallQuerySoftmaxKeepsLargeFiniteValuesFinite
+[       OK ] CUDATiledAttentionTest.SmallQuerySoftmaxKeepsLargeFiniteValuesFinite (4 ms)
+[ RUN      ] CUDATiledAttentionTest.UsesTheCallingThreadsNonDefaultStream
+[       OK ] CUDATiledAttentionTest.UsesTheCallingThreadsNonDefaultStream (2 ms)
+[----------] 8 tests from CUDATiledAttentionTest (2052 ms total)
+
+[----------] 2 tests from CUDAAttentionFallbackTest
+[ RUN      ] CUDAAttentionFallbackTest.RejectsUnsupportedMetadataTypesAndOverlapWithoutChangingOutput
+[       OK ] CUDAAttentionFallbackTest.RejectsUnsupportedMetadataTypesAndOverlapWithoutChangingOutput (2 ms)
+[ RUN      ] CUDAAttentionFallbackTest.BuildOptionAndUnsupportedImageRetainGenericAttention
+[       OK ] CUDAAttentionFallbackTest.BuildOptionAndUnsupportedImageRetainGenericAttention (1160 ms)
+[----------] 2 tests from CUDAAttentionFallbackTest (1162 ms total)
+
+[----------] 1 test from CUDA/TiledAttentionDispatchTest
+[ RUN      ] CUDA/TiledAttentionDispatchTest.SharedHelperRetainsGenericFallbacks/0
+[       OK ] CUDA/TiledAttentionDispatchTest.SharedHelperRetainsGenericFallbacks/0 (58 ms)
+[----------] 1 test from CUDA/TiledAttentionDispatchTest (58 ms total)
+
+[----------] Global test environment tear-down
+[==========] 11 tests from 3 test suites ran. (3274 ms total)
+[  PASSED  ] 11 tests.
+========= ERROR SUMMARY: 0 errors
+
+
+synccheck
+========= COMPUTE-SANITIZER
+Note: Google Test filter = CUDATiledAttentionTest.*:CUDAAttentionFallbackTest.*:CUDA/TiledAttentionDispatchTest.*
+[==========] Running 11 tests from 3 test suites.
+[----------] Global test environment set-up.
+[----------] 8 tests from CUDATiledAttentionTest
+[ RUN      ] CUDATiledAttentionTest.PerQueryPrefixesTailsAndAliasesMatchDoubleReference
+[2026-12-19 13:43:31.499] [info] Using CUDA allocator: cuda_malloc_async
+[       OK ] CUDATiledAttentionTest.PerQueryPrefixesTailsAndAliasesMatchDoubleReference (981 ms)
+[ RUN      ] CUDATiledAttentionTest.SoftmaxProbabilitiesAndLargeFiniteScores
+[       OK ] CUDATiledAttentionTest.SoftmaxProbabilitiesAndLargeFiniteScores (21 ms)
+[ RUN      ] CUDATiledAttentionTest.LongAndUnequalSequencesMatchDoubleReference
+[       OK ] CUDATiledAttentionTest.LongAndUnequalSequencesMatchDoubleReference (154 ms)
+[ RUN      ] CUDATiledAttentionTest.MultipleTilesKeepIndependentRowsAndHandleTails
+[       OK ] CUDATiledAttentionTest.MultipleTilesKeepIndependentRowsAndHandleTails (417 ms)
+[ RUN      ] CUDATiledAttentionTest.SmallQueriesAndOddStridesMatchDoubleReference
+[       OK ] CUDATiledAttentionTest.SmallQueriesAndOddStridesMatchDoubleReference (362 ms)
+[ RUN      ] CUDATiledAttentionTest.UnalignedInputsAndOutputRemainCorrect
+[       OK ] CUDATiledAttentionTest.UnalignedInputsAndOutputRemainCorrect (4 ms)
+[ RUN      ] CUDATiledAttentionTest.SmallQuerySoftmaxKeepsLargeFiniteValuesFinite
+[       OK ] CUDATiledAttentionTest.SmallQuerySoftmaxKeepsLargeFiniteValuesFinite (1 ms)
+[ RUN      ] CUDATiledAttentionTest.UsesTheCallingThreadsNonDefaultStream
+[       OK ] CUDATiledAttentionTest.UsesTheCallingThreadsNonDefaultStream (3 ms)
+[----------] 8 tests from CUDATiledAttentionTest (1946 ms total)
+
+[----------] 2 tests from CUDAAttentionFallbackTest
+[ RUN      ] CUDAAttentionFallbackTest.RejectsUnsupportedMetadataTypesAndOverlapWithoutChangingOutput
+[       OK ] CUDAAttentionFallbackTest.RejectsUnsupportedMetadataTypesAndOverlapWithoutChangingOutput (2 ms)
+[ RUN      ] CUDAAttentionFallbackTest.BuildOptionAndUnsupportedImageRetainGenericAttention
+[       OK ] CUDAAttentionFallbackTest.BuildOptionAndUnsupportedImageRetainGenericAttention (1024 ms)
+[----------] 2 tests from CUDAAttentionFallbackTest (1026 ms total)
+
+[----------] 1 test from CUDA/TiledAttentionDispatchTest
+[ RUN      ] CUDA/TiledAttentionDispatchTest.SharedHelperRetainsGenericFallbacks/0
+[       OK ] CUDA/TiledAttentionDispatchTest.SharedHelperRetainsGenericFallbacks/0 (56 ms)
+[----------] 1 test from CUDA/TiledAttentionDispatchTest (56 ms total)
+
+[----------] Global test environment tear-down
+[==========] 11 tests from 3 test suites ran. (3030 ms total)
+[  PASSED  ] 11 tests.
+========= ERROR SUMMARY: 0 errors
+
+
+memcheck, track-stream-ordered-races=all
+========= COMPUTE-SANITIZER
+Note: Google Test filter = CUDATiledAttentionTest.*:CUDAAttentionFallbackTest.*:CUDA/TiledAttentionDispatchTest.*
+[==========] Running 11 tests from 3 test suites.
+[----------] Global test environment set-up.
+[----------] 8 tests from CUDATiledAttentionTest
+[ RUN      ] CUDATiledAttentionTest.PerQueryPrefixesTailsAndAliasesMatchDoubleReference
+[2026-12-19 13:43:34.785] [info] Using CUDA allocator: cuda_malloc_async
+[       OK ] CUDATiledAttentionTest.PerQueryPrefixesTailsAndAliasesMatchDoubleReference (1109 ms)
+[ RUN      ] CUDATiledAttentionTest.SoftmaxProbabilitiesAndLargeFiniteScores
+[       OK ] CUDATiledAttentionTest.SoftmaxProbabilitiesAndLargeFiniteScores (23 ms)
+[ RUN      ] CUDATiledAttentionTest.LongAndUnequalSequencesMatchDoubleReference
+[       OK ] CUDATiledAttentionTest.LongAndUnequalSequencesMatchDoubleReference (172 ms)
+[ RUN      ] CUDATiledAttentionTest.MultipleTilesKeepIndependentRowsAndHandleTails
+[       OK ] CUDATiledAttentionTest.MultipleTilesKeepIndependentRowsAndHandleTails (424 ms)
+[ RUN      ] CUDATiledAttentionTest.SmallQueriesAndOddStridesMatchDoubleReference
+[       OK ] CUDATiledAttentionTest.SmallQueriesAndOddStridesMatchDoubleReference (426 ms)
+[ RUN      ] CUDATiledAttentionTest.UnalignedInputsAndOutputRemainCorrect
+[       OK ] CUDATiledAttentionTest.UnalignedInputsAndOutputRemainCorrect (7 ms)
+[ RUN      ] CUDATiledAttentionTest.SmallQuerySoftmaxKeepsLargeFiniteValuesFinite
+[       OK ] CUDATiledAttentionTest.SmallQuerySoftmaxKeepsLargeFiniteValuesFinite (5 ms)
+[ RUN      ] CUDATiledAttentionTest.UsesTheCallingThreadsNonDefaultStream
+[       OK ] CUDATiledAttentionTest.UsesTheCallingThreadsNonDefaultStream (3 ms)
+[----------] 8 tests from CUDATiledAttentionTest (2174 ms total)
+
+[----------] 2 tests from CUDAAttentionFallbackTest
+[ RUN      ] CUDAAttentionFallbackTest.RejectsUnsupportedMetadataTypesAndOverlapWithoutChangingOutput
+[       OK ] CUDAAttentionFallbackTest.RejectsUnsupportedMetadataTypesAndOverlapWithoutChangingOutput (2 ms)
+[ RUN      ] CUDAAttentionFallbackTest.BuildOptionAndUnsupportedImageRetainGenericAttention
+[       OK ] CUDAAttentionFallbackTest.BuildOptionAndUnsupportedImageRetainGenericAttention (1330 ms)
+[----------] 2 tests from CUDAAttentionFallbackTest (1333 ms total)
+
+[----------] 1 test from CUDA/TiledAttentionDispatchTest
+[ RUN      ] CUDA/TiledAttentionDispatchTest.SharedHelperRetainsGenericFallbacks/0
+[       OK ] CUDA/TiledAttentionDispatchTest.SharedHelperRetainsGenericFallbacks/0 (89 ms)
+[----------] 1 test from CUDA/TiledAttentionDispatchTest (89 ms total)
+
+[----------] Global test environment tear-down
+[==========] 11 tests from 3 test suites ran. (3597 ms total)
+[  PASSED  ] 11 tests.
+========= ERROR SUMMARY: 0 errors

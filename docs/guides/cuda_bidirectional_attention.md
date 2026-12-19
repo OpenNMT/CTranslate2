@@ -2,7 +2,8 @@
 
 `ops::FusedAttention(/*allow_tiled=*/true)` implements
 `softmax(scale * Q * K^T) * V` for standard BHTD CUDA tensors using the bundled
-FlashAttention forward kernel. It is independent of any model. The final
+FlashAttention forward kernel and a direct kernel for small D65 queries.
+It is independent of any model. The final
 `allow_tiled_attention` argument of `layers::dot_product_attention` enables this
 path and retains generic fallback. Its default remains `false`; no model's
 dispatch default is changed. The Metal implementation is preserved.
@@ -41,8 +42,8 @@ on a newer GPU, from being selected. Availability is cached per thread, device,
 dtype, head-depth specialization and mask variant.
 
 Queries and keys must be nonempty. Depths 1–128 are supported, using 64-, 96- or
-128-wide kernel specializations. Sequence tails and unequal query/key lengths
-are allowed. Batch times heads is limited to
+128-wide FlashAttention specializations or the direct D65 kernel. Sequence
+tails and unequal query/key lengths are allowed. Batch times heads is limited to
 65535. Because some offsets in the bundled kernel still use `int`, the product
 `batch * heads * round_up(queries, 64) * round_up(keys, 64)` must fit in a signed
 32-bit integer. No matrix of that size is allocated by the fused path.
@@ -61,19 +62,30 @@ output. Existing generic behavior handles supported fallback inputs.
 Attention-score requests, relative-position representations, bias, ALiBi,
 softcapping and windows continue through the existing shared-helper fallbacks.
 
-Q/K/V use their actual FP16/BF16 values. Dot products, online-softmax maxima
-and sums, and output accumulators are FP32. As in the bundled FlashAttention
-implementation, probabilities are converted to the input dtype for the
-tensor-core value product. Inputs must be finite with representable FP32
-scores; this is not an arbitrary-precision softmax.
+Q/K/V use their actual FP16/BF16 values. Dot products, softmax maxima and sums,
+and output accumulators are FP32. The bundled FlashAttention implementation
+converts probabilities to the input dtype for its tensor-core value product.
+The direct D65 kernel retains FP32 probabilities. Inputs and their FP32
+intermediates must remain finite; this is not an arbitrary-precision softmax.
 
-Exact Q/output aliasing is supported through a temporary result and an ordered
-device copy. Partial overlap with Q, and output overlap with K, V or lengths,
+Exact Q/output aliasing is supported. The FlashAttention path uses a temporary
+result and an ordered device copy. The direct D65 kernel caches its two query
+rows before writing output, so it can update Q directly. Partial overlap with
+Q, and output overlap with K, V or lengths,
 are rejected. Validation checks the prospective output extent before resizing.
-Inputs aligned to their element size but not the kernel's 16-byte load
-alignment, and head depths not divisible by eight, use a device packing kernel
-and a padded temporary output. These copies and allocations are included in
-operator timing; they can outweigh fusion on small or odd shapes.
+On the FlashAttention path, inputs aligned to their element size but not the
+kernel's 16-byte load alignment, and head depths not divisible by eight, use a
+device packing kernel and a padded temporary output. These copies and
+allocations are included in operator timing.
+
+For depth 65, at most 64 queries and at most 1024 keys, the direct kernel reads
+the original strides, including unaligned views. A block shares K/V loads
+between two queries while reading and clamping each query's own prefix. Its
+max-subtracted softmax uses about 44 KiB of shared memory per block. It
+normalizes FP32 weights before accumulating V, avoiding unnormalized-sum
+overflow for large finite BF16 values. It needs no input packing, global
+workspace, output copy, CPU readback or host synchronization. Other shapes
+continue through the FlashAttention specialization or generic fallback.
 
 ## Regression tests
 
@@ -92,7 +104,8 @@ SM80+ compiled image; an unexpected rejection on a supported build fails them.
 The CUDA tests compare against a double-precision, max-subtracted scalar
 reference using the exact rounded inputs. Coverage includes FP16/BF16, varying
 prefixes for every query, negative/oversized counts, empty rows and head groups,
-multiple batches/heads, exact zero outputs for empty rows, depths
+multiple batches/heads, exact zero outputs for empty rows, large finite BF16
+values in the direct D65 path, its query/key dispatch boundaries, depths
 1/7/32/64/65/95/96/97/127/128, query/key tails, unequal lengths, large scores,
 identity values exposing probabilities, 8193-key and
 4097-query contexts, aliases, unaligned views, malformed metadata, option-off
@@ -171,49 +184,58 @@ the benchmark build successfully.
 
 | Configuration | Passed | Skipped |
 | --- | --- | --- |
-| CUDA, FlashAttention ON | 674 | 9 |
-| CUDA, FlashAttention OFF | 668 | 15 |
+| CUDA, FlashAttention ON | 676 | 9 |
+| CUDA, FlashAttention OFF | 668 | 17 |
 | CPU only | 403 | 16 |
 
-All nine targeted CUDA attention tests passed with FlashAttention enabled.
+All eleven targeted CUDA attention tests passed with FlashAttention enabled.
 Compute Sanitizer 2024.1.1.0 (CUDA package 12.4.127) reported zero errors for
 memcheck, initcheck and synccheck, and zero errors or warnings for racecheck. An
 additional memcheck run with `--track-stream-ordered-races all` also passed.
 
-SM75-only PTX compilation of the new translation unit passed; all 12 attention
+SM75-only PTX compilation of the new translation unit passed; all 16 attention
 variants contain empty bodies for that target. To qualify runtime rejection,
 that object was relinked with the normal SM86 generic kernels. On the RTX 3090,
-both fallback tests passed, including FP16/BF16 depths 64, 65 and 128. The
+both fallback tests passed, including FP16/BF16 depths 64, 65 and 128 with
+33 and 65 queries, covering both the direct and FlashAttention kernels. The
 operator rejected the JIT-loaded unsupported image and the shared helper
 retained generic attention. This checks image rejection on SM86; it does not
 qualify execution on a physical SM75 GPU.
 
 ## Measured performance
 
-The [complete RTX 3090 report](../benchmarks/cuda_bidirectional_attention/rtx3090-20261219/README.md)
+The [complete RTX 3090 report](../benchmarks/cuda_bidirectional_attention/rtx3090-20261219-d65-fix/README.md)
 contains both raw runs, all shapes/masks, numerical errors, CUDA-event timings,
 metadata and test/sanitizer evidence. The measured source revision is
-`dafc2672`. Each run used 500 calls per round and seven rounds per path/mode.
+`af1beccf`. Each run used 500 calls per round and seven rounds per path/mode.
 Speedups below are medians of paired generic/fused wall-time ratios from the
 primary run; a second complete run confirmed the trends. Clocks were unlocked,
 desktop graphics processes remained, and no power or clock settings changed.
 
 | Type | Batch/heads/queries/keys/depth | Prefixes | Queued speedup | Synchronized speedup |
 | --- | --- | --- | --- | --- |
-| FP16 | 1/4/32/32/64 | Full | 1.59× | 1.28× |
-| BF16 | 1/4/32/32/64 | Full | 1.60× | 1.33× |
-| FP16 | 1/12/1500/1500/64, Whisper | Full | 7.17× | 6.88× |
-| BF16 | 1/12/1500/1500/64, Whisper | Full | 7.29× | 7.01× |
-| FP16 | 1/16/1024/1024/128 | Full | 2.06× | 2.02× |
-| BF16 | 1/16/1024/1024/128 | Full | 2.11× | 2.06× |
-| FP16 | 1/4/33/512/65 | Full | **0.54×** | **0.62×** |
-| BF16 | 1/4/33/512/65 | Full | **0.63×** | **0.70×** |
+| FP16 | 1/4/32/32/64 | Full | 1.58× | 1.31× |
+| BF16 | 1/4/32/32/64 | Full | 1.60× | 1.31× |
+| FP16 | 1/12/1500/1500/64, Whisper | Full | 7.12× | 6.90× |
+| BF16 | 1/12/1500/1500/64, Whisper | Full | 7.31× | 7.00× |
+| FP16 | 1/16/1024/1024/128 | Full | 2.04× | 2.02× |
+| BF16 | 1/16/1024/1024/128 | Full | 2.10× | 2.07× |
+| FP16 | 1/4/33/512/65 | Full | 1.38× | 1.32× |
+| BF16 | 1/4/33/512/65 | Full | 1.62× | 1.48× |
+| FP16 | 1/4/33/512/65 | Per query | 1.46× | 1.37× |
+| BF16 | 1/4/33/512/65 | Per query | 1.72× | 1.55× |
 
-Whisper's per-query prefix cases achieved 6.45–6.59× queued and 6.23–6.33×
-synchronized speedups across both runs and dtypes. D65 remains a regression:
-its packing, temporary storage and low block count outweigh fusion. Using
-the D96 specialization reduces wasted head-width work, but does not make
-this short, unequal shape faster than generic attention.
+The D65 regression is fixed for the reported Q33/K512 shape. FP16 queued
+wall time fell from 28.21 µs in the initial qualification to 10.70 µs;
+generic attention took 14.66 µs in the new run. BF16 fell from 27.82 µs to
+10.72 µs, versus 17.35 µs generic. The second run confirmed wins in both
+timing modes, with full attention and independently varying prefixes.
+The implementation executes fused attention directly.
+
+The [initial qualification](../benchmarks/cuda_bidirectional_attention/rtx3090-20261219/README.md)
+is retained as the before-fix record. All benchmark cases were rerun; every
+case had a median wall-time speedup above 1 in both new runs. These results
+apply to the tested shapes, not every possible D65 configuration.
 
 Across all benchmark shapes and both runs, maximum absolute differences from
 generic attention were **2.44141e-4 (FP16)** and **1.95313e-3 (BF16)**.
@@ -224,8 +246,10 @@ PyTorch, whole-model or peak-memory speedups.
 
 Remaining qualification includes additional NVIDIA architectures and CUDA
 versions, multi-GPU use, small/odd-shape copy overhead, full-model behavior
-and peak memory. Prefixes mask scores in every key tile; they currently do
-not prune fully masked tiles. HIP is not supported by this CUDA specialization.
+and peak memory. On the FlashAttention path, prefixes mask scores in every
+key tile without pruning fully masked tiles. The direct D65 path bounds its
+work by the maximum of its two independent, clamped prefixes. HIP is not
+supported by this CUDA specialization.
 Metal hardware was unavailable; its kernel/dispatch sources and model defaults
 have no changes relative to the Metal base.
 
