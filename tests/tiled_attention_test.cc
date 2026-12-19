@@ -156,6 +156,10 @@ TEST_P(TiledAttentionDispatchTest, SharedHelperRetainsGenericFallbacks) {
   const Device device = GetParam();
   std::vector<DataType> types{DataType::FLOAT32};
   if (device == Device::MPS) types = {DataType::FLOAT32, DataType::FLOAT16, DataType::BFLOAT16};
+  if (device == Device::CUDA) {
+    if (mayiuse_float16(device)) types.push_back(DataType::FLOAT16);
+    if (mayiuse_bfloat16(device)) types.push_back(DataType::BFLOAT16);
+  }
   for (DataType dtype : types)
     for (dim_t depth : {7, 129}) {
       StorageView q({1, 2, 33, depth}), k(q.shape()), v(q.shape());
@@ -197,6 +201,9 @@ TEST_P(TiledAttentionDispatchTest, SharedHelperRetainsGenericFallbacks) {
 }
 
 INSTANTIATE_TEST_SUITE_P(CPU, TiledAttentionDispatchTest, ::testing::Values(Device::CPU));
+#if defined(CT2_WITH_CUDA) && !defined(CT2_USE_HIP)
+INSTANTIATE_TEST_SUITE_P(CUDA, TiledAttentionDispatchTest, ::testing::Values(Device::CUDA));
+#endif
 #ifdef CT2_WITH_MPS
 INSTANTIATE_TEST_SUITE_P(MPS, TiledAttentionDispatchTest, ::testing::Values(Device::MPS));
 #endif

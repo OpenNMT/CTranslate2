@@ -8,6 +8,7 @@ add_executable(ctranslate2_test
   allocator_test.cc
   attention_test.cc
   tiled_attention_test.cc
+  cuda_tiled_attention_test.cc
   batching_test.cc
   decoding_test.cc
   devices_test.cc
@@ -85,6 +86,11 @@ endif()
 
 if(WITH_CUDA)
   target_link_libraries(benchmark_ops PRIVATE CUDA::cudart)
+  find_package(Threads REQUIRED)
+  add_executable(benchmark_cuda_attention benchmark_cuda_attention.cc)
+  target_include_directories(benchmark_cuda_attention BEFORE PRIVATE ${THRUST_INCLUDE_DIRS})
+  target_include_directories(benchmark_cuda_attention PRIVATE ${PROJECT_SOURCE_DIR}/src)
+  target_link_libraries(benchmark_cuda_attention PRIVATE ${PROJECT_NAME} CUDA::cudart CUDA::cublas Threads::Threads)
 
 elseif(WITH_HIP)
   enable_language(HIP)
