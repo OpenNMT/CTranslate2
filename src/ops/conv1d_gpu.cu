@@ -22,7 +22,8 @@ namespace ctranslate2 {
         const dim_t dilation,
         const dim_t output_length,
         const int k,
-        const dim_t in_group_stride) {
+        const dim_t in_group_stride,
+        const dim_t batch_groups) {
 
       const int idx = blockIdx.x * blockDim.x + threadIdx.x;
       if (idx >= k)
@@ -31,16 +32,17 @@ namespace ctranslate2 {
       // Decompose the linear index
       const int c_offset = idx / kernel_size;
       const int k_offset = idx - c_offset * kernel_size;
-      const int batch_group = blockIdx.z;
       // Batch and group are contiguous in both input and workspace.
-      input += batch_group * in_group_stride + c_offset * input_length;
-      output += batch_group * output_length * k;
+      for (dim_t bg = blockIdx.z; bg < batch_groups; bg += gridDim.z) {
+        const T* x = input + bg * in_group_stride + c_offset * input_length;
+        T* y = output + bg * output_length * k;
 
-      for (dim_t ti_idx = blockIdx.y; ti_idx < output_length; ti_idx += gridDim.y) {
-        const dim_t ti = (start + ti_idx) * stride - padding;
-        const dim_t window_i = dilation * k_offset + ti;
-        output[ti_idx * k + idx] = window_i >= 0 && window_i < input_length
-          ? input[window_i] : T(0.f);
+        for (dim_t ti_idx = blockIdx.y; ti_idx < output_length; ti_idx += gridDim.y) {
+          const dim_t ti = (start + ti_idx) * stride - padding;
+          const dim_t window_i = dilation * k_offset + ti;
+          y[ti_idx * k + idx] = window_i >= 0 && window_i < input_length
+            ? x[window_i] : T(0.f);
+        }
       }
     }
 
@@ -87,13 +89,13 @@ namespace ctranslate2 {
         const dim_t count = std::min(batch_step, batch_size - b);
         const dim3 grid((k + threads - 1) / threads,
                         std::min<dim_t>(tile_size, 65535),
-                        count * _groups);
+                        std::min<dim_t>(count * _groups, 65535));
         for (dim_t start = 0; start < output_length; start += tile_size) {
           const dim_t length = std::min(tile_size, output_length - start);
           im2col_transposed_kernel<<<grid, threads, 0, cuda::get_cuda_stream()>>>(
             cuda::device_cast(x + b * in_batch_stride), cuda::device_cast(p),
             start, input_length, kernel_size, _stride, _padding, _dilation,
-            length, k, in_group_stride);
+            length, k, in_group_stride, count * _groups);
 
           const dim_t stridep = k * length;
           for (dim_t g = 0; g < _groups; ++g) {

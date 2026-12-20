@@ -1815,6 +1815,17 @@ TEST(GPUPrimitiveTest, Conv1DWideOffsets) {
   expect_storage_eq(output, input);
 }
 
+TEST(GPUPrimitiveTest, Conv1DLargeBatch) {
+  SKIP_IF_NO_DEVICE(Device::CUDA);
+  // One more batch item than the CUDA grid Z limit.
+  StorageView input({65536, 1, 1}, 1.f);
+  input.data<float>()[65535] = 2.f;
+  const StorageView weight({1, 1, 1}, 1.f);
+  StorageView output(DataType::FLOAT32, Device::CUDA);
+  ops::Conv1D()(input.to(Device::CUDA), weight.to(Device::CUDA), output);
+  expect_storage_eq(output, input);
+}
+
 TEST(GPUPrimitiveTest, Conv1DTiledWorkspace) {
   SKIP_IF_NO_DEVICE(Device::CUDA);
   // At 256 MiB the first case fits two of three items. The second
