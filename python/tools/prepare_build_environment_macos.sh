@@ -49,6 +49,8 @@ else
           -DONEDNN_ENABLE_WORKLOAD=INFERENCE \
           -DONEDNN_ENABLE_PRIMITIVE="CONVOLUTION;REORDER" \
           -DONEDNN_BUILD_GRAPH=OFF \
+          -DONEDNN_ENABLE_JIT_PROFILING=OFF \
+          -DONEDNN_ENABLE_ITT_TASKS=OFF \
           -DOpenMP_C_FLAGS="${OpenMP_C_FLAGS}" \
           -DOpenMP_CXX_FLAGS="${OpenMP_CXX_FLAGS}" \
           -DOpenMP_omp_LIBRARY="${OpenMP_omp_LIBRARY}" \
