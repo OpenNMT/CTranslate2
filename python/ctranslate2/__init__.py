@@ -46,6 +46,7 @@ try:
         StorageView,
         TranslationResult,
         Translator,
+        clear_cpu_allocator_cache,
         contains_model,
         get_cuda_device_count,
         get_supported_compute_types,

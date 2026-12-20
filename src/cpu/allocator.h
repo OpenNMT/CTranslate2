@@ -29,6 +29,7 @@ namespace ctranslate2 {
       void* allocate(size_t size, int device_index) override;
       void free(void* ptr, int device_index) override;
       void clear_cache() override;
+      void clear_cached_blocks();
 
       Allocator& base_allocator() {
         return _base;
