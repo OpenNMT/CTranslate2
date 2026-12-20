@@ -1,7 +1,7 @@
 #! /bin/bash
 set -eux
 
-ONEDNN_VERSION=${1:?oneDNN version required (e.g. 3.1.1)}
+ONEDNN_VERSION=${1:?oneDNN version required (e.g. 3.14.2)}
 ONEDNN_REPO=${2:-oneapi-src/oneDNN}
 ONEDNN_INSTALL_PREFIX=${3:-/usr/local}
 
