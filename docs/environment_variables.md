@@ -91,6 +91,14 @@ unified-memory systems. Increasing this value can help large-memory devices,
 but should be validated with cold, end-to-end inference rather than GEMM-only
 benchmarks.
 
+## `CT2_MPS_DISABLE_TILED_ATTENTION`
+
+Set to `1` to disable the opt-in tiled bidirectional attention kernels and use
+generic attention instead. The default is `0` (tiled attention is not disabled,
+but still requires an explicit opt-in and supported hardware, dtype and shape).
+Use this switch to compare attention performance or investigate numerical or
+driver issues. It does not enable tiled attention for any model.
+
 ## `CT2_MPS_PROFILE`
 
 Print aggregated MPS execution counters at process exit, including command

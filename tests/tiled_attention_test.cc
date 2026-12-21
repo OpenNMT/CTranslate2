@@ -23,39 +23,6 @@ bool run_tiled_kernel(const StorageView& q, const StorageView& k, const StorageV
                               k.dim(2), q.dim(3), scale);
 }
 
-StorageView reference_attention(const StorageView& q, const StorageView& k,
-                                const StorageView& v, const StorageView* lengths,
-                                float scale) {
-  StorageView expected(q.shape());
-  const dim_t queries = q.dim(2), keys = k.dim(2), depth = q.dim(3);
-  for (dim_t b = 0; b < q.dim(0) * q.dim(1); ++b)
-    for (dim_t row = 0; row < queries; ++row) {
-      const dim_t limit = lengths
-        ? std::max<dim_t>(0, std::min<dim_t>(keys, lengths->at<int32_t>(b * queries + row)))
-        : keys;
-      std::vector<double> weights(limit);
-      double maximum = -std::numeric_limits<double>::infinity(), sum = 0;
-      for (dim_t key = 0; key < limit; ++key) {
-        double score = 0;
-        for (dim_t d = 0; d < depth; ++d)
-          score += double(q.at<float>((b * queries + row) * depth + d))
-            * k.at<float>((b * keys + key) * depth + d);
-        weights[key] = score * scale;
-        maximum = std::max(maximum, weights[key]);
-      }
-      for (double& weight : weights) {
-        weight = std::exp(weight - maximum);
-        sum += weight;
-      }
-      for (dim_t d = 0; d < depth; ++d) {
-        double value = 0;
-        for (dim_t key = 0; key < limit; ++key)
-          value += weights[key] / sum * v.at<float>((b * keys + key) * depth + d);
-        expected.at<float>((b * queries + row) * depth + d) = float(value);
-      }
-    }
-  return expected;
-}
 
 }  // namespace
 
@@ -69,9 +36,7 @@ TEST(MPSTiledAttentionTest, MatchesDoubleReferenceAcrossTilesMasksAndHeadTails) 
         SCOPED_TRACE(::testing::Message() << dtype_name(dtype) << ' ' << depth << ' ' << queries);
         const dim_t keys = queries == 65 ? 178 : 37;
         StorageView q({2, 2, queries, depth}), k({2, 2, keys, depth}), v(k.shape());
-        for (dim_t i = 0; i < q.size(); ++i) q.at<float>(i) = std::sin(float(i) * .017f) * .3f;
-        for (dim_t i = 0; i < k.size(); ++i) k.at<float>(i) = std::cos(float(i) * .024f) * 1.5f;
-        for (dim_t i = 0; i < v.size(); ++i) v.at<float>(i) = std::sin(float(i) * .009f) * .2f;
+        fill_attention_inputs(q, k, v);
         // Identity values expose the softmax probabilities directly in one case.
         if (depth == 64 && queries == 33)
           for (dim_t b = 0; b < 4; ++b)
@@ -112,9 +77,7 @@ TEST(MPSTiledAttentionTest, LongContextMatchesDoubleReference) {
     GTEST_SKIP() << "Tiled matrix pipeline unavailable";
   for (DataType dtype : {DataType::FLOAT32, DataType::FLOAT16}) {
     StorageView q({1, 1, 2051, 7}), k({1, 1, 4096, 7}), v(k.shape());
-    for (dim_t i = 0; i < q.size(); ++i) q.at<float>(i) = std::sin(float(i) * .13f);
-    for (dim_t i = 0; i < k.size(); ++i) k.at<float>(i) = std::cos(float(i) * .17f);
-    for (dim_t i = 0; i < v.size(); ++i) v.at<float>(i) = std::sin(float(i) * .21f);
+    fill_attention_inputs(q, k, v, {.13f, .17f, .21f}, {1, 1, 1});
     q = q.to(dtype).to_float32(); k = k.to(dtype).to_float32(); v = v.to(dtype).to_float32();
     const auto expected = reference_attention(q, k, v, nullptr, .37f);
     StorageView output(dtype, Device::MPS);
@@ -196,11 +159,7 @@ TEST(MPSTiledAttentionTest, ShortOperatorMatchesReferenceAndAllowsExactQueryAlia
     GTEST_SKIP() << "Tiled matrix pipeline unavailable";
   for (DataType dtype : {DataType::FLOAT32, DataType::FLOAT16}) {
     StorageView q({1, 4, 32, 64}), k(q.shape()), v(q.shape());
-    for (dim_t i = 0; i < q.size(); ++i) {
-      q.at<float>(i) = std::sin(float(i) * .17f);
-      k.at<float>(i) = std::cos(float(i) * .13f);
-      v.at<float>(i) = std::sin(float(i) * .23f);
-    }
+    fill_attention_inputs(q, k, v, {.17f, .13f, .23f}, {1, 1, 1});
     q = q.to(dtype).to_float32(); k = k.to(dtype).to_float32(); v = v.to(dtype).to_float32();
     StorageView lengths({1, 4, 32}, DataType::INT32);
     for (dim_t i = 0; i < lengths.size(); ++i)
@@ -254,25 +213,116 @@ TEST(MPSTiledAttentionTest, SlowerShapesRetainGenericAttentionWhenOptedIn) {
 
 class TiledAttentionDispatchTest : public ::testing::TestWithParam<Device> {
   void SetUp() override { SKIP_IF_NO_DEVICE(GetParam()); }
+
+protected:
+  std::vector<DataType> types() const {
+    const auto device = GetParam();
+    std::vector<DataType> result{DataType::FLOAT32};
+    if (mayiuse_float16(device)) result.push_back(DataType::FLOAT16);
+    if (mayiuse_bfloat16(device)) result.push_back(DataType::BFLOAT16);
+    return result;
+  }
+
+  static void run_attention(const StorageView& q, const StorageView& k, const StorageView& v,
+                             const StorageView* lengths, float scale, StorageView& output) {
+    layers::dot_product_attention(q, k, v, lengths, nullptr, nullptr, nullptr, nullptr,
+      0, 0, 0, output, nullptr, true, scale, false, false, 1,
+      nullptr, nullptr, false, 0, 0, 0, 0, true);
+  }
 };
+
+TEST_P(TiledAttentionDispatchTest, PerQueryPrefixesTailsAndAliasesMatchDoubleReference) {
+  const Device device = GetParam();
+  for (const auto dtype : types())
+    for (const dim_t depth : {1, 7, 32, 64, 65, 95, 96, 97, 127, 128})
+      for (const dim_t queries : {1, 32, 33, 65}) {
+        SCOPED_TRACE(::testing::Message() << dtype_name(dtype) << ' ' << depth << ' ' << queries);
+        const dim_t keys = queries == 32 ? 32 : (queries == 65 ? 139 : 37);
+        StorageView q({2, 3, queries, depth}), k({2, 3, keys, depth}), v(k.shape());
+        fill_attention_inputs(q, k, v);
+        q = q.to(dtype).to_float32(); k = k.to(dtype).to_float32(); v = v.to(dtype).to_float32();
+        StorageView lengths({2, 3, queries}, DataType::INT32);
+        // The shared CPU SoftMax contract requires prefix counts within the
+        // row. GPU-specific tests separately cover clamping invalid counts.
+        const std::vector<int32_t> limits{0, 1, int32_t(keys / 2), int32_t(keys - 1), int32_t(keys)};
+        for (dim_t head = 0; head < 6; ++head)
+          for (dim_t row = 0; row < queries; ++row)
+            lengths.at<int32_t>(head * queries + row) = head == 5 ? 0 : limits[(head + row) % limits.size()];
+        const auto dq = q.to(dtype).to(device), dk = k.to(dtype).to(device),
+          dv = v.to(dtype).to(device), dl = lengths.to(device);
+        const float scale = 1.f / std::sqrt(float(depth));
+        for (const bool masked : {false, true}) {
+          SCOPED_TRACE(masked);
+          const auto expected = reference_attention(q, k, v, masked ? &lengths : nullptr, scale);
+          StorageView output(dtype, device);
+          run_attention(dq, dk, dv, masked ? &dl : nullptr, scale, output);
+          expect_storage_eq(output.to_float32(), expected,
+                            dtype == DataType::FLOAT32 ? 1e-5f
+                            : (dtype == DataType::FLOAT16 ? .003f : .02f));
+          ASSERT_FALSE(::testing::Test::HasFailure());
+          if (masked) {
+            const auto host = output.to_float32().to(Device::CPU);
+            for (dim_t row = 0; row < lengths.size(); ++row)
+              if (lengths.at<int32_t>(row) <= 0) {
+                for (dim_t d = 0; d < depth; ++d) EXPECT_EQ(host.at<float>(row * depth + d), 0.f);
+              }
+          }
+          // Only the fused operator promises exact Q/output aliasing. The
+          // generic shared helper reuses output for QK scores, so its inputs
+          // and output must be disjoint.
+          StorageView direct(dtype, device);
+          if (ops::FusedAttention(true)(dq, dk, dv, masked ? &dl : nullptr, scale, false, direct)) {
+            expect_storage_eq(direct.to_float32(), output.to_float32(), 0);
+            auto in_place = dq;
+            ASSERT_TRUE(ops::FusedAttention(true)(in_place, dk, dv, masked ? &dl : nullptr,
+                                                 scale, false, in_place));
+            expect_storage_eq(in_place.to_float32(), output.to_float32(), 0);
+            auto shared = dq;
+            const auto check_alias = [&](auto* data) {
+              StorageView alias(shared.shape(), data, device);
+              ASSERT_TRUE(ops::FusedAttention(true)(shared, dk, dv, masked ? &dl : nullptr,
+                                                   scale, false, alias));
+              expect_storage_eq(alias.to_float32(), output.to_float32(), 0);
+            };
+            if (dtype == DataType::FLOAT16) check_alias(shared.data<float16_t>());
+            else if (dtype == DataType::BFLOAT16) check_alias(shared.data<bfloat16_t>());
+          }
+        }
+      }
+}
+
+TEST_P(TiledAttentionDispatchTest, LongAndUnequalSequencesMatchDoubleReference) {
+  const Device device = GetParam();
+  for (const auto dtype : types())
+    for (const auto& shape : std::vector<Shape>{{1, 2, 65, 7}, {1, 2, 4097, 65}}) {
+      const dim_t keys = shape[2] == 65 ? 8193 : 17;
+      StorageView q(shape), k({shape[0], shape[1], keys, shape[3]}), v(k.shape());
+      StorageView lengths({shape[0], shape[1], shape[2]}, DataType::INT32);
+      // Generic FP16 attention stores rounded scores, unlike the fused
+      // accumulator. Keep shared scores moderate; backend kernel tests cover
+      // large finite scores and overflow separately.
+      fill_attention_inputs(q, k, v, {.13f, .17f, .21f}, {.3f, 1, 1});
+      for (dim_t i = 0; i < lengths.size(); ++i) lengths.at<int32_t>(i) = i % 11 == 0 ? 0 : keys - i % keys;
+      q = q.to(dtype).to_float32(); k = k.to(dtype).to_float32(); v = v.to(dtype).to_float32();
+      const auto expected = reference_attention(q, k, v, &lengths, .37f);
+      const auto dl = lengths.to(device);
+      StorageView output(dtype, device);
+      run_attention(q.to(dtype).to(device), k.to(dtype).to(device),
+                    v.to(dtype).to(device), &dl, .37f, output);
+      expect_storage_eq(output.to_float32(), expected,
+                        dtype == DataType::FLOAT32 ? 1e-5f
+                        : (dtype == DataType::FLOAT16 ? .002f : .02f));
+      ASSERT_FALSE(::testing::Test::HasFailure());
+    }
+}
 
 TEST_P(TiledAttentionDispatchTest, SharedHelperRetainsGenericFallbacks) {
   const Device device = GetParam();
-  std::vector<DataType> types{DataType::FLOAT32};
-  if (device == Device::MPS) types = {DataType::FLOAT32, DataType::FLOAT16, DataType::BFLOAT16};
-  if (device == Device::CUDA) {
-    if (mayiuse_float16(device)) types.push_back(DataType::FLOAT16);
-    if (mayiuse_bfloat16(device)) types.push_back(DataType::BFLOAT16);
-  }
-  for (DataType dtype : types)
+  for (DataType dtype : types())
     for (const Shape& shape : {Shape{1, 4, 32, 64}, Shape{1, 2, 33, 7}, Shape{1, 2, 33, 129}}) {
       const dim_t depth = shape[3];
       StorageView q(shape), k(q.shape()), v(q.shape());
-      for (dim_t i = 0; i < q.size(); ++i) {
-        q.at<float>(i) = std::sin(float(i) * .17f);
-        k.at<float>(i) = std::cos(float(i) * .13f);
-        v.at<float>(i) = std::sin(float(i) * .23f);
-      }
+      fill_attention_inputs(q, k, v, {.17f, .13f, .23f}, {1, 1, 1});
       q = q.to(dtype).to(device); k = k.to(dtype).to(device); v = v.to(dtype).to(device);
       StorageView output(dtype, device), expected(dtype, device), scores(dtype, device);
       StorageView interleaved(dtype, device);
@@ -306,7 +356,7 @@ TEST_P(TiledAttentionDispatchTest, SharedHelperRetainsGenericFallbacks) {
 }
 
 INSTANTIATE_TEST_SUITE_P(CPU, TiledAttentionDispatchTest, ::testing::Values(Device::CPU));
-#if defined(CT2_WITH_CUDA) && !defined(CT2_USE_HIP)
+#ifdef CT2_WITH_CUDA
 INSTANTIATE_TEST_SUITE_P(CUDA, TiledAttentionDispatchTest, ::testing::Values(Device::CUDA));
 #endif
 #ifdef CT2_WITH_MPS

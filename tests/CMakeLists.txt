@@ -79,7 +79,6 @@ if(WITH_MPS)
   add_executable(benchmark_mps
     benchmark_mps.cc
     )
-  target_include_directories(benchmark_mps PRIVATE ${PROJECT_SOURCE_DIR}/src)
   target_link_libraries(benchmark_mps
     ${PROJECT_NAME}
     )
@@ -87,11 +86,6 @@ endif()
 
 if(WITH_CUDA)
   target_link_libraries(benchmark_ops PRIVATE CUDA::cudart)
-  find_package(Threads REQUIRED)
-  add_executable(benchmark_cuda_attention benchmark_cuda_attention.cc)
-  target_include_directories(benchmark_cuda_attention BEFORE PRIVATE ${THRUST_INCLUDE_DIRS})
-  target_include_directories(benchmark_cuda_attention PRIVATE ${PROJECT_SOURCE_DIR}/src)
-  target_link_libraries(benchmark_cuda_attention PRIVATE ${PROJECT_NAME} CUDA::cudart CUDA::cublas Threads::Threads)
 
 elseif(WITH_HIP)
   enable_language(HIP)
