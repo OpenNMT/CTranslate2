@@ -27,7 +27,7 @@ if [ ! -d "C:/Program Files (x86)/Intel/oneAPI" ]; then
 fi
 
 NPROC=$(nproc)
-ONEDNN_VERSION=3.14.2
+ONEDNN_VERSION=3.13.5
 if [ ! -d "C:/Program Files (x86)/oneDNN" ]; then
     curl --netrc-optional -L -O https://github.com/uxlfoundation/oneDNN/archive/refs/tags/v${ONEDNN_VERSION}.tar.gz
     tar xf *.tar.gz && rm *.tar.gz
