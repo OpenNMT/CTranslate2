@@ -49,7 +49,34 @@ namespace ctranslate2 {
         }
       }
 
+      __global__ void gates(float* a, float* b, const float* neg_exp_a_log, const float* dt_bias,
+                            dim_t n, dim_t heads) {
+        for (dim_t i = dim_t(blockIdx.x) * blockDim.x + threadIdx.x; i < n;
+             i += dim_t(blockDim.x) * gridDim.x) {
+          const dim_t h = i % heads;
+          const float x = a[i] + dt_bias[h];
+          a[i] = neg_exp_a_log[h] * (x > 20.f ? x : log1pf(expf(x)));
+          b[i] = 1.f / (1.f + expf(-b[i]));
+        }
+      }
+
     }
+
+    template <Device D>
+    void GatedDeltaGates::compute(StorageView& a, StorageView& b, const StorageView& neg_exp_a_log,
+                                  const StorageView& dt_bias) const {
+      if (a.empty())
+        return;
+      const dim_t threads = 256;
+      const dim_t blocks = std::min((a.size() + threads - 1) / threads, dim_t(65535));
+      gates<<<blocks, threads, 0, cuda::get_cuda_stream()>>>(
+          a.data<float>(), b.data<float>(), neg_exp_a_log.data<float>(), dt_bias.data<float>(),
+          a.size(), dt_bias.size());
+      CUDA_CHECK(cudaGetLastError());
+    }
+
+    template void GatedDeltaGates::compute<Device::CUDA>(
+        StorageView&, StorageView&, const StorageView&, const StorageView&) const;
 
     template <Device D, typename T>
     void GatedDeltaNet::compute(const StorageView& query, const StorageView& key,

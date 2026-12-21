@@ -2,6 +2,7 @@
 
 #include "ctranslate2/layers/attention.h"
 #include "ctranslate2/layers/flash_attention.h"
+#include "ctranslate2/layers/linear_attention.h"
 #include "ctranslate2/layers/common.h"
 #include "ctranslate2/layers/decoder.h"
 #include "ctranslate2/layers/encoder.h"
@@ -118,12 +119,19 @@ namespace ctranslate2 {
         return _has_merged_encoder_attention;
       }
 
-      const AttentionLayer& get_self_attention() const {
-        return *_self_attention;
+      // Null for gated DeltaNet (linear attention) layers, whose recurrent state is kept in the
+      // self_keys_i (convolution history) and self_values_i (delta state) cache slots.
+      const AttentionLayer* get_self_attention() const {
+        return _self_attention.get();
+      }
+
+      bool has_linear_attention() const {
+        return bool(_linear_attention);
       }
 
     private:
       const std::unique_ptr<AttentionLayer> _self_attention;
+      const std::unique_ptr<const LinearAttention> _linear_attention;
       const std::unique_ptr<const LayerNorm> _shared_layer_norm;
       const std::unique_ptr<const LayerNorm> _input_layer_norm;
       const std::unique_ptr<const LayerNorm> _post_attention_layer_norm;
@@ -208,6 +216,9 @@ namespace ctranslate2 {
         return _proj;
       }
 
+      // First layer using regular attention (hybrid models may start with linear attention).
+      const AttentionLayer& first_self_attention() const;
+
       void decode(const StorageView& ids,
                   const StorageView* lengths,
                   dim_t step,
@@ -229,6 +240,7 @@ namespace ctranslate2 {
       const std::unique_ptr<Alibi> _alibi;
       const bool _use_flash_attention;
       const std::vector<std::unique_ptr<const TransformerDecoderLayer>> _layers;
+      const bool _has_linear_attention;
       const std::unique_ptr<PositionEncoder> _position_encoder;
       const bool _with_encoder_attention;
       std::vector<std::vector<dim_t>> _alignment_heads;

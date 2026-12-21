@@ -4070,6 +4070,36 @@ TEST(OpTest, GatedDeltaNetPrefillMatchesSingleStepsWithNonzeroState) {
   expect_storage_eq(step_state, prefill_state, 1e-6f);
 }
 
+TEST(OpTest, GatedDeltaGatesMatchesReferenceAndStaysFiniteForExtremeInputs) {
+  const std::vector<float> a_values{-100.f, -3.f, 0.f, 0.5f, 19.f, 25.f, 200.f, 1e4f};
+  const std::vector<float> b_values{-100.f, -3.f, 0.f, 0.5f, 3.f, 25.f, 100.f, -1e4f};
+  const std::vector<float> neg_exp{-1.f, -2.5f};
+  const std::vector<float> dt{0.25f, -0.5f};
+  StorageView a({2, 2, 2}, a_values);
+  StorageView b({2, 2, 2}, b_values);
+  ops::GatedDeltaGates()(a, b, StorageView({2}, neg_exp), StorageView({2}, dt));
+  for (dim_t i = 0; i < a.size(); ++i) {
+    const dim_t h = i % 2;
+    const double x = double(a_values[i]) + dt[h];
+    const double softplus = x > 30 ? x : std::log1p(std::exp(x));
+    ASSERT_TRUE(std::isfinite(a.data<float>()[i])) << i;
+    EXPECT_NEAR(a.data<float>()[i], neg_exp[h] * softplus, 1e-5 * std::max(1.0, std::abs(softplus))) << i;
+    EXPECT_NEAR(b.data<float>()[i], 1.0 / (1.0 + std::exp(-double(b_values[i]))), 1e-6) << i;
+  }
+}
+
+TEST(OpTest, GatedDeltaGatesRejectsInvalidInputs) {
+  const ops::GatedDeltaGates op;
+  StorageView params({2}, 0.f), a({1, 3}, 0.f), b({1, 3}, 0.f);
+  EXPECT_THROW(op(a, b, params, params), std::invalid_argument);  // 3 values, 2 heads.
+  StorageView a2({1, 4}, 0.f), b2({2, 2}, 0.f);
+  EXPECT_THROW(op(a2, b2, params, params), std::invalid_argument);  // Shape mismatch.
+  StorageView half_b({1, 4}, DataType::FLOAT16);
+  EXPECT_THROW(op(a2, half_b, params, params), std::invalid_argument);  // Not float32.
+  StorageView bad_params({3}, 0.f);
+  EXPECT_THROW(op(a2, b2 = StorageView({1, 4}, 0.f), bad_params, params), std::invalid_argument);
+}
+
 TEST(OpTest, GatedDeltaNetRejectsInvalidShapesAndTypes) {
   StorageView q({1, 1, 2, 2}, 1.f), k(q);
   StorageView v({1, 1, 4, 3}, 1.f);

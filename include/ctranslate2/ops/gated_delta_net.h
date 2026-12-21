@@ -24,5 +24,19 @@ namespace ctranslate2 {
                           const StorageView& output) const;
     };
 
+
+    // Prepares GatedDeltaNet gates in place (float32): a <- neg_exp_a_log * softplus(a + dt_bias)
+    // and b <- sigmoid(b). a and b are [..., heads]; the parameters are [heads].
+    class GatedDeltaGates : public Op {
+    public:
+      void operator()(StorageView& a, StorageView& b, const StorageView& neg_exp_a_log,
+                      const StorageView& dt_bias) const;
+
+    private:
+      template <Device D>
+      void compute(StorageView& a, StorageView& b, const StorageView& neg_exp_a_log,
+                   const StorageView& dt_bias) const;
+    };
+
   }
 }

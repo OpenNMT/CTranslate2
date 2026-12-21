@@ -399,6 +399,8 @@ class TransformerDecoderLayerSpec(model_spec.LayerSpec):
                 has_norm=external_pre_post_encoder_layers is False,
             )
 
+        # Hybrid models replace self_attention by a gated DeltaNet token mixer.
+        self.linear_attention = model_spec.OPTIONAL
         self.ffn = FeedForwardSpec(glu=ffn_glu, rms_norm=rms_norm)
 
         if parallel_residual:

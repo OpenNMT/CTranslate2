@@ -27,6 +27,7 @@ CTranslate2 supports selected models from Hugging Face's [Transformers](https://
 * Phi-4
 * Qwen 2.5
 * Qwen 3
+* Qwen 3.5/3.8 (dense, text only)
 * T5
 * T5Gemma
 * T5Gemma2

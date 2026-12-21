@@ -44,6 +44,9 @@ class MultiHeadAttentionSpec(model_spec.LayerSpec):
         self.sliding_window = model_spec.OPTIONAL
         self.rotary_scaling_type = model_spec.OPTIONAL
         self.rotary_scaling_factor = model_spec.OPTIONAL
+        # When set, the fused projection is [q | k | v | gate] and the attention output is
+        # multiplied by sigmoid(gate) before the output projection (Qwen3.5).
+        self.output_gate = model_spec.OPTIONAL
 
         if has_norm:
             self.layer_norm = common_spec.LayerNormSpec(rms_norm=rms_norm)
@@ -113,3 +116,24 @@ class MultiHeadAttentionSpec(model_spec.LayerSpec):
         if merged_encoder_attention:
             self.merged_encoder_attention = True
             self.memory_kv = common_spec.LinearSpec()
+
+
+class LinearAttentionSpec(model_spec.LayerSpec):
+    """Gated DeltaNet token mixer (Qwen3.5 linear attention).
+
+    ``in_proj`` fuses the projections in the order [qkv | z | b | a] and ``conv_kernel`` has
+    shape [channels, kernel]. ``a_log`` and ``dt_bias`` are per value head.
+    """
+
+    def __init__(self, num_key_heads, num_value_heads, key_head_dim, value_head_dim):
+        self.num_key_heads = np.dtype("int32").type(num_key_heads)
+        self.num_value_heads = np.dtype("int32").type(num_value_heads)
+        self.key_head_dim = np.dtype("int32").type(key_head_dim)
+        self.value_head_dim = np.dtype("int32").type(value_head_dim)
+        self.layer_norm = common_spec.LayerNormSpec(rms_norm=True)
+        self.in_proj = common_spec.LinearSpec()
+        self.conv_kernel = None
+        self.a_log = None
+        self.dt_bias = None
+        self.norm = common_spec.LayerNormSpec(rms_norm=True)
+        self.out_proj = common_spec.LinearSpec()

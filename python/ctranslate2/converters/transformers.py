@@ -6,6 +6,7 @@ import json
 import math
 import os
 import re
+import types
 
 from pathlib import Path
 from typing import List, Optional
@@ -3520,6 +3521,135 @@ class Qwen3Loader(ModelLoader):
             )
 
             delattr(layer, "self_attn")
+            delattr(layer, "mlp")
+            gc.collect()
+
+
+@register_loader("Qwen3_5TextConfig")
+@register_loader("Qwen3_5Config")
+class Qwen3_5Loader(Qwen3Loader):
+    """Qwen3.5/3.8 dense text model: gated DeltaNet and gated full-attention layers."""
+
+    @property
+    def architecture_name(self):
+        return "Qwen3_5ForCausalLM"
+
+    def get_model_class(self, config, default_class):
+        if config.__class__.__name__ == "Qwen3_5Config":
+            return transformers.Qwen3_5ForConditionalGeneration
+        return default_class
+
+    def get_model_spec(self, model):
+        config = getattr(model.config, "text_config", model.config)
+        if getattr(model.config, "quantization_config", None):
+            raise NotImplementedError("Pre-quantized Qwen3.5 checkpoints are not supported")
+
+        rope = config.rope_parameters
+        if rope.get("rope_type", "default") != "default":
+            raise NotImplementedError("Qwen3.5 RoPE type '%s'" % rope["rope_type"])
+        head_dim = config.head_dim
+        spec = transformer_spec.TransformerDecoderModelSpec.from_config(
+            config.num_hidden_layers,
+            config.num_attention_heads,
+            activation=common_spec.Activation.SWISH,
+            pre_norm=True,
+            ffn_glu=True,
+            rms_norm=True,
+            rotary_dim=int(head_dim * rope.get("partial_rotary_factor", 1.0)),
+            rotary_interleave=False,
+            rotary_base=rope["rope_theta"],
+            num_heads_kv=config.num_key_value_heads,
+            head_dim=head_dim,
+            qk_norm=True,
+        )
+        self.set_decoder(spec.decoder, getattr(model.model, "language_model", model.model), config)
+        self.set_linear(spec.decoder.projection, model.lm_head)
+        return spec
+
+    def get_vocabulary(self, model, tokenizer):
+        tokens = ModelLoader.get_vocabulary(self, model, tokenizer)
+        config = getattr(model.config, "text_config", model.config)
+        tokens.extend("<extra_id_%d>" % i for i in range(config.vocab_size - len(tokens)))
+        return tokens
+
+    def set_config(self, config, model, tokenizer):
+        config.bos_token = tokenizer.bos_token or tokenizer.pad_token
+        config.eos_token = tokenizer.eos_token
+        config.unk_token = tokenizer.unk_token or ""
+        config.layer_norm_epsilon = getattr(model.config, "text_config", model.config).rms_norm_eps
+
+    def set_layer_norm(self, spec, layer_norm):
+        # Qwen3.5 RMSNorm scales by (1 + weight).
+        spec.gamma = layer_norm.weight.float() + 1
+
+    def set_decoder(self, spec, module, config):
+        spec.scale_embeddings = False
+        self.set_embeddings(spec.embeddings, module.embed_tokens)
+        self.set_layer_norm(spec.layer_norm, module.norm)
+
+        def linear(weight):
+            return types.SimpleNamespace(weight=weight, bias=None, has_bias=lambda: False)
+
+        def fuse(spec_linear, weights):
+            utils.fuse_linear(spec_linear, [linear(w) for w in weights])
+
+        head_dim = config.head_dim
+        for layer_spec, layer, kind in zip(spec.layer, module.layers, config.layer_types):
+            self.set_layer_norm(layer_spec.ffn.layer_norm, layer.post_attention_layernorm)
+            self.set_linear(layer_spec.ffn.linear_0, layer.mlp.gate_proj)
+            self.set_linear(layer_spec.ffn.linear_0_noact, layer.mlp.up_proj)
+            self.set_linear(layer_spec.ffn.linear_1, layer.mlp.down_proj)
+
+            if kind == "linear_attention":
+                module_ = layer.linear_attn
+                delattr(layer_spec, "self_attention")
+                attn = attention_spec.LinearAttentionSpec(
+                    config.linear_num_key_heads,
+                    config.linear_num_value_heads,
+                    config.linear_key_head_dim,
+                    config.linear_value_head_dim,
+                )
+                layer_spec.linear_attention = attn
+                self.set_layer_norm(attn.layer_norm, layer.input_layernorm)
+                fuse(
+                    attn.in_proj,
+                    [
+                        module_.in_proj_qkv.weight,
+                        module_.in_proj_z.weight,
+                        module_.in_proj_b.weight,
+                        module_.in_proj_a.weight,
+                    ],
+                )
+                attn.conv_kernel = module_.conv1d.weight.squeeze(1)
+                attn.a_log = module_.A_log.float()
+                attn.dt_bias = module_.dt_bias.float()
+                attn.norm.gamma = module_.norm.weight
+                self.set_linear(attn.out_proj, module_.out_proj)
+                delattr(layer, "linear_attn")
+            elif kind == "full_attention":
+                module_ = layer.self_attn
+                attn = layer_spec.self_attention
+                self.set_layer_norm(attn.layer_norm, layer.input_layernorm)
+                self.set_layer_norm(attn.q_norm, module_.q_norm)
+                self.set_layer_norm(attn.k_norm, module_.k_norm)
+                # q_proj rows are [heads, (query | gate), head_dim].
+                q_gate = module_.q_proj.weight.reshape(
+                    config.num_attention_heads, 2, head_dim, -1
+                )
+                fuse(
+                    attn.linear[0],
+                    [
+                        q_gate[:, 0].reshape(-1, q_gate.shape[-1]),
+                        module_.k_proj.weight,
+                        module_.v_proj.weight,
+                        q_gate[:, 1].reshape(-1, q_gate.shape[-1]),
+                    ],
+                )
+                attn.output_gate = True
+                self.set_linear(attn.linear[1], module_.o_proj)
+                delattr(layer, "self_attn")
+            else:
+                raise NotImplementedError("Qwen3.5 layer type '%s'" % kind)
             delattr(layer, "mlp")
             gc.collect()
 

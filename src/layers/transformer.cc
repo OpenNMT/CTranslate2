@@ -1,5 +1,6 @@
 #include "ctranslate2/layers/transformer.h"
 
+#include <algorithm>
 #include <cmath>
 #include <spdlog/spdlog.h>
 
@@ -11,7 +12,8 @@ namespace ctranslate2 {
       // The current flash kernels do not implement these attention settings.
       return requested
         && !model.get_attribute_with_default<float>(scope + "/attn_logit_softcapping", 0.f)
-        && !model.get_flag_with_default(scope + "/absolute_window", false);
+        && !model.get_flag_with_default(scope + "/absolute_window", false)
+        && !model.get_flag_with_default(scope + "/output_gate", false);
     }
 
     FeedForwardNetwork::FeedForwardNetwork(const models::Model& model,
@@ -167,7 +169,8 @@ namespace ctranslate2 {
                                                      const ops::ActivationType activation_type,
                                                      const bool use_flash_attention,
                                                      Alibi* alibi)
-      : _self_attention(!use_flash_for_attention(model, scope + "/self_attention", use_flash_attention) ? std::unique_ptr<AttentionLayer>(new MultiHeadAttention(model,
+      : _self_attention(!model.layer_exists(scope + "/self_attention") ? nullptr
+                        : !use_flash_for_attention(model, scope + "/self_attention", use_flash_attention) ? std::unique_ptr<AttentionLayer>(new MultiHeadAttention(model,
                         scope + "/self_attention",
                         num_heads,
                         /*self_attention=*/true,
@@ -180,6 +183,7 @@ namespace ctranslate2 {
                         pre_norm,
                         /*is_decoder=*/true,
                         alibi)))
+      , _linear_attention(build_optional_layer<LinearAttention>(model, scope + "/linear_attention"))
       , _shared_layer_norm(build_optional_layer<LayerNorm>(model, scope + "/shared_layer_norm"))
       , _input_layer_norm(build_optional_layer<LayerNorm>(model, scope + "/input_layer_norm"))
       , _post_attention_layer_norm(build_optional_layer<LayerNorm>(
@@ -201,7 +205,8 @@ namespace ctranslate2 {
                                      model, scope + "/external_post_encoder_attention_layer_norm"))
       , _layer_scalar(model.get_attribute_with_default<float>(scope + "/layer_scalar", 1.f))
       , _has_merged_encoder_attention(
-          !use_flash_for_attention(model, scope + "/self_attention", use_flash_attention)
+          _self_attention
+          && !use_flash_for_attention(model, scope + "/self_attention", use_flash_attention)
           && static_cast<MultiHeadAttention*>(_self_attention.get())->has_merged_encoder_attention())
       {
     }
@@ -344,7 +349,9 @@ namespace ctranslate2 {
 
         return;
       }
-      if (_self_attention)
+      if (_linear_attention)
+        (*_linear_attention)(input, cached_self_attn_keys, cached_self_attn_values, output);
+      else if (_self_attention)
         (*_self_attention)(input,
                       input,
                       input_length,
@@ -545,7 +552,9 @@ namespace ctranslate2 {
                   model.get_enum_value<ops::ActivationType>(scope + "/activation"),
                   _use_flash_attention,
                   _alibi.get()))
-      , _position_encoder(_layers.front()->get_self_attention().has_positional_embeddings()
+      , _has_linear_attention(std::any_of(_layers.begin(), _layers.end(),
+                                          [](const auto& layer) { return layer->has_linear_attention(); }))
+      , _position_encoder(first_self_attention().has_positional_embeddings()
                           ? nullptr
                           : build_position_encoder(model, scope + "/position_encodings", _embeddings))
       , _with_encoder_attention(_layers.front()->has_cross_attention())
@@ -558,6 +567,8 @@ namespace ctranslate2 {
       size_t flash_fallback_layers = 0;
       for (size_t i = 0; i < _layers.size(); ++i) {
         const auto attention_scope = scope + "/layer_" + std::to_string(i) + "/self_attention";
+        if (!_layers[i]->get_self_attention())
+          continue;
         if (_sliding_window > 0
             && model.get_flag_with_default(attention_scope + "/absolute_window", false))
           throw std::invalid_argument(
@@ -586,6 +597,13 @@ namespace ctranslate2 {
         const DataType dtype = get_default_float_type(_compute_type);
         _outputs_scale = std::make_unique<StorageView>(outputs_scale->to(dtype));
       }
+    }
+
+    const AttentionLayer& TransformerDecoder::first_self_attention() const {
+      for (const auto& layer : _layers)
+        if (const auto* attention = layer->get_self_attention())
+          return *attention;
+      throw std::invalid_argument("Decoder has no self-attention layer");
     }
 
     DecoderState TransformerDecoder::initial_state(bool iterative_decoding) const {
@@ -715,7 +733,9 @@ namespace ctranslate2 {
       } else
         max_time = layer_in.dim(1);
 
-      const bool allow_padding_removal = Padder::allow_padding_removal(_device, _compute_type);
+      // Recurrent layers must not see packed (padding-free) sequences.
+      const bool allow_padding_removal = !_has_linear_attention
+        && Padder::allow_padding_removal(_device, _compute_type);
 
       std::unique_ptr<const Padder> input_padder;
       std::unique_ptr<const StorageView> input_lengths;
@@ -726,7 +746,7 @@ namespace ctranslate2 {
         lengths = input_lengths.get();
       }
 
-      bool multi_query = _layers.front()->get_self_attention().multi_query();
+      bool multi_query = first_self_attention().multi_query();
 
       if (lengths) {
         if (allow_padding_removal) {
