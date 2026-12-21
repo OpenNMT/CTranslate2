@@ -265,6 +265,101 @@ def test_unsupported_layer_type_is_rejected():
         Qwen3_5Loader().get_model_spec(model)
 
 
+_QUANTIZATIONS = (
+    "float32",
+    "float16",
+    "bfloat16",
+    "int8",
+    "int8_float32",
+    "int8_float16",
+    "int8_bfloat16",
+    "int16",
+)
+_COMPUTE_TYPES = (
+    "float32",
+    "float16",
+    "bfloat16",
+    "int8",
+    "int8_float32",
+    "int8_float16",
+)
+_COMPUTE_TYPES += ("int8_bfloat16", "int16")
+
+
+def _devices():
+    devices = ["cpu"]
+    if ctranslate2.get_cuda_device_count() > 0:
+        devices.append("cuda")
+    return devices
+
+
+# Minimum correlation with the Transformers fp32 logits, by the lowest precision involved.
+_MIN_CORRELATION = {
+    "float32": 0.99999,
+    "float16": 0.99,
+    "bfloat16": 0.98,
+    "int16": 0.999,
+}
+_MIN_CORRELATION.update({"int8": 0.97})
+
+
+def _precision(quantization, compute_type):
+    names = [quantization, compute_type]
+    for level in ("int8", "bfloat16", "float16", "int16"):
+        if any(name.startswith(level) or name.endswith(level) for name in names):
+            return level
+    return "float32"
+
+
+def _supported_cells():
+    cells = []
+    for device in _devices():
+        supported = ctranslate2.get_supported_compute_types(device)
+        for quantization in _QUANTIZATIONS:
+            for compute_type in sorted(supported):
+                cells.append((device, quantization, compute_type))
+    return cells
+
+
+@pytest.mark.parametrize(
+    "device,quantization,compute_type",
+    _supported_cells(),
+    ids=lambda value: str(value),
+)
+def test_dtype_matrix(tmp_path, device, quantization, compute_type):
+    """Every stored type x every compute type this machine supports, against Transformers."""
+    model, path = _build(tmp_path, quantization=quantization)
+    generator = ctranslate2.Generator(
+        str(path), device=device, compute_type=compute_type, intra_threads=2
+    )
+    ids = _prompt(24)
+    actual = np.asarray(generator.forward_batch([[TOKENS[i] for i in ids]]))[0].astype(
+        "float32"
+    )
+    expected = _hf_logits(model, ids)
+    assert np.isfinite(actual).all()
+    correlation = np.corrcoef(actual.ravel(), expected.ravel())[0, 1]
+    assert correlation > _MIN_CORRELATION[_precision(quantization, compute_type)]
+    result = generator.generate_batch(
+        [[TOKENS[i] for i in ids[:5]]],
+        max_length=8,
+        min_length=8,
+        sampling_topk=1,
+        include_prompt_in_result=False,
+    )
+    assert len(result[0].sequences_ids[0]) == 8
+
+
+@pytest.mark.parametrize("device", _devices())
+def test_unsupported_compute_types_fail_cleanly(tmp_path, device):
+    """Types this machine cannot run must raise ValueError, never crash or silently change."""
+    _, path = _build(tmp_path)
+    supported = ctranslate2.get_supported_compute_types(device)
+    for compute_type in set(_COMPUTE_TYPES) - supported:
+        with pytest.raises(ValueError):
+            ctranslate2.Generator(str(path), device=device, compute_type=compute_type)
+
+
 @pytest.mark.skipif(
     not os.environ.get("CT2_QWEN38_DENSE"),
     reason="set CT2_QWEN38_DENSE to a Qwen3.5/3.8 dense checkpoint",
