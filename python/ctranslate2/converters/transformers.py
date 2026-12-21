@@ -3542,7 +3542,9 @@ class Qwen3_5Loader(Qwen3Loader):
     def get_model_spec(self, model):
         config = getattr(model.config, "text_config", model.config)
         if getattr(model.config, "quantization_config", None):
-            raise NotImplementedError("Pre-quantized Qwen3.5 checkpoints are not supported")
+            raise NotImplementedError(
+                "Pre-quantized Qwen3.5 checkpoints are not supported"
+            )
 
         rope = config.rope_parameters
         if rope.get("rope_type", "default") != "default":
@@ -3562,21 +3564,27 @@ class Qwen3_5Loader(Qwen3Loader):
             head_dim=head_dim,
             qk_norm=True,
         )
-        self.set_decoder(spec.decoder, getattr(model.model, "language_model", model.model), config)
+        self.set_decoder(
+            spec.decoder, getattr(model.model, "language_model", model.model), config
+        )
         self.set_linear(spec.decoder.projection, model.lm_head)
         return spec
 
     def get_vocabulary(self, model, tokenizer):
         tokens = ModelLoader.get_vocabulary(self, model, tokenizer)
         config = getattr(model.config, "text_config", model.config)
-        tokens.extend("<extra_id_%d>" % i for i in range(config.vocab_size - len(tokens)))
+        tokens.extend(
+            "<extra_id_%d>" % i for i in range(config.vocab_size - len(tokens))
+        )
         return tokens
 
     def set_config(self, config, model, tokenizer):
         config.bos_token = tokenizer.bos_token or tokenizer.pad_token
         config.eos_token = tokenizer.eos_token
         config.unk_token = tokenizer.unk_token or ""
-        config.layer_norm_epsilon = getattr(model.config, "text_config", model.config).rms_norm_eps
+        config.layer_norm_epsilon = getattr(
+            model.config, "text_config", model.config
+        ).rms_norm_eps
 
     def set_layer_norm(self, spec, layer_norm):
         # Qwen3.5 RMSNorm scales by (1 + weight).
@@ -3588,14 +3596,20 @@ class Qwen3_5Loader(Qwen3Loader):
         self.set_layer_norm(spec.layer_norm, module.norm)
 
         def linear(weight):
-            return types.SimpleNamespace(weight=weight, bias=None, has_bias=lambda: False)
+            return types.SimpleNamespace(
+                weight=weight, bias=None, has_bias=lambda: False
+            )
 
         def fuse(spec_linear, weights):
             utils.fuse_linear(spec_linear, [linear(w) for w in weights])
 
         head_dim = config.head_dim
-        for layer_spec, layer, kind in zip(spec.layer, module.layers, config.layer_types):
-            self.set_layer_norm(layer_spec.ffn.layer_norm, layer.post_attention_layernorm)
+        for layer_spec, layer, kind in zip(
+            spec.layer, module.layers, config.layer_types
+        ):
+            self.set_layer_norm(
+                layer_spec.ffn.layer_norm, layer.post_attention_layernorm
+            )
             self.set_linear(layer_spec.ffn.linear_0, layer.mlp.gate_proj)
             self.set_linear(layer_spec.ffn.linear_0_noact, layer.mlp.up_proj)
             self.set_linear(layer_spec.ffn.linear_1, layer.mlp.down_proj)
