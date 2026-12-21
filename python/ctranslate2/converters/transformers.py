@@ -3549,6 +3549,10 @@ class Qwen3_5Loader(Qwen3Loader):
             raise NotImplementedError(
                 "Qwen3.5/3.8 checkpoints with attention_bias=True are not supported"
             )
+        if config.num_key_value_heads >= config.num_attention_heads:
+            raise NotImplementedError(
+                "Qwen3.5/3.8 gated attention requires grouped-query attention"
+            )
 
         rope = config.rope_parameters
         if rope.get("rope_type", "default") != "default":
