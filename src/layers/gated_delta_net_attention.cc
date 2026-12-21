@@ -90,7 +90,8 @@ namespace ctranslate2 {
       k.reshape(q.shape());
       v.reshape({batch, steps, _value_heads, _value_dim});
       // l2norm(x) == RMSNorm(x, gamma=1/sqrt(d), eps/d); the op applies the 1/sqrt(d) query scale.
-      const ops::RMSNorm l2norm(_epsilon / _key_dim);
+      constexpr float l2_norm_epsilon = 1e-6f;
+      const ops::RMSNorm l2norm(l2_norm_epsilon / _key_dim);
       l2norm(_l2_gamma, q, q);
       l2norm(_l2_gamma, k, k);
 
