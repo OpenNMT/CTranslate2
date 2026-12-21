@@ -3545,6 +3545,10 @@ class Qwen3_5Loader(Qwen3Loader):
             raise NotImplementedError(
                 "Pre-quantized Qwen3.5 checkpoints are not supported"
             )
+        if config.attention_bias:
+            raise NotImplementedError(
+                "Qwen3.5/3.8 checkpoints with attention_bias=True are not supported"
+            )
 
         rope = config.rope_parameters
         if rope.get("rope_type", "default") != "default":
