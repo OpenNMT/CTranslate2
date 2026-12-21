@@ -653,6 +653,10 @@ namespace ctranslate2 {
       bool multi_query_attention = false;
       if (tensor_parallel)
       {
+        // The tensor-parallel splitter only handles [Q | K | V] projections.
+        if (model->config.contains("output_gate") && model->config.at("output_gate").get<bool>())
+          throw std::invalid_argument(
+            "Tensor parallelism is not supported for gated self-attention");
 
         if (model->config.contains("multi_query_attention"))
           multi_query_attention = model->config["multi_query_attention"];

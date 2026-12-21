@@ -155,7 +155,7 @@ set(SOURCES
   src/layers/drama/fish_dac_transformer.cc
   src/layers/drama/fish_dac_upsample.cc
   src/layers/decoder.cc
-  src/layers/linear_attention.cc
+  src/layers/gated_delta_net_attention.cc
   src/layers/transformer.cc
   src/layers/wav2vec2.cc
   src/layers/wav2vec2bert.cc

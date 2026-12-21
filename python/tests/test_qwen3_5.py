@@ -1,6 +1,7 @@
 """Qwen3.5/3.8 dense (gated DeltaNet + gated attention) against Transformers on a tiny model."""
 
 import copy
+import json
 import os
 
 import numpy as np
@@ -100,6 +101,12 @@ def _hf_greedy(model, ids, steps):
 def _prompt(n, offset=0):
     rng = np.random.RandomState(100 + n + offset)
     return [2] + [int(i) for i in rng.randint(4, VOCAB, size=n - 1)]
+
+
+def test_output_gate_config(tmp_path):
+    _build(tmp_path)
+    with (tmp_path / "config.json").open() as config:
+        assert json.load(config)["output_gate"] is True
 
 
 def test_spec_layout():

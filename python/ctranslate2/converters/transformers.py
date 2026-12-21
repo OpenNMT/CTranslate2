@@ -3617,7 +3617,7 @@ class Qwen3_5Loader(Qwen3Loader):
             if kind == "linear_attention":
                 module_ = layer.linear_attn
                 delattr(layer_spec, "self_attention")
-                attn = attention_spec.LinearAttentionSpec(
+                attn = attention_spec.GatedDeltaNetAttentionSpec(
                     config.linear_num_key_heads,
                     config.linear_num_value_heads,
                     config.linear_key_head_dim,

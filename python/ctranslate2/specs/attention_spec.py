@@ -118,7 +118,7 @@ class MultiHeadAttentionSpec(model_spec.LayerSpec):
             self.memory_kv = common_spec.LinearSpec()
 
 
-class LinearAttentionSpec(model_spec.LayerSpec):
+class GatedDeltaNetAttentionSpec(model_spec.LayerSpec):
     """Gated DeltaNet token mixer (Qwen3.5 linear attention).
 
     ``in_proj`` fuses the projections in the order [qkv | z | b | a] and ``conv_kernel`` has

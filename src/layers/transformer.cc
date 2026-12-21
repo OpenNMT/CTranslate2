@@ -183,7 +183,7 @@ namespace ctranslate2 {
                         pre_norm,
                         /*is_decoder=*/true,
                         alibi)))
-      , _linear_attention(build_optional_layer<LinearAttention>(model, scope + "/linear_attention"))
+      , _linear_attention(build_optional_layer<GatedDeltaNetAttention>(model, scope + "/linear_attention"))
       , _shared_layer_norm(build_optional_layer<LayerNorm>(model, scope + "/shared_layer_norm"))
       , _input_layer_norm(build_optional_layer<LayerNorm>(model, scope + "/input_layer_norm"))
       , _post_attention_layer_norm(build_optional_layer<LayerNorm>(

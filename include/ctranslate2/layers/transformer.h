@@ -2,7 +2,7 @@
 
 #include "ctranslate2/layers/attention.h"
 #include "ctranslate2/layers/flash_attention.h"
-#include "ctranslate2/layers/linear_attention.h"
+#include "ctranslate2/layers/gated_delta_net_attention.h"
 #include "ctranslate2/layers/common.h"
 #include "ctranslate2/layers/decoder.h"
 #include "ctranslate2/layers/encoder.h"
@@ -131,7 +131,7 @@ namespace ctranslate2 {
 
     private:
       const std::unique_ptr<AttentionLayer> _self_attention;
-      const std::unique_ptr<const LinearAttention> _linear_attention;
+      const std::unique_ptr<const GatedDeltaNetAttention> _linear_attention;
       const std::unique_ptr<const LayerNorm> _shared_layer_norm;
       const std::unique_ptr<const LayerNorm> _input_layer_norm;
       const std::unique_ptr<const LayerNorm> _post_attention_layer_norm;

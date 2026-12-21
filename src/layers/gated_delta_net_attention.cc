@@ -1,4 +1,4 @@
-#include "ctranslate2/layers/linear_attention.h"
+#include "ctranslate2/layers/gated_delta_net_attention.h"
 
 #include <cmath>
 
@@ -22,7 +22,7 @@ namespace ctranslate2 {
       return it == model.config.end() || it->is_null() ? 1e-6f : it->get<float>();
     }
 
-    LinearAttention::LinearAttention(const models::Model& model, const std::string& scope)
+    GatedDeltaNetAttention::GatedDeltaNetAttention(const models::Model& model, const std::string& scope)
       : _layer_norm(model, scope + "/layer_norm")
       , _in_proj(model, scope + "/in_proj")
       , _out_proj(model, scope + "/out_proj", nullptr, true)
@@ -45,11 +45,11 @@ namespace ctranslate2 {
         throw std::invalid_argument("Inconsistent linear attention dimensions in " + scope);
     }
 
-    void LinearAttention::operator()(const StorageView& input,
+    void GatedDeltaNetAttention::operator()(const StorageView& input,
                                      StorageView* conv_history,
                                      StorageView* state,
                                      StorageView& output) const {
-      PROFILE("LinearAttention");
+      PROFILE("GatedDeltaNetAttention");
       const Device device = input.device();
       const dim_t batch = input.dim(0);
       const dim_t steps = input.dim(1);
