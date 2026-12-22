@@ -565,7 +565,7 @@ namespace ctranslate2 {
       , _shared_position_bias(has_shared_position_bias(model, scope, _layers.size())) {
 
       // Finish initializing linear attention constants before inference on a worker stream.
-      if (_has_linear_attention && model.device() == Device::MPS)
+      if (_has_linear_attention && model.device() != Device::CPU)
         synchronize_stream(model.device());
 
       size_t flash_fallback_layers = 0;
