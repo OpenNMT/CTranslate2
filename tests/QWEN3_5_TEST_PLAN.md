@@ -228,6 +228,44 @@ Recommended order: 0.8B (CI) → 2B (nightly) → 4B, 9B (per release) → 27B (
 
 ## 5. Execution
 
+### Required English-to-Catalan evaluation on every test plan run
+
+Run both Qwen3.5 checkpoints end to end and report corpus BLEU for each alongside
+the fixed Transformers reference below. Use the branch's Python bindings and native
+library. Install SacreBLEU 2.6.0 and use `flores200.eng` and `flores200.cat` from
+[ct2-eval/release](https://github.com/jordimas/ct2-eval/tree/e8d2cdc4faf898587faa24408a608025553a4525/release).
+
+```sh
+python tests/qwen3_5_flores.py ../ct2-eval/release --device cpu --output /tmp/qwen-flores
+```
+
+The runner converts both checkpoints to FP32, translates the first 400 aligned
+FLORES-200 devtest sentences, restores source order and saves one JSON array per
+model. It checks the source, reference and prompt token hashes. Each user message
+uses the following two lines with the original English sentence in place of `{text}`.
+
+```text
+Translate the following English text to Catalan. Return only the translation.
+{text}
+```
+
+Use the pinned tokenizer's chat template with thinking disabled, greedy decoding,
+length-sorted batches of 8 and a limit of 128 new tokens. Strip surrounding whitespace
+and score against the Catalan references with mixed case, 13a tokenization and
+exponential smoothing. The reference was generated once with Transformers 5.22.2
+and PyTorch 2.15.0 on Apple M4 Pro. Routine runs reuse these scores. Only use
+`--hf-reference --device mps` to deliberately regenerate the reference.
+
+| Model | Fixed HF MPS FP32 BLEU | CT2 CPU FP32 BLEU (`2bfdbb7b`) | Exact translation matches |
+|---|---:|---:|---:|
+| Qwen3.5-0.8B | 19.3081 | 19.3081 | 400/400 |
+| Qwen3.5-2B | 29.5259 | 29.5259 | 400/400 |
+
+These 2026-12-22 results measure translation quality across devices. CT2 ran
+on the Apple M4 Pro CPU with Accelerate and Ruy. CT2 MPS remains unverified.
+
+### Other checks by tier
+
 | Tier | When | What | Budget |
 |---|---|---|---|
 | CI (every PR) | wheel tests on x86/ARM/Windows | 2.1 (tiny model) incl. D1/D2 dtype matrix (per platform) and new K1–K9, L1–L5, V1–V4; C++ tests | < 2 min added |
