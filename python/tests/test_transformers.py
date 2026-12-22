@@ -265,6 +265,9 @@ def test_transformers_generation(
     max_length,
     expected_tokens,
 ):
+    if model.startswith("Qwen/Qwen3.5"):
+        pytest.importorskip("transformers", minversion="5.22")
+
     converter = ctranslate2.converters.TransformersConverter(model)
     output_dir = str(tmp_dir.join("ctranslate2_model"))
     output_dir = converter.convert(output_dir)

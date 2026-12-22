@@ -7,7 +7,7 @@ import os
 import numpy as np
 import pytest
 
-transformers = pytest.importorskip("transformers", minversion="5.0")
+transformers = pytest.importorskip("transformers", minversion="5.22")
 torch = pytest.importorskip("torch")
 
 if not hasattr(transformers, "Qwen3_5TextConfig"):
