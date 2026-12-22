@@ -3535,8 +3535,13 @@ class Qwen3_5Loader(Qwen3Loader):
 
     def get_model_class(self, config, default_class):
         if config.__class__.__name__ == "Qwen3_5Config":
-            return transformers.Qwen3_5ForConditionalGeneration
-        return default_class
+            default_class = transformers.Qwen3_5ForConditionalGeneration
+
+        # Preserve the checkpoint's FP32 DeltaNet weights during BF16/FP16 loading.
+        class Qwen3_5Model(default_class):
+            _keep_in_fp32_modules_strict = {"linear_attn.norm", "linear_attn.A_log"}
+
+        return Qwen3_5Model
 
     def get_model_spec(self, model):
         config = getattr(model.config, "text_config", model.config)

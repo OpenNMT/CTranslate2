@@ -130,6 +130,20 @@ def _assert_logits_close(actual, expected):
     np.testing.assert_allclose(actual, expected, atol=2e-4, rtol=2e-4)
 
 
+@pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float16])
+def test_load_preserves_fp32_delta_weights(tmp_path, dtype):
+    model = transformers.Qwen3_5ForCausalLM(_config())
+    _randomize(model, 11)
+    model.save_pretrained(tmp_path)
+    cls = Qwen3_5Loader().get_model_class(model.config, type(model))
+    loaded = cls.from_pretrained(tmp_path, dtype=dtype)
+    original = model.model.layers[0].linear_attn
+    actual = loaded.model.layers[0].linear_attn
+    assert actual.in_proj_qkv.weight.dtype == dtype
+    torch.testing.assert_close(actual.norm.weight, original.norm.weight, rtol=0, atol=0)
+    torch.testing.assert_close(actual.A_log, original.A_log, rtol=0, atol=0)
+
+
 def test_output_gate_config(tmp_path):
     _build(tmp_path)
     with (tmp_path / "config.json").open() as config:
