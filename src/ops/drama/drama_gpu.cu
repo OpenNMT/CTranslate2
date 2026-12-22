@@ -1,4 +1,5 @@
 #include "ops/drama/drama_gpu.h"
+#include "ctranslate2/ops/gated_delta_net.h"
 #include "cuda/helpers.h"
 
 namespace ctranslate2 {
@@ -87,96 +88,6 @@ namespace ctranslate2 {
           values[d] *= inverse;
       }
 
-      __device__ float sigmoid(float x) {
-        if (x >= 0)
-          return 1.f / (1.f + expf(-x));
-        const float e = expf(x);
-        return e / (1.f + e);
-      }
-
-      __global__ void delta(const float* mixed, const float* a, const float* b, const float* a_log,
-                            const float* dt_bias, float* state, float* out, dim_t steps,
-                            dim_t key_heads, dim_t heads, dim_t kd, dim_t vd) {
-        const dim_t h = blockIdx.x, j = threadIdx.x;
-        if (j >= vd)
-          return;
-        const dim_t kw = key_heads * kd, vw = heads * vd, channels = 2 * kw + vw;
-        float* memory = state + h * kd * vd + j;
-        const float scale = 1.f / sqrtf(float(kd));
-        for (dim_t t = 0; t < steps; ++t) {
-          const dim_t row = t * heads + h;
-          const float av = a[row] + dt_bias[h];
-          const float decay = expf(-expf(a_log[h]) * (fmaxf(av, 0.f) + log1pf(expf(-fabsf(av)))));
-          const float beta = sigmoid(b[row]);
-          const auto* q = mixed + t * channels + (h / (heads / key_heads)) * kd;
-          const auto* k = q + kw;
-          const auto* v = mixed + t * channels + 2 * kw + h * vd;
-          float prediction = 0.f;
-          for (dim_t i = 0; i < kd; ++i) {
-            memory[i * vd] *= decay;
-            prediction += k[i] * memory[i * vd];
-          }
-          const float residual = beta * (v[j] - prediction);
-          float value = 0.f;
-          for (dim_t i = 0; i < kd; ++i) {
-            memory[i * vd] += k[i] * residual;
-            value += q[i] * scale * memory[i * vd];
-          }
-          out[row * vd + j] = value;
-        }
-      }
-
-      template <int KeyDim>
-      __global__ void delta_cached(const float* mixed, const float* a, const float* b,
-                                   const float* a_log, const float* dt_bias, float* state,
-                                   float* out, dim_t steps, dim_t key_heads, dim_t heads, dim_t kd,
-                                   dim_t vd) {
-        const dim_t h = blockIdx.x, j = threadIdx.x;
-        if (j >= vd)
-          return;
-        const dim_t kw = key_heads * kd, vw = heads * vd, channels = 2 * kw + vw;
-        float* destination = state + h * kd * vd + j;
-        float memory[KeyDim];
-#pragma unroll
-        for (int i = 0; i < KeyDim; ++i)
-          memory[i] = destination[i * vd];
-        const float scale = 1.f / sqrtf(float(kd));
-        for (dim_t t = 0; t < steps; ++t) {
-          const dim_t row = t * heads + h;
-          const float av = a[row] + dt_bias[h];
-          const float decay = expf(-expf(a_log[h]) * (fmaxf(av, 0.f) + log1pf(expf(-fabsf(av)))));
-          const float beta = sigmoid(b[row]);
-          const auto* q = mixed + t * channels + (h / (heads / key_heads)) * kd;
-          const auto* k = q + kw;
-          const auto* v = mixed + t * channels + 2 * kw + h * vd;
-          float prediction = 0.f;
-
-#pragma unroll
-          for (int i = 0; i < KeyDim; ++i) {
-            memory[i] *= decay;
-            prediction += k[i] * memory[i];
-          }
-          const float residual = beta * (v[j] - prediction);
-          float value = 0.f;
-
-#pragma unroll
-          for (int i = 0; i < KeyDim; ++i) {
-            memory[i] += k[i] * residual;
-            value += q[i] * scale * memory[i];
-          }
-          out[row * vd + j] = value;
-        }
-#pragma unroll
-        for (int i = 0; i < KeyDim; ++i)
-          destination[i * vd] = memory[i];
-      }
-
-      __global__ void swigate(float* core, const float* z, dim_t n) {
-        const dim_t i = blockIdx.x * blockDim.x + threadIdx.x;
-        if (i < n)
-          core[i] *= z[i] * sigmoid(z[i]);
-      }
-
       __global__ void extract(const float* query, float* out, dim_t n, dim_t depth) {
         const dim_t i = blockIdx.x * blockDim.x + threadIdx.x;
         if (i < n)
@@ -263,34 +174,17 @@ namespace ctranslate2 {
     }
 
     void drama_delta_gpu(StorageView& mixed, const StorageView& a, const StorageView& b,
-                         const StorageView& a_log, const StorageView& dt_bias, StorageView& state,
-                         dim_t kh, dim_t heads, dim_t kd, dim_t vd, StorageView& core) {
-      const dim_t steps = mixed.dim(0);
+                         StorageView& state, dim_t kh, StorageView& core) {
+      const dim_t steps = mixed.dim(0), channels = mixed.dim(1);
+      const dim_t heads = state.dim(1), kd = state.dim(2), vd = state.dim(3);
       core.resize({steps, heads, vd});
       normalize_qk<<<(steps * kh * 2 + 127) / 128, 128, 0, cuda::get_cuda_stream()>>>(
-          mixed.data<float>(), steps, kh, kd, mixed.dim(1));
-      if (kd == 128)
-        delta_cached<128><<<heads, vd, 0, cuda::get_cuda_stream()>>>(
-            mixed.data<float>(), a.data<float>(), b.data<float>(), a_log.data<float>(),
-            dt_bias.data<float>(), state.data<float>(), core.data<float>(), steps, kh, heads, kd,
-            vd);
-      else if (kd == 64)
-        delta_cached<64><<<heads, vd, 0, cuda::get_cuda_stream()>>>(
-            mixed.data<float>(), a.data<float>(), b.data<float>(), a_log.data<float>(),
-            dt_bias.data<float>(), state.data<float>(), core.data<float>(), steps, kh, heads, kd,
-            vd);
-      else
-        delta<<<heads, vd, 0, cuda::get_cuda_stream()>>>(
-            mixed.data<float>(), a.data<float>(), b.data<float>(), a_log.data<float>(),
-            dt_bias.data<float>(), state.data<float>(), core.data<float>(), steps, kh, heads, kd,
-            vd);
+          mixed.data<float>(), steps, kh, kd, channels);
       CUDA_CHECK(cudaGetLastError());
-    }
-
-    void drama_swigate_gpu(StorageView& core, const StorageView& z) {
-      swigate<<<(core.size() + 255) / 256, 256, 0, cuda::get_cuda_stream()>>>(
-          core.data<float>(), z.data<float>(), core.size());
-      CUDA_CHECK(cudaGetLastError());
+      const auto* q = mixed.data<float>();
+      const auto* k = q + kh * kd;
+      gated_delta_gpu(q, k, k + kh * kd, a.data<float>(), b.data<float>(), state, core, steps, kh,
+                      channels, channels);
     }
 
     void drama_extract_queries_gpu(const StorageView& query, dim_t heads, dim_t depth,
