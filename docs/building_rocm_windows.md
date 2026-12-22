@@ -110,22 +110,22 @@ oneapi_extracted\bootstrapper.exe -s --action install ^
     -p=NEED_VS2019_INTEGRATION=0
 ```
 
-**Build oneDNN 3.13.5 from source:**
+**Build oneDNN 3.5.3 from source:**
 
 ```bat
-curl -L -O https://github.com/uxlfoundation/oneDNN/archive/refs/tags/v3.13.5.tar.gz
+curl -L -O https://github.com/uxlfoundation/oneDNN/archive/refs/tags/v3.5.3.tar.gz
 ```
 
 ```python
 # Use Python to extract — tar.exe -C is unreliable on Windows
 import tarfile
-tarfile.open("v3.10.2.tar.gz", "r:gz").extractall(".")
+tarfile.open("v3.5.3.tar.gz", "r:gz").extractall(".")
 ```
 
 Run the following in a **VS Developer Command Prompt** (to make MSVC available):
 
 ```bat
-cd oneDNN-3.13.5
+cd oneDNN-3.5.3
 cmake -DCMAKE_BUILD_TYPE=Release ^
       -DONEDNN_LIBRARY_TYPE=STATIC ^
       -DONEDNN_BUILD_EXAMPLES=OFF ^
