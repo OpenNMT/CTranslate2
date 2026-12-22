@@ -3601,8 +3601,9 @@ class Qwen3_5Loader(Qwen3Loader):
         ).rms_norm_eps
 
     def set_layer_norm(self, spec, layer_norm):
-        # Qwen3.5 RMSNorm scales by (1 + weight).
-        spec.gamma = layer_norm.weight.float() + 1
+        # Apply the +1 in FP32 inside the RMSNorm kernel.
+        spec.gamma = layer_norm.weight
+        spec.layer_norm_use_residual = True
 
     def set_decoder(self, spec, module, config):
         spec.scale_embeddings = False

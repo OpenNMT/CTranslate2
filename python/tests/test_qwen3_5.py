@@ -159,6 +159,17 @@ def test_output_gate_config(tmp_path):
         assert json.load(config)["output_gate"] is True
 
 
+def test_zero_centered_rmsnorm():
+    model = transformers.Qwen3_5ForCausalLM(_config()).bfloat16()
+    # Adding 1 before BF16 conversion would round this adjustment away.
+    with torch.no_grad():
+        model.model.norm.weight.fill_(0.001)
+    decoder = Qwen3_5Loader().get_model_spec(model).decoder
+    assert decoder.layer_norm.layer_norm_use_residual is True
+    torch.testing.assert_close(decoder.layer_norm.gamma, model.model.norm.weight)
+    assert decoder.layer[0].linear_attention.norm.layer_norm_use_residual is not True
+
+
 def test_spec_layout():
     model = transformers.Qwen3_5ForCausalLM(_config()).eval()
     layers = Qwen3_5Loader().get_model_spec(model).decoder.layer
