@@ -7,7 +7,8 @@ converter `Qwen3_5Loader`, op `GatedDeltaGates`, attention output gate. Referenc
 Transformers `Qwen3_5ForCausalLM`, pinned to 5.15.0.
 
 Status legend: **done** = automated and passing, **todo** = specified here, not yet written,
-**blocked** = needs hardware or a checkpoint we do not have in CI.
+**blocked** = needs hardware or a checkpoint we do not have in CI,
+**re-run** = automated, but not yet run against the current code.
 
 ---
 
@@ -29,7 +30,7 @@ The feature is "done" when all of these hold.
 
 ## 2. Correctness
 
-### 2.1 Automated today (tiny random model, no download) — done
+### 2.1 Automated today (tiny random model, no download) — re-run
 
 `python/tests/test_qwen3_5.py`. Model: 4 layers (3 DeltaNet + 1 full), hidden 32, GQA 4/2, head_dim 16,
 partial RoPE 0.5, 2 key / 4 value heads, conv kernel 4. All weights, `A_log`, `dt_bias`, norms are
@@ -95,7 +96,7 @@ randomized so no path is trivial.
 | V1 | Every HF text weight is consumed exactly once; vision/MTP weights skipped explicitly; nothing silently dropped | test iterates `state_dict` keys vs spec variables |
 | V2 | `tie_word_embeddings` true and false | logits equal HF |
 | V3 | `Qwen3_5Config` (multimodal wrapper) and `Qwen3_5TextConfig` both convert | both load; the wrapper's language-model weights are used |
-| V4 | Unsupported: AWQ/pre-quantized, non-default RoPE, unknown `layer_types` | clear errors (partly done) |
+| V4 | Unsupported: AWQ/pre-quantized, non-default RoPE, unknown `layer_types` | clear errors (partly automated, re-run) |
 | V5 | Peak RSS while converting 0.8B and 2B | ≤ 2.5× the checkpoint size; (27B: ≤ 1.5×, blocked) |
 | V6 | Converted `model.bin` size per quantization | within 1 % of the expected parameter count × bytes |
 
@@ -123,8 +124,8 @@ Hugging Face fp32.
 
 | ID | Test | Pass criterion |
 |---|---|---|
-| D1 | `test_dtype_matrix[device, quantization, compute_type]` (**done**): tiny model, logits correlation vs HF + 8-token greedy generation per cell | finite; correlation above the floor for the lowest precision in the cell (fp32 0.99999, int16 0.999, fp16 0.99, bf16 0.98, int8 0.97) |
-| D2 | `test_unsupported_compute_types_fail_cleanly` (**done**): every compute type the device lacks | `ValueError`, never a crash or a silent type change |
+| D1 | `test_dtype_matrix[device, quantization, compute_type]` (**re-run**): tiny model, logits correlation vs HF + 8-token greedy generation per cell | finite; correlation above the floor for the lowest precision in the cell (fp32 0.99999, int16 0.999, fp16 0.99, bf16 0.98, int8 0.97) |
+| D2 | `test_unsupported_compute_types_fail_cleanly` (**re-run**): every compute type the device lacks | `ValueError`, never a crash or a silent type change |
 | D3 | Same matrix on the real 0.8B checkpoint (todo): N1/N3/N4 per cell | within the budgets in 2.5 |
 | D4 | Per-cell throughput and memory (todo, section 3): same grid, one row per cell | recorded in the result table, vs HF in the same dtype |
 | D5 | Report script (todo): prints the matrix as a table (device × stored × compute: pass/fail/unsupported, correlation, tok/s) so each machine's result can be attached to the PR | one file per machine |
