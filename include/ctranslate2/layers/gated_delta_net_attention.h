@@ -5,9 +5,7 @@
 namespace ctranslate2 {
   namespace layers {
 
-    // Qwen3.5-style gated DeltaNet token mixer: pre-norm, fused input projection, causal depthwise
-    // convolution, L2-normalized q/k, gated delta rule, gated RMSNorm and output projection with
-    // residual. The recurrent state and conv history are float32 and owned by the caller.
+    // Qwen3.5-style gated DeltaNet token mixer; the caller owns the float32 state and conv history.
     class GatedDeltaNetAttention : public Layer {
     public:
       GatedDeltaNetAttention(const models::Model& model, const std::string& scope);
