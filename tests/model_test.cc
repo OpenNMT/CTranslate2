@@ -5,6 +5,26 @@
 
 #include "test_utils.h"
 
+TEST(ModelTest, Int8ComputeTypeIgnoresVariableOrder) {
+  struct TestModel : models::Model {
+    TestModel(DataType a, DataType b) {
+      register_variable("linear/weight", StorageView({2, 2}, DataType::INT8));
+      register_variable("linear/bias", StorageView({2}, a));
+      register_variable("conv/bias", StorageView({2}, b));
+      set_compute_type(ComputeType::DEFAULT, Device::CPU, 0, false);
+    }
+    std::unique_ptr<Model> clone() const override { return nullptr; }
+  };
+
+  const auto fp32 = DataType::FLOAT32;
+  const auto fp16 = DataType::FLOAT16;
+  const auto bf16 = DataType::BFLOAT16;
+  EXPECT_EQ(TestModel(fp16, fp32).saved_compute_type(), ComputeType::INT8_FLOAT16);
+  EXPECT_EQ(TestModel(fp32, fp16).saved_compute_type(), ComputeType::INT8_FLOAT16);
+  EXPECT_EQ(TestModel(bf16, fp32).saved_compute_type(), ComputeType::INT8_BFLOAT16);
+  EXPECT_EQ(TestModel(fp16, bf16).saved_compute_type(), ComputeType::INT8_FLOAT32);
+}
+
 TEST(ModelTest, ContainsModel) {
   ASSERT_TRUE(models::contains_model(default_model_dir()));
 }

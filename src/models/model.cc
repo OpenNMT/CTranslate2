@@ -394,7 +394,8 @@ namespace ctranslate2 {
 
     ComputeType Model::infer_compute_type() const {
       DataType weight_type = DataType::FLOAT32;
-      DataType other_type = DataType::FLOAT32;
+      bool has_float16 = false;
+      bool has_bfloat16 = false;
 
       for (const auto& variable_pair : _variable_index) {
         const std::string& name = variable_pair.first;
@@ -406,10 +407,16 @@ namespace ctranslate2 {
           if (is_float_type(weight_type) || !is_float_type(variable.dtype()))
             weight_type = variable.dtype();
         } else if (is_convertible(variable, name)) {
-          other_type = variable.dtype();
+          has_float16 |= variable.dtype() == DataType::FLOAT16;
+          has_bfloat16 |= variable.dtype() == DataType::BFLOAT16;
         }
       }
 
+      // Some INT8 models keep individual parameters in FP32 (e.g. Wav2Vec2).
+      // Use the half type if unambiguous, otherwise fall back to FP32.
+      DataType other_type = DataType::FLOAT32;
+      if (has_float16 != has_bfloat16)
+        other_type = has_float16 ? DataType::FLOAT16 : DataType::BFLOAT16;
       return data_type_to_compute_type(weight_type, other_type);
     }
 
