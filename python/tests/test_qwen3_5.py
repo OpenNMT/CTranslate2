@@ -110,7 +110,8 @@ def _tokens(ids):
 
 def _forward(generator, ids):
     logits = generator.forward_batch([_tokens(ids)])
-    return np.asarray(logits)[0].astype("float32")
+    logits = logits.to_device(ctranslate2.Device.cpu).to(ctranslate2.DataType.float32)
+    return np.asarray(logits)[0]
 
 
 def _generate(generator, batch, length, **kwargs):
