@@ -6,7 +6,6 @@ import json
 import math
 import os
 import re
-import types
 
 from pathlib import Path
 from typing import List, Optional
@@ -3603,15 +3602,6 @@ class Qwen3_5Loader(Qwen3Loader):
         self.set_embeddings(spec.embeddings, module.embed_tokens)
         self.set_layer_norm(spec.layer_norm, module.norm)
 
-        def linear(weight):
-            return types.SimpleNamespace(
-                weight=weight, bias=None, has_bias=lambda: False
-            )
-
-        def fuse(spec_linear, weights):
-            utils.fuse_linear(spec_linear, [linear(w) for w in weights])
-
-        head_dim = config.head_dim
         for layer_spec, layer, kind in zip(
             spec.layer, module.layers, config.layer_types
         ):
@@ -3633,14 +3623,13 @@ class Qwen3_5Loader(Qwen3Loader):
                 )
                 layer_spec.linear_attention = attn
                 self.set_layer_norm(attn.layer_norm, layer.input_layernorm)
-                fuse(
-                    attn.in_proj,
+                attn.in_proj.weight = torch.cat(
                     [
                         module_.in_proj_qkv.weight,
                         module_.in_proj_z.weight,
                         module_.in_proj_b.weight,
                         module_.in_proj_a.weight,
-                    ],
+                    ]
                 )
                 attn.conv_kernel = module_.conv1d.weight.squeeze(1)
                 attn.a_log = module_.A_log.float()
@@ -3655,17 +3644,14 @@ class Qwen3_5Loader(Qwen3Loader):
                 self.set_layer_norm(attn.q_norm, module_.q_norm)
                 self.set_layer_norm(attn.k_norm, module_.k_norm)
                 # q_proj rows are [heads, (query | gate), head_dim].
-                q_gate = module_.q_proj.weight.reshape(
-                    config.num_attention_heads, 2, head_dim, -1
+                q_proj = module_.q_proj.weight
+                query, gate = (
+                    q_proj.reshape(config.num_attention_heads, 2, config.head_dim, -1)
+                    .transpose(0, 1)
+                    .reshape(2, -1, q_proj.shape[-1])
                 )
-                fuse(
-                    attn.linear[0],
-                    [
-                        q_gate[:, 0].reshape(-1, q_gate.shape[-1]),
-                        module_.k_proj.weight,
-                        module_.v_proj.weight,
-                        q_gate[:, 1].reshape(-1, q_gate.shape[-1]),
-                    ],
+                attn.linear[0].weight = torch.cat(
+                    [query, module_.k_proj.weight, module_.v_proj.weight, gate]
                 )
                 attn.output_gate = True
                 self.set_linear(attn.linear[1], module_.o_proj)
