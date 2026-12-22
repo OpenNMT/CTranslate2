@@ -46,7 +46,7 @@ randomized so no path is trivial.
 | Beam | `test_beam_search_keeps_state_per_beam` | each hypothesis score equals its rescored log-prob (2e-3) |
 | Prefix cache | `test_static_prompt_cache_matches` | cold and warm runs equal the plain run |
 | Layout | `test_hybrid_decoder_without_attention_first_layer` | full-attention layer first |
-| Quantization | `test_int8_conversion_tracks_float` | finite, logit correlation > 0.97 |
+| Quantization | `test_dtype_matrix` (int8 cells) | finite, logit correlation > 0.97 |
 | Real model | `test_transformers.py::test_transformers_generation[Qwen/Qwen3.5-0.8B]` | 50-token greedy text equals the recorded text (= HF `generate`) |
 | C++ op | `OpTest.GatedDeltaGates*` | matches double-precision softplus/sigmoid incl. ±1e4; bad shapes/dtypes rejected |
 | Regression | `test_spec.py`, Gemma 4 / T5Gemma conversion, `ctranslate2_test` | unchanged |
