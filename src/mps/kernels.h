@@ -5,7 +5,20 @@
 #include "ctranslate2/types.h"
 
 namespace ctranslate2 {
+  class StorageView;
+
   namespace mps {
+
+    void causal_depthwise_conv1d(const StorageView& input, const StorageView& weight,
+                                 const StorageView* bias, StorageView& history,
+                                 StorageView& output, bool apply_silu);
+
+    void gated_delta_gates(StorageView& a, StorageView& b, const StorageView& neg_exp_a_log,
+                           const StorageView& dt_bias);
+
+    void gated_delta_net(const StorageView& query, const StorageView& key,
+                         const StorageView& value, const StorageView& log_decay,
+                         const StorageView& beta, StorageView& state, StorageView& output);
 
     enum class UnaryOp {
       EXP,
@@ -267,6 +280,9 @@ namespace ctranslate2 {
                 void* b,
                 dim_t b_block_size,
                 dim_t outer_size);
+
+    void split4(const StorageView& input, StorageView& a, StorageView& b,
+                StorageView& c, StorageView& d, dim_t outer_size);
 
     void split3(DataType dtype,
                 const void* input,

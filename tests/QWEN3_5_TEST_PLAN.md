@@ -30,7 +30,7 @@ The feature is "done" when all of these hold.
 
 ## 2. Correctness
 
-### 2.1 Automated today (tiny random model, no download) — done, see section 7
+### 2.1 Automated today (tiny random model, no download) — done, see section 8
 
 `python/tests/test_qwen3_5.py`. Model: 4 layers (3 DeltaNet + 1 full), hidden 32, GQA 4/2, head_dim 16,
 partial RoPE 0.5, 2 key / 4 value heads, conv kernel 4. All weights, `A_log`, `dt_bias`, norms are
@@ -49,7 +49,7 @@ randomized so no path is trivial.
 | Layout | `test_hybrid_decoder_without_attention_first_layer` | full-attention layer first |
 | Quantization | `test_dtype_matrix` (int8 cells) | finite, logit correlation > 0.97 |
 | Real model | `test_transformers.py::test_transformers_generation[Qwen/Qwen3.5-0.8B]` | 50-token greedy text equals the recorded text (= HF `generate`) |
-| C++ op | `OpTest.GatedDeltaGates*` | matches double-precision softplus/sigmoid incl. ±1e4; bad shapes/dtypes rejected |
+| C++ op | `*GatedDeltaGates*` | matches double-precision softplus/sigmoid incl. ±1e4; bad shapes/dtypes rejected |
 | Regression | `test_spec.py`, Gemma 4 / T5Gemma conversion, `ctranslate2_test` | unchanged |
 
 ### 2.2 Gaps to close — todo
@@ -107,7 +107,8 @@ randomized so no path is trivial.
 | P1 | CPU backends: OpenBLAS, MKL, oneDNN, ARM (Ruy/OpenBLAS) | K1–K9, N1 pass on each (CI already builds them; add `test_qwen3_5.py` to the wheel tests — done) |
 | P2 | ASan and TSan builds run `ctranslate2_test` | clean |
 | P3 | **CUDA** (blocked: no GPU here): the whole of 2.1–2.2 with `device="cuda"`; `GatedDeltaGates` vs CPU on 1e6 random values; fp16/bf16 weights with FP32 state; 4096-token decode | CPU/GPU logits ≤ 1e-3; no illegal memory access (`compute-sanitizer`) |
-| P4 | HIP/ROCm and Metal | blocked; Metal/HIP fall back to unsupported ops: confirm a clean error, not a crash |
+| P4 | Metal (`-DWITH_MPS=ON`) | Run MPS operator parity, tiny logits, generation, cache and dtype tests. Run both FLORES models with `--device mps` and compare with the fixed HF scores. |
+| P5 | HIP/ROCm | Run GPU tests on a ROCm host and check unsupported operations fail cleanly. |
 
 ### 2.4 Dtype matrix per machine and device
 
@@ -256,13 +257,15 @@ exponential smoothing. The reference was generated once with Transformers 5.22.2
 and PyTorch 2.15.0 on Apple M4 Pro. Routine runs reuse these scores. Only use
 `--hf-reference --device mps` to deliberately regenerate the reference.
 
-| Model | Fixed HF MPS FP32 BLEU | CT2 CPU FP32 BLEU (`2bfdbb7b`) | Exact translation matches |
-|---|---:|---:|---:|
-| Qwen3.5-0.8B | 19.3081 | 19.3081 | 400/400 |
-| Qwen3.5-2B | 29.5259 | 29.5259 | 400/400 |
+| Model | Fixed HF MPS FP32 BLEU | CT2 CPU FP32 BLEU (`2bfdbb7b`) | CT2 MPS FP32 BLEU | Exact matches to HF per device |
+|---|---:|---:|---:|---:|
+| Qwen3.5-0.8B | 19.3081 | 19.3081 | 19.3081 | 400/400 |
+| Qwen3.5-2B | 29.5259 | 29.5259 | 29.5259 | 400/400 |
 
-These 2026-12-22 results measure translation quality across devices. CT2 ran
-on the Apple M4 Pro CPU with Accelerate and Ruy. CT2 MPS remains unverified.
+On 2026-12-22, both CT2 backends matched all saved HF translations on an Apple
+M4 Pro. The CPU build used Accelerate and Ruy. On Qwen3.5-0.8B, MPS FP32 logits
+also matched HF CPU FP32 within 6.01e-5 at 32 tokens and 7.35e-5 at 512 tokens,
+with identical top tokens at every position.
 
 ### Other checks by tier
 
@@ -291,7 +294,25 @@ on the Apple M4 Pro CPU with Accelerate and Ruy. CT2 MPS remains unverified.
 
 ---
 
-## 7. Latest results (2026-12-22, commit 8d91b830)
+## 7. Metal results (2026-12-22, Apple M4 Pro)
+
+Qwen3.5-0.8B FP32, batch 1, greedy, four CPU threads, three warm-ups and ten
+measurements. Prompt IDs are the first 128 or 512 tokens of “The quick brown fox
+jumps over the lazy dog. ” repeated 100 times. Each cell gives median / p95 in ms.
+Decode time per token is the difference between generating 17 tokens and one
+token divided by 16, with a 128-token prompt. Tokenization and loading are excluded.
+
+| MPS implementation | First token, 128 | First token, 512 | Decode per token |
+|---|---:|---:|---:|
+| CT2 native kernels before split and thread group tuning | 111.72 / 112.57 | 376.44 / 379.81 | 22.87 / 23.07 |
+| CT2 fused four-way split and 32-thread DeltaNet groups | 87.24 / 87.48 | 280.71 / 281.66 | 22.72 / 22.84 |
+| Transformers 5.22.2 eager, PyTorch 2.15.0 | 62.93 / 65.32 | 203.73 / 208.22 | 17.04 / 17.17 |
+
+CT2 achieved 44.0 tokens/s against 58.7 tokens/s for HF. The FP32 decode
+throughput target in C6 remains open. HF used its PyTorch implementations of
+causal convolution and DeltaNet. See the FLORES table for translation quality.
+
+## 8. ROCm results (2026-12-22, commit 8d91b830)
 
 Machine: AMD Ryzen AI Max+ PRO 395 with Radeon 8060S, ROCm (HIP) build, Transformers 5.23.0. The machine
 was heavily loaded, so no timings are recorded and section 3 was **not** run.

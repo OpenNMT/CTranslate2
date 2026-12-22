@@ -18,7 +18,7 @@ namespace ctranslate2 {
       const T* in = input.data<T>();
 
       static const bool use_fused_split = mps::env_flag("CT2_MPS_USE_FUSED_SPLIT", true);
-      if (use_fused_split && (outputs.size() == 2 || outputs.size() == 3)) {
+      if (use_fused_split && outputs.size() >= 2 && outputs.size() <= 4) {
         const dim_t outer_size = mps::iteration_size(input, axis);
         std::vector<dim_t> block_sizes;
         block_sizes.reserve(outputs.size());
@@ -60,6 +60,10 @@ namespace ctranslate2 {
                       outputs[1]->data<T>(), block_sizes[1],
                       outputs[2]->data<T>(), block_sizes[2],
                       outer_size);
+          return;
+        }
+        if (supported && outputs.size() == 4) {
+          mps::split4(input, *outputs[0], *outputs[1], *outputs[2], *outputs[3], outer_size);
           return;
         }
       }

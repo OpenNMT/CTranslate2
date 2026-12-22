@@ -564,6 +564,10 @@ namespace ctranslate2 {
       , _final_logit_softcapping(model.get_attribute_with_default<float>(scope + "/final_logit_softcapping", 0.f))
       , _shared_position_bias(has_shared_position_bias(model, scope, _layers.size())) {
 
+      // Finish initializing linear attention constants before inference on a worker stream.
+      if (_has_linear_attention && model.device() == Device::MPS)
+        synchronize_stream(model.device());
+
       size_t flash_fallback_layers = 0;
       for (size_t i = 0; i < _layers.size(); ++i) {
         const auto attention_scope = scope + "/layer_" + std::to_string(i) + "/self_attention";

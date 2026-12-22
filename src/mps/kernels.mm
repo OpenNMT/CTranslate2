@@ -22,6 +22,7 @@
 #include "mps/kernels.h"
 #include "mps/utils.h"
 #include "ctranslate2/random.h"
+#include "ctranslate2/storage_view.h"
 
 namespace ctranslate2 {
   namespace mps {
@@ -31,6 +32,123 @@ namespace ctranslate2 {
 #include <metal_stdlib>
 #include <metal_simdgroup_matrix>
 using namespace metal;
+
+// Each thread owns one channel and its history, oldest sample first.
+kernel void causal_depthwise_conv1d(device const float* x [[buffer(0)]],
+                                   device const float* weights [[buffer(1)]],
+                                   device const float* bias [[buffer(2)]],
+                                   device float* history [[buffer(3)]],
+                                   device float* output [[buffer(4)]],
+                                   constant ulong* args [[buffer(5)]],
+                                   uint id [[thread_position_in_grid]]) {
+  const ulong steps = args[0], channels = args[1], width = args[2], past = width - 1;
+  const ulong c = id % channels, start = (id / channels) * steps * channels + c;
+  const float offset = args[3] ? bias[c] : 0.f;
+  const bool silu = args[4] != 0;
+  weights += c * width;
+  history += id * past;
+  if (width == 4) {
+    float a = history[0], b = history[1], d = history[2];
+    for (ulong t = 0; t < steps; ++t) {
+      const ulong i = start + t * channels;
+      const float v = offset + a * weights[0] + b * weights[1] + d * weights[2] + x[i] * weights[3];
+      output[i] = silu ? v / (1.f + exp(-v)) : v;
+      a = b;
+      b = d;
+      d = x[i];
+    }
+    history[0] = a;
+    history[1] = b;
+    history[2] = d;
+    return;
+  }
+  // Read the concatenation of history and input without materializing it.
+  for (ulong t = 0; t < steps; ++t) {
+    float v = offset;
+    for (ulong j = 0; j < width; ++j) {
+      const ulong i = t + j;
+      v += weights[j] * (i < past ? history[i] : x[start + (i - past) * channels]);
+    }
+    output[start + t * channels] = silu ? v / (1.f + exp(-v)) : v;
+  }
+  for (ulong j = 0; j < past; ++j) {
+    const ulong i = steps + j;
+    history[j] = i < past ? history[i] : x[start + (i - past) * channels];
+  }
+}
+
+kernel void gated_delta_gates(device float* a [[buffer(0)]],
+                              device float* b [[buffer(1)]],
+                              device const float* neg_exp_a_log [[buffer(2)]],
+                              device const float* dt_bias [[buffer(3)]],
+                              constant ulong& heads [[buffer(4)]],
+                              uint i [[thread_position_in_grid]]) {
+  const ulong h = i % heads;
+  const float x = a[i] + dt_bias[h];
+  // Metal lacks log1p. Use its first two terms when adding 1 loses precision.
+  const float z = exp(-abs(x));
+  const float softplus = max(x, 0.f) + (z < 0.0004f ? z * (1.f - 0.5f * z) : log(1.f + z));
+  a[i] = neg_exp_a_log[h] * softplus;
+  b[i] = 1.f / (1.f + exp(-b[i]));
+}
+
+// As on CUDA, one thread owns a state column across all time steps. Keep
+// common key widths private so prefill only reads and writes state once.
+template <uint KeyDim>
+kernel void gated_delta_net(device const float* q [[buffer(0)]],
+                            device const float* k [[buffer(1)]],
+                            device const float* v [[buffer(2)]],
+                            device const float* log_decay [[buffer(3)]],
+                            device const float* beta [[buffer(4)]],
+                            device float* state [[buffer(5)]],
+                            device float* output [[buffer(6)]],
+                            constant ulong* args [[buffer(7)]],
+                            uint id [[thread_position_in_grid]]) {
+  const ulong steps = args[0], heads = args[1], group = heads / args[2];
+  const ulong kd = KeyDim ? KeyDim : args[3], vd = args[4];
+  const ulong bh = id / vd, col = id % vd;
+  state += bh * kd * vd + col;
+  float memory[KeyDim ? KeyDim : 1];
+  if (KeyDim)
+    for (ulong i = 0; i < kd; ++i)
+      memory[i] = state[i * vd];
+  const float scale = rsqrt(float(kd));
+  for (ulong t = 0; t < steps; ++t) {
+    const ulong row = (bh / heads * steps + t) * heads + bh % heads;
+    const ulong key = row / group * kd;
+    const float decay = exp(log_decay[row]);
+    float prediction = 0.f;
+    for (ulong i = 0; i < kd; ++i) {
+      const float cell = (KeyDim ? memory[i] : state[i * vd]) * decay;
+      if (KeyDim)
+        memory[i] = cell;
+      prediction += k[key + i] * cell;
+    }
+    const float residual = beta[row] * (v[row * vd + col] - prediction);
+    float value = 0.f;
+    for (ulong i = 0; i < kd; ++i) {
+      const float cell = (KeyDim ? memory[i] : state[i * vd] * decay) + k[key + i] * residual;
+      if (KeyDim)
+        memory[i] = cell;
+      else
+        state[i * vd] = cell;
+      value += q[key + i] * scale * cell;
+    }
+    output[row * vd + col] = value;
+  }
+  if (KeyDim)
+    for (ulong i = 0; i < kd; ++i)
+      state[i * vd] = memory[i];
+}
+
+#define INSTANTIATE_DELTA(D) \
+  template [[host_name("gated_delta_net_" #D)]] kernel void gated_delta_net<D>( \
+    device const float*, device const float*, device const float*, device const float*, \
+    device const float*, device float*, device float*, constant ulong*, uint);
+INSTANTIATE_DELTA(0)
+INSTANTIATE_DELTA(64)
+INSTANTIATE_DELTA(128)
+#undef INSTANTIATE_DELTA
 
 struct ElementwiseArgs {
   ulong size;
@@ -1909,6 +2027,30 @@ SPLIT2_KERNEL(split2_i8, char)
 SPLIT2_KERNEL(split2_i16, short)
 SPLIT2_KERNEL(split2_i32, int)
 
+// Split the fused QKV/Z/B/A and Q/K/V/gate projections in one dispatch.
+#define SPLIT4_KERNEL(NAME, TYPE)                                                    \
+kernel void NAME(device const TYPE* input [[buffer(0)]],                             \
+                 device TYPE* a [[buffer(1)]],                                       \
+                 device TYPE* b [[buffer(2)]],                                       \
+                 device TYPE* c [[buffer(3)]],                                       \
+                 device TYPE* d [[buffer(4)]],                                       \
+                 constant ulong* sizes [[buffer(5)]],                                \
+                 uint gid [[thread_position_in_grid]]) {                             \
+  const ulong ab = sizes[0] + sizes[1], abc = ab + sizes[2];                         \
+  const ulong width = abc + sizes[3], row = gid / width, col = gid % width;          \
+  if (col < sizes[0]) a[row * sizes[0] + col] = input[gid];                          \
+  else if (col < ab) b[row * sizes[1] + col - sizes[0]] = input[gid];                \
+  else if (col < abc) c[row * sizes[2] + col - ab] = input[gid];                     \
+  else d[row * sizes[3] + col - abc] = input[gid];                                   \
+}
+
+SPLIT4_KERNEL(split4_f32, float)
+SPLIT4_KERNEL(split4_f16, half)
+SPLIT4_KERNEL(split4_bf16, ushort)
+SPLIT4_KERNEL(split4_i8, char)
+SPLIT4_KERNEL(split4_i16, short)
+SPLIT4_KERNEL(split4_i32, int)
+
 #define SPLIT3_KERNEL(NAME, TYPE)                                                    \
 kernel void NAME(device const TYPE* input [[buffer(0)]],                             \
                  device TYPE* a [[buffer(1)]],                                       \
@@ -3608,7 +3750,8 @@ IM2COL_KERNEL(im2col_conv1d_bf16_u32, ushort, uint)
                          const std::vector<std::pair<const void*, size_t>>& buffers,
                          const void* args,
                          size_t args_size,
-                         NSUInteger args_index) {
+                         NSUInteger args_index,
+                         NSUInteger max_threads = 256) {
         if (size == 0)
           return;
         // These kernels receive thread_position_in_grid as uint. Widening
@@ -3627,7 +3770,7 @@ IM2COL_KERNEL(im2col_conv1d_bf16_u32, ushort, uint)
           [encoder setBytes:args length:args_size atIndex:args_index];
 
         const NSUInteger simd_width = std::max<NSUInteger>(1, state.threadExecutionWidth);
-        NSUInteger threads = std::min<NSUInteger>(256, state.maxTotalThreadsPerThreadgroup);
+        NSUInteger threads = std::min(max_threads, state.maxTotalThreadsPerThreadgroup);
         if (threads >= simd_width)
           threads = std::max<NSUInteger>(simd_width, (threads / simd_width) * simd_width);
         MTLSize grid = MTLSizeMake(static_cast<NSUInteger>(size), 1, 1);
@@ -5212,6 +5355,45 @@ IM2COL_KERNEL(im2col_conv1d_bf16_u32, ushort, uint)
       return true;
     }
 
+    static std::pair<const void*, size_t> tensor_buffer(const StorageView& tensor) {
+      return {tensor.buffer(), static_cast<size_t>(tensor.size()) * dtype_size(tensor.dtype())};
+    }
+
+    void causal_depthwise_conv1d(const StorageView& input, const StorageView& weight,
+                                 const StorageView* bias, StorageView& history,
+                                 StorageView& output, bool apply_silu) {
+      StreamGuard stream_guard;
+      const dim_t args[] = {input.dim(1), input.dim(2), weight.dim(1), bias != nullptr, apply_silu};
+      // Bind valid buffers even when the shader skips bias or width-one history.
+      run_1d("causal_depthwise_conv1d", input.dim(0) * input.dim(2),
+             {tensor_buffer(input), tensor_buffer(weight), tensor_buffer(bias ? *bias : weight),
+              tensor_buffer(history.empty() ? output : history), tensor_buffer(output)},
+             args, sizeof(args), 5);
+    }
+
+    void gated_delta_gates(StorageView& a, StorageView& b, const StorageView& neg_exp_a_log,
+                           const StorageView& dt_bias) {
+      StreamGuard stream_guard;
+      const dim_t heads = dt_bias.size();
+      run_1d("gated_delta_gates", a.size(),
+             {tensor_buffer(a), tensor_buffer(b), tensor_buffer(neg_exp_a_log), tensor_buffer(dt_bias)},
+             &heads, sizeof(heads), 4);
+    }
+
+    void gated_delta_net(const StorageView& query, const StorageView& key,
+                         const StorageView& value, const StorageView& log_decay,
+                         const StorageView& beta, StorageView& state, StorageView& output) {
+      StreamGuard stream_guard;
+      const dim_t kd = query.dim(3);
+      const dim_t args[] = {query.dim(1), value.dim(2), query.dim(2), kd, value.dim(3)};
+      const char* name = kd == 128 ? "gated_delta_net_128" : kd == 64 ? "gated_delta_net_64"
+                                                                     : "gated_delta_net_0";
+      run_1d(name, value.dim(0) * value.dim(2) * value.dim(3),
+             {tensor_buffer(query), tensor_buffer(key), tensor_buffer(value), tensor_buffer(log_decay),
+              tensor_buffer(beta), tensor_buffer(state), tensor_buffer(output)},
+             args, sizeof(args), 7, 32);
+    }
+
     void fill(DataType dtype, const void* value, void* y, dim_t size) {
       StreamGuard stream_guard;
       if (size == 0)
@@ -5638,6 +5820,16 @@ IM2COL_KERNEL(im2col_conv1d_bf16_u32, ushort, uint)
              &args,
              sizeof(args),
              3);
+    }
+
+    void split4(const StorageView& input, StorageView& a, StorageView& b,
+                StorageView& c, StorageView& d, dim_t outer_size) {
+      StreamGuard stream_guard;
+      const dim_t sizes[] = {a.size() / outer_size, b.size() / outer_size,
+                             c.size() / outer_size, d.size() / outer_size};
+      run_1d(storage_kernel_name("split4", input.dtype()), input.size(),
+             {tensor_buffer(input), tensor_buffer(a), tensor_buffer(b), tensor_buffer(c), tensor_buffer(d)},
+             sizes, sizeof(sizes), 5);
     }
 
     void split3(DataType dtype,

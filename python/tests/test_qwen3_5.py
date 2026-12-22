@@ -81,10 +81,19 @@ def _generator(path, **kwargs):
     return ctranslate2.Generator(str(path), intra_threads=2, **kwargs)
 
 
-@pytest.fixture(scope="module")
-def tiny(tmp_path_factory):
+def _devices():
+    devices = ["cpu"]
+    if ctranslate2.get_cuda_device_count():
+        devices.append("cuda")
+    if getattr(ctranslate2, "get_mps_device_count", lambda: 0)():
+        devices.append("mps")
+    return devices
+
+
+@pytest.fixture(scope="module", params=_devices())
+def tiny(tmp_path_factory, request):
     model, path = _build(tmp_path_factory.mktemp("qwen3_5"))
-    return model, _generator(path)
+    return model, _generator(path, device=request.param, compute_type="float32")
 
 
 def _hf_logits(model, ids):
@@ -176,7 +185,8 @@ def test_padded_batch_logits(tiny):
     # Right padding must not leak into the real positions of shorter sequences.
     model, generator = tiny
     batch = [_prompt(n, offset=k) for k, n in enumerate((3, 12, 7))]
-    actual = np.asarray(generator.forward_batch([_tokens(ids) for ids in batch]))
+    logits = generator.forward_batch([_tokens(ids) for ids in batch])
+    actual = np.asarray(logits.to_device(ctranslate2.Device.cpu))
     for row, ids in zip(actual, batch):
         _assert_logits_close(row[: len(ids)], _hf_logits(model, ids))
 
@@ -271,10 +281,6 @@ def _min_correlation(*dtypes):
         if any(level in dtype for dtype in dtypes):
             return correlation
     return 0.99999
-
-
-def _devices():
-    return ["cpu"] + (["cuda"] if ctranslate2.get_cuda_device_count() > 0 else [])
 
 
 @pytest.mark.parametrize(

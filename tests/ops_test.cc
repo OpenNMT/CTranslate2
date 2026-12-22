@@ -420,6 +420,18 @@ TEST_P(OpDeviceTest, ConcatSplitDepth3) {
   expect_storage_eq(z, c);
 }
 
+TEST_P(OpDeviceTest, SplitFourUnequalBlocks) {
+  const Device device = GetParam();
+  StorageView input({2, 7}, std::vector<float>{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14}, device);
+  StorageView a(device), b(device), c(device), d(device);
+  std::vector<StorageView*> out{&a, &b, &c, &d};
+  ops::Split(-1, {3, 2, 1, 1})(input, out);
+  expect_storage_eq(a, StorageView({2, 3}, std::vector<float>{1, 2, 3, 8, 9, 10}));
+  expect_storage_eq(b, StorageView({2, 2}, std::vector<float>{4, 5, 11, 12}));
+  expect_storage_eq(c, StorageView({2, 1}, std::vector<float>{6, 13}));
+  expect_storage_eq(d, StorageView({2, 1}, std::vector<float>{7, 14}));
+}
+
 TEST_P(OpDeviceTest, ConcatSplitDepthEqualParts) {
   Device device = GetParam();
   StorageView a({2, 2}, std::vector<float>{1, 2, 5, 6}, device);
@@ -4070,14 +4082,17 @@ TEST(OpTest, GatedDeltaNetPrefillMatchesSingleStepsWithNonzeroState) {
   expect_storage_eq(step_state, prefill_state, 1e-6f);
 }
 
-TEST(OpTest, GatedDeltaGatesMatchesReferenceAndStaysFiniteForExtremeInputs) {
+TEST_P(OpDeviceTest, GatedDeltaGatesMatchesReferenceAndStaysFiniteForExtremeInputs) {
+  const Device device = GetParam();
   const std::vector<float> a_values{-100.f, -3.f, 0.f, 0.5f, 19.f, 25.f, 200.f, 1e4f};
   const std::vector<float> b_values{-100.f, -3.f, 0.f, 0.5f, 3.f, 25.f, 100.f, -1e4f};
   const std::vector<float> neg_exp{-1.f, -2.5f};
   const std::vector<float> dt{0.25f, -0.5f};
-  StorageView a({2, 2, 2}, a_values);
-  StorageView b({2, 2, 2}, b_values);
-  ops::GatedDeltaGates()(a, b, StorageView({2}, neg_exp), StorageView({2}, dt));
+  StorageView a({2, 2, 2}, a_values, device);
+  StorageView b({2, 2, 2}, b_values, device);
+  ops::GatedDeltaGates()(a, b, StorageView({2}, neg_exp, device), StorageView({2}, dt, device));
+  a = a.to(Device::CPU);
+  b = b.to(Device::CPU);
   for (dim_t i = 0; i < a.size(); ++i) {
     const dim_t h = i % 2;
     const double x = double(a_values[i]) + dt[h];
@@ -4267,8 +4282,6 @@ TEST(OpTest, CausalDepthwiseConv1DTiledMatchesScalar) {
 
 TEST_P(OpDeviceTest, CausalDepthwiseConv1DMatchesCpuAndPreservesHistory) {
   const Device device = GetParam();
-  if (device == Device::MPS)
-    GTEST_SKIP() << "CausalDepthwiseConv1D is not implemented for MPS.";
   for (dim_t channels : {5, 1100}) {
     for (dim_t kernel : {1, 4, 7}) {
       for (dim_t steps : {0, 1, 9, 65}) {
@@ -4297,8 +4310,6 @@ TEST_P(OpDeviceTest, CausalDepthwiseConv1DMatchesCpuAndPreservesHistory) {
 
 TEST_P(OpDeviceTest, CausalDepthwiseConv1DArbitraryChunksMatchPrefill) {
   const Device device = GetParam();
-  if (device == Device::MPS)
-    GTEST_SKIP() << "CausalDepthwiseConv1D is not implemented for MPS.";
   for (dim_t channels : {3, 1100}) {
     SCOPED_TRACE(channels);
     StorageView input({2, 129, channels}), weight({channels, 4}), initial({2, channels, 3});
@@ -4355,8 +4366,6 @@ TEST_P(OpDeviceTest, CausalDepthwiseConv1DValidationDoesNotMutateHistoryOrOutput
 
 TEST_P(OpDeviceTest, GatedDeltaNetMatchesCpuAcrossBatchesHeadsAndKeySpecializations) {
   const Device device = GetParam();
-  if (device == Device::MPS)
-    GTEST_SKIP() << "GatedDeltaNet is not implemented for MPS.";
   for (dim_t kd : {3, 64, 128}) {
     for (dim_t vd : {2, 257, 1025}) {
       for (dim_t steps : {0, 1, 5}) {
@@ -4382,8 +4391,6 @@ TEST_P(OpDeviceTest, GatedDeltaNetMatchesCpuAcrossBatchesHeadsAndKeySpecializati
 
 TEST_P(OpDeviceTest, GatedDeltaNetSingleStepsMatchPrefill) {
   const Device device = GetParam();
-  if (device == Device::MPS)
-    GTEST_SKIP() << "GatedDeltaNet is not implemented for MPS.";
   const dim_t steps = 5, kd = 64, vd = 3;
   StorageView q({2, steps, 2, kd}), k(q.shape()), v({2, steps, 4, vd});
   StorageView g({2, steps, 4}, -.3f), beta({2, steps, 4}, .25f), initial({2, 4, kd, vd});
