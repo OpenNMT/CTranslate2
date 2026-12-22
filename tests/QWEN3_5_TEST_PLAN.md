@@ -4,7 +4,7 @@
 
 Scope: `qwen3_5` text models (gated DeltaNet layers `GatedDeltaNetAttention` + gated full attention),
 converter `Qwen3_5Loader`, op `GatedDeltaGates`, attention output gate. Reference implementation:
-Transformers `Qwen3_5ForCausalLM`, pinned to 5.15.0.
+Transformers `Qwen3_5ForCausalLM`, 5.22 or later (latest results use 5.23.0).
 
 Status legend: **done** = automated and passing, **todo** = specified here, not yet written,
 **blocked** = needs hardware or a checkpoint we do not have in CI,
@@ -30,7 +30,7 @@ The feature is "done" when all of these hold.
 
 ## 2. Correctness
 
-### 2.1 Automated today (tiny random model, no download) — re-run
+### 2.1 Automated today (tiny random model, no download) — done, see section 7
 
 `python/tests/test_qwen3_5.py`. Model: 4 layers (3 DeltaNet + 1 full), hidden 32, GQA 4/2, head_dim 16,
 partial RoPE 0.5, 2 key / 4 value heads, conv kernel 4. All weights, `A_log`, `dt_bias`, norms are
@@ -96,7 +96,7 @@ randomized so no path is trivial.
 | V1 | Every HF text weight is consumed exactly once; vision/MTP weights skipped explicitly; nothing silently dropped | test iterates `state_dict` keys vs spec variables |
 | V2 | `tie_word_embeddings` true and false | logits equal HF |
 | V3 | `Qwen3_5Config` (multimodal wrapper) and `Qwen3_5TextConfig` both convert | both load; the wrapper's language-model weights are used |
-| V4 | Unsupported: AWQ/pre-quantized, non-default RoPE, unknown `layer_types` | clear errors (partly automated, re-run) |
+| V4 | Unsupported: AWQ/pre-quantized, non-default RoPE, unknown `layer_types` | clear errors (partly done) |
 | V5 | Peak RSS while converting 0.8B and 2B | ≤ 2.5× the checkpoint size; (27B: ≤ 1.5×, blocked) |
 | V6 | Converted `model.bin` size per quantization | within 1 % of the expected parameter count × bytes |
 
@@ -124,8 +124,8 @@ Hugging Face fp32.
 
 | ID | Test | Pass criterion |
 |---|---|---|
-| D1 | `test_dtype_matrix[device, quantization, compute_type]` (**re-run**): tiny model, logits correlation vs HF + 8-token greedy generation per cell | finite; correlation above the floor for the lowest precision in the cell (fp32 0.99999, int16 0.999, fp16 0.99, bf16 0.98, int8 0.97) |
-| D2 | `test_unsupported_compute_types_fail_cleanly` (**re-run**): every compute type the device lacks | `ValueError`, never a crash or a silent type change |
+| D1 | `test_dtype_matrix[device, quantization, compute_type]` (**done**): tiny model, logits correlation vs HF + 8-token greedy generation per cell | finite; correlation above the floor for the lowest precision in the cell (fp32 0.99999, int16 0.999, fp16 0.99, bf16 0.98, int8 0.97) |
+| D2 | `test_unsupported_compute_types_fail_cleanly` (**done**): every compute type the device lacks | `ValueError`, never a crash or a silent type change |
 | D3 | Same matrix on the real 0.8B checkpoint (todo): N1/N3/N4 per cell | within the budgets in 2.5 |
 | D4 | Per-cell throughput and memory (todo, section 3): same grid, one row per cell | recorded in the result table, vs HF in the same dtype |
 | D5 | Report script (todo): prints the matrix as a table (device × stored × compute: pass/fail/unsupported, correlation, tok/s) so each machine's result can be attached to the PR | one file per machine |
@@ -250,3 +250,55 @@ Recommended order: 0.8B (CI) → 2B (nightly) → 4B, 9B (per release) → 27B (
 * Is `flash-linear-attention` installable on the reference machine for the GPU baseline?
 * Keep `A_log`/`dt_bias` in FP32 regardless of quantization (N5)? It costs 48 × 2 × 48 floats — negligible.
 * Are the targets in 3.5 acceptable, or should chunked prefill be required before merging?
+
+---
+
+## 7. Latest results (2026-12-22, commit 8d91b830)
+
+Machine: AMD Ryzen AI Max+ PRO 395 with Radeon 8060S, ROCm (HIP) build, Transformers 5.23.0. The machine
+was heavily loaded, so no timings are recorded and section 3 was **not** run.
+
+### Test suites
+
+| Suite | Result |
+|---|---|
+| `ctranslate2_test` (GPU build) | 666 passed, 11 skipped |
+| `test_qwen3_5.py`, tiny model, CPU and GPU | 98 passed |
+| `test_qwen3_5.py -k real_checkpoint` (0.8B, 32 and 512 tokens, CPU) | 2 passed |
+| `test_transformers.py -k Qwen` (Qwen3-0.6B, Qwen3.5-0.8B) | 2 passed |
+| `test_drama3_*.py` | 60 passed |
+
+Gemma 4 / T5Gemma conversion (regression row in 2.1) was not re-run.
+
+### Qwen3.5-0.8B end to end, against Transformers fp32 on CPU
+
+Converted weights, prompts of 32 and 512 tokens, 64 greedy tokens. Pairs are n=32 / n=512.
+
+| Stored / compute | Device | Max logit error | Top-1 agreement | Same greedy tokens (of 64) |
+|---|---|---|---|---|
+| float16 / float32 | cpu | 0.0038 / 0.0051 | 100 % / 100 % | 64 / 64 |
+| float16 / float32 | GPU | 0.0038 / 0.0051 | 100 % / 100 % | 64 / 64 |
+| float16 / float16 | GPU | 0.30 / 0.41 | 100 % / 99.8 % | 64 / 64 |
+| int8 / float32 | cpu | 0.71 / 0.71 | 96.9 % / 99.8 % | 64 / 64 |
+| int8 / int8_float32 | cpu | 2.51 / 2.78 | 93.8 % / 99.6 % | 64 / 64 |
+| int8 / int8_float16 | GPU | 2.8 / 2.8 | 100 % / 99.8 % | 14 / 64 |
+
+Against the budgets in 2.5:
+
+* **int8_float32 and int8_float16 exceed the int8 max logit error budget** (2.5 to 2.8, budget 1.0).
+  Top-1 agreement is within budget. With int8_float16 and the 32-token prompt, only the first 14
+  greedy tokens match.
+* float32 compute at 512 tokens is marginally over 5e-3 (0.0051). These weights are stored in
+  float16, so this is not the fp32-weights condition of N1.
+
+### Not run
+
+* Qwen3.5-2B and larger: the checkpoints are not downloaded.
+* NVIDIA CUDA.
+* Performance (section 3).
+
+### Known issue in the test environment
+
+With the ROCm build of PyTorch imported before `ctranslate2`, loading a model that logs a warning
+segfaults: `librocroller.so` exports `spdlog` symbols that collide with CTranslate2's. Set
+`CT2_VERBOSE=-1` to run the tests. Without PyTorch the same model loads and generates.
