@@ -4,6 +4,48 @@ These results use an Apple M1 MacBook Air, 7-core GPU, 8 GB unified memory and
 an arm64 Release build. Operator parity, model regressions, quantization quality
 and throughput are separate requirements.
 
+## December 23 upstream merge
+
+The branch now includes upstream `68db0d26`, including hybrid Qwen3.5/3.8,
+opt-in bidirectional attention, Metal layout/indexing improvements and OmniVoice.
+Hybrid layers may have no regular self-attention: sequence-length hints, compact
+cache selection and FP16 converter detection now handle that case. Output-gated
+attention keeps its generic implementation and rejects incompatible quantized
+KV caches. OmniVoice's RMSNorm/RoPE rounding flags and the existing interleaved
+KV/query layouts are preserved together.
+
+A local M1 regression reproduced NaNs in scaled MPSMatrix products with
+`alpha != 1` and `beta == 0` when the destination already contained NaNs. The
+failure occurs before softmax. Scaled odd/padded outputs retain their established
+native path; aligned contiguous destinations are cleared on the GPU before
+MPSMatrix execution, preserving its existing rounding. Unscaled layout
+optimizations remain enabled. The regression checks FP16/FP32, positive/negative
+scales, single/batched matrices, odd/aligned lengths and NaN/Inf output storage.
+The existing long causal-attention and model logit/token assertions are retained.
+
+Fresh checks on this integration:
+
+| Check | Passed | Skipped |
+|---|---:|---:|
+| Native CPU and Metal | 801 | 20 |
+| Focused Python, Transformers 4.57.6 | 547 | 285 |
+| Focused Python, Transformers 5.24.0 | 783 | 154 |
+| Forced portable MoE prefill | 2 | 0 |
+| Real Qwen3-0.6B regression | 8 | 0 |
+
+The Python suites include the upstream OmniVoice and hybrid Qwen tests. Added
+regressions cover repeated hybrid requests with FlashAttention requested, beam
+reordering, unsupported quantized caches and rounded RoPE in both BHTD and BTHD
+layouts. Unsupported devices, older Transformers architectures and optional
+external model fixtures are explicitly skipped. CUDA, ROCm and Windows require
+CI. These are correctness checks, not new performance measurements.
+
+All eight real Qwen3-0.6B checks pass, including repeated 33/2048/2051-token
+requests with and without compact attention, finite vocabulary logits and
+mixed-length greedy CPU parity with and without logit capture. Real FP16
+Writing-Thunder MoE first and warm requests at 128 prompt tokens and 32 generated
+tokens match the December 15 saved sequences exactly.
+
 ## December 17 upstream merge
 
 The branch was refreshed against upstream `29b11eb9`. It now uses the merged

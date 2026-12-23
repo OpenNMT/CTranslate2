@@ -246,6 +246,7 @@ struct NormArgs {
   uint has_gamma;
   uint has_beta;
   uint use_residual;
+  uint round_before_scale;
 };
 
 struct RotaryArgs {
@@ -254,6 +255,7 @@ struct RotaryArgs {
   ulong ndims;
   ulong depth;
   uint interleave;
+  uint round_products;
   uint interleaved_heads;
 };
 
@@ -3010,6 +3012,9 @@ kernel void fused_bias_residual_layer_norm_f16(
   }
 }
 
+template <typename T> float round_to_storage(float value) { return float(T(value)); }
+template <> float round_to_storage<ushort>(float value) { return bf16_to_f32(f32_to_bf16(value)); }
+
 #define RMS_NORM_KERNEL(NAME, TYPE, LOAD, STORE)                                       \
 kernel void NAME(device const TYPE* x [[buffer(0)]],                                   \
                  device const TYPE* gamma [[buffer(1)]],                               \
@@ -3036,7 +3041,9 @@ kernel void NAME(device const TYPE* x [[buffer(0)]],                            
   for (ulong k = (ulong)tid; k < args.axis_size; k += (ulong)nt) {                     \
     float g = LOAD(gamma, k);                                                          \
     if (args.use_residual) g += 1.0f;                                                  \
-    STORE(y, offset + k, LOAD(x, offset + k) * inv_rms * g);                           \
+    float value = LOAD(x, offset + k) * inv_rms;                                       \
+    if (args.round_before_scale) value = round_to_storage<TYPE>(value);                 \
+    STORE(y, offset + k, value * g);                                                   \
   }                                                                                    \
 }
 
@@ -3074,7 +3081,12 @@ kernel void NAME(device const TYPE* input [[buffer(0)]],                        
   (void)pair;                                                                          \
   float s = LOAD(sinv, t * args.ndims + i);                                            \
   float c = LOAD(cosv, t * args.ndims + i);                                            \
-  STORE(output, idx, LOAD(input, idx) * c + rotated * s);                              \
+  float a = LOAD(input, idx) * c, b = rotated * s;                                     \
+  if (args.round_products) {                                                          \
+    a = round_to_storage<TYPE>(a);                                                     \
+    b = round_to_storage<TYPE>(b);                                                     \
+  }                                                                                   \
+  STORE(output, idx, a + b);                                                           \
 }
 
 ROTARY_KERNEL(rotary_f32, float, load_value<float>, store_value<float>, ulong)
@@ -3131,6 +3143,7 @@ IM2COL_KERNEL(im2col_conv1d_bf16_u32, ushort, uint)
 #include "mps/mixed_gemm_metal.h"
 #include "mps/int4_metal.h"
 #include "mps/precise_dense_metal.h"
+#include "omnivoice_metal.inc"
 #include "tiled_attention_metal.inc"
 ;
       // clang-format on
@@ -3229,6 +3242,7 @@ IM2COL_KERNEL(im2col_conv1d_bf16_u32, ushort, uint)
         uint32_t has_gamma;
         uint32_t has_beta;
         uint32_t use_residual;
+        uint32_t round_before_scale = 0;
       };
 
       struct RotaryArgs {
@@ -3237,6 +3251,7 @@ IM2COL_KERNEL(im2col_conv1d_bf16_u32, ushort, uint)
         uint64_t ndims;
         uint64_t depth;
         uint32_t interleave;
+        uint32_t round_products;
         uint32_t interleaved_heads;
       };
 
@@ -6416,7 +6431,8 @@ IM2COL_KERNEL(im2col_conv1d_bf16_u32, ushort, uint)
                   dim_t batch_size,
                   dim_t depth,
                   float epsilon,
-                  bool use_residual) {
+                  bool use_residual,
+                  bool round_before_scale) {
       StreamGuard stream_guard;
       const size_t element_size = dtype_size(dtype);
       const size_t tensor_bytes = static_cast<size_t>(batch_size * depth) * element_size;
@@ -6427,7 +6443,8 @@ IM2COL_KERNEL(im2col_conv1d_bf16_u32, ushort, uint)
                           epsilon,
                           1u,
                           0u,
-                          use_residual ? 1u : 0u};
+                          use_residual ? 1u : 0u,
+                          round_before_scale ? 1u : 0u};
       run_rows(kernel_name("rms_norm", dtype),
                batch_size,
                reduction_threads(depth),
@@ -6447,6 +6464,7 @@ IM2COL_KERNEL(im2col_conv1d_bf16_u32, ushort, uint)
                 dim_t ndims,
                 dim_t depth,
                 bool interleave,
+                bool round_products,
                 dim_t interleaved_heads) {
       StreamGuard stream_guard;
       const size_t element_size = dtype_size(dtype);
@@ -6456,6 +6474,7 @@ IM2COL_KERNEL(im2col_conv1d_bf16_u32, ushort, uint)
                             static_cast<uint64_t>(ndims),
                             static_cast<uint64_t>(depth),
                             interleave ? 1u : 0u,
+                            round_products ? 1u : 0u,
                             static_cast<uint32_t>(interleaved_heads)};
       const bool narrow = size <= UINT32_MAX && fits_u32(depth) && fits_u32(max_time)
                           && fits_u32(interleaved_heads);
@@ -6719,6 +6738,7 @@ IM2COL_KERNEL(im2col_conv1d_bf16_u32, ushort, uint)
              3);
     }
 
+#include "omnivoice_kernels.inc"
 #include "tiled_attention_kernels.inc"
   }
 }

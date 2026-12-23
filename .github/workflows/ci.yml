@@ -480,7 +480,7 @@ jobs:
             python/tests/test_mps_gemma_phi.py \
             python/tests/test_moe_decoder.py python/tests/test_mps_kv_cache.py \
             python/tests/test_whisper_timestamp_rules.py \
-            python/tests/test_qwen3_5.py \
+            python/tests/test_qwen3_5.py python/tests/test_omnivoice.py \
             --junitxml=python-mps-results.xml
 
       - name: Test portable prefill with windowed MoE decoding

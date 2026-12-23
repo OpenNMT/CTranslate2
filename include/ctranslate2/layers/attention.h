@@ -105,6 +105,7 @@ namespace ctranslate2 {
       dim_t _relative_left_max_position;
       dim_t _relative_right_max_position;
       const float _attn_logit_softcapping;
+      const bool _prefer_tiled_attention;
       // The fused projection has a trailing per-head gate: out = sigmoid(gate) * attention.
       const bool _output_gate;
       const bool _merge_time_and_head_dims;

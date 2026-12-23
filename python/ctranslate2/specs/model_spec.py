@@ -204,7 +204,8 @@ class LayerSpec(FrozenAttr, metaclass=FrozenMeta):
 
         decoder_layers = getattr(getattr(self, "decoder", None), "layer", [])
         keep_norm_gamma = quantization == "float16" and bool(
-            decoder_layers and hasattr(decoder_layers[0].self_attention, "memory_kv")
+            decoder_layers
+            and hasattr(getattr(decoder_layers[0], "self_attention", None), "memory_kv")
         )
 
         int4 = quantization == "int4_float16"

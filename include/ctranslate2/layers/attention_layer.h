@@ -98,7 +98,8 @@ namespace ctranslate2 {
                        const float high_freq_factor = 4.0,
                        const dim_t original_max_position_embeddings = 0,
                        const dim_t max_position_embeddings = 0,
-                       const bool transpose = true);
+                       const bool transpose = true,
+                       const bool round_products = false);
 
       void apply(StorageView& x, const dim_t offset = 0, bool fa2 = false);
 

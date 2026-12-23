@@ -3,11 +3,9 @@
 #include "ctranslate2/ops/awq/dequantize_awq.h"
 #include "ctranslate2/ops/awq/gemm.h"
 #include "ctranslate2/ops/awq/gemv.h"
-#include "ctranslate2/ops/conv_transpose1d.h"
 #include "ctranslate2/ops/dequantize_fp8.h"
 #include "ctranslate2/ops/lstm_cell.h"
 #include "ctranslate2/ops/nccl_ops.h"
-#include "ctranslate2/ops/snake.h"
 #include "type_dispatch.h"
 
 namespace ctranslate2 {
@@ -80,14 +78,6 @@ namespace ctranslate2 {
     }
 
     template<>
-    void ConvTranspose1D::compute<Device::MPS, float>(const StorageView&,
-                                                      const StorageView&,
-                                                      const StorageView*,
-                                                      StorageView&) const {
-      THROW_MPS(ConvTranspose1D)
-    }
-
-    template<>
     void LSTMCell::compute<Device::MPS, float>(const StorageView&,
                                                const StorageView&,
                                                const StorageView&,
@@ -98,13 +88,6 @@ namespace ctranslate2 {
                                                StorageView&,
                                                StorageView&) const {
       THROW_MPS(LSTMCell)
-    }
-
-    template<>
-    void Snake::compute<Device::MPS, float>(const StorageView&,
-                                            const StorageView&,
-                                            StorageView&) const {
-      THROW_MPS(Snake)
     }
 
 #undef THROW_MPS

@@ -6,6 +6,7 @@ guard let device = MTLCreateSystemDefaultDevice() else {
 }
 
 print("Metal device: \(device.name)")
+print("Apple GPU family 7: \(device.supportsFamily(.apple7))")
 print("Unified memory: \(device.hasUnifiedMemory)")
 print("Recommended working set: \(device.recommendedMaxWorkingSetSize) bytes")
 

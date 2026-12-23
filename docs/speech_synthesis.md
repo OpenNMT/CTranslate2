@@ -14,3 +14,9 @@ long-text splitting, and batching are not implemented. English and Spanish have
 been exercised, but broad language coverage and speech quality have not been established. Evaluation
 has found repeated codes, prolonged silence, and generation reaching the frame
 limit; release acceptance remains incomplete.
+
+## OmniVoice
+
+CTranslate2 also provides experimental native OmniVoice synthesis on CPU and
+supported GPUs. See the [OmniVoice guide](guides/omnivoice.md) for conversion,
+synthesis examples and current limitations.

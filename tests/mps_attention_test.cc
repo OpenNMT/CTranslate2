@@ -175,3 +175,27 @@ TEST(MPSBackendTest, ScaledMatMulIgnoresNonfiniteOutput) {
               ASSERT_FLOAT_EQ(value, alpha);
           }
 }
+
+TEST(MPSBackendTest, RoundedRotaryPreservesInterleavedHeadIndexing) {
+  std::vector<float> input(2 * 3 * 7 * 10), sine(7 * 6), cosine(7 * 6);
+  for (size_t i = 0; i < input.size(); ++i)
+    input[i] = std::sin(float(i + 1) * 1.37f) * 3.1f;
+  for (size_t i = 0; i < sine.size(); ++i) {
+    sine[i] = std::sin(float(i) * .71f);
+    cosine[i] = std::cos(float(i) * .71f);
+  }
+  for (auto dtype : {DataType::FLOAT16, DataType::BFLOAT16})
+    for (bool interleave : {false, true}) {
+      const auto x = StorageView({2, 3, 7, 10}, input).to(dtype).to(Device::MPS);
+      const auto sin = StorageView({7, 6}, sine).to(dtype).to(Device::MPS);
+      const auto cos = StorageView({7, 6}, cosine).to(dtype).to(Device::MPS);
+      StorageView transposed(dtype, Device::MPS), expected(dtype, Device::MPS),
+        interleaved_x(dtype, Device::MPS), actual(dtype, Device::MPS);
+      const ops::Rotary rotary(6, interleave, /*round_products=*/true);
+      rotary(x, sin, cos, transposed);
+      ops::Transpose({0, 2, 1, 3})(transposed, expected);
+      ops::Transpose({0, 2, 1, 3})(x, interleaved_x);
+      rotary(interleaved_x, sin, cos, actual, /*is_transposed=*/false);
+      expect_storage_eq(actual.to_float32(), expected.to_float32(), 1e-6f);
+    }
+}
