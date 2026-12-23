@@ -142,6 +142,7 @@ set(SOURCES
   src/layers/attention.cc
   src/layers/drama/gated_self_attention.cc
   src/layers/flash_attention.cc
+  src/layers/omnivoice.cc
   src/layers/common.cc
   src/layers/drama/drama_projection.cc
   src/layers/drama/moe.cc
@@ -167,6 +168,7 @@ set(SOURCES
   src/models/drama3.cc
   src/models/drama3_memory.cc
   src/models/model_factory.cc
+  src/models/omnivoice.cc
   src/models/model_reader.cc
   src/models/sequence_to_sequence.cc
   src/models/transformer.cc
@@ -259,6 +261,10 @@ set(SOURCES
   src/ops/awq/gemv.cc
   src/ops/awq/gemv_cpu.cc
   src/ops/sum.cc
+  src/ops/audio_embedding.cc
+  src/ops/audio_embedding_cpu.cc
+  src/ops/omnivoice_unmask.cc
+  src/ops/omnivoice_unmask_cpu.cc
   src/padder.cc
   src/profiler.cc
   src/random.cc
@@ -273,6 +279,8 @@ set(SOURCES
   src/vocabulary_map.cc
 )
 set(CUDA_SOURCES
+  src/ops/audio_embedding_gpu.cu
+  src/ops/omnivoice_unmask_gpu.cu
   src/ops/causal_depthwise_conv1d_gpu.cu
   src/ops/conv_transpose1d_gpu.cu
   src/ops/gated_delta_net_gpu.cu
@@ -865,6 +873,10 @@ if(WITH_MPS)
   target_compile_definitions(${PROJECT_NAME} PUBLIC CT2_WITH_MPS)
 
   set(MPS_SOURCES
+    src/ops/audio_embedding_mps.mm
+    src/ops/omnivoice_unmask_mps.mm
+    src/ops/snake_mps.mm
+    src/ops/conv_transpose1d_mps.mm
     src/mps/allocator.mm
     src/mps/kernels.mm
     src/mps/ops_utils.mm

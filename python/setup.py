@@ -127,6 +127,7 @@ setup(
             "ct2-eole-converter=ctranslate2.converters.eole_ct2:main",
             "ct2-fairseq-converter=ctranslate2.converters.fairseq:main",
             "ct2-marian-converter=ctranslate2.converters.marian:main",
+            "ct2-omnivoice-converter=ctranslate2.converters.omnivoice:main",
             "ct2-openai-gpt2-converter=ctranslate2.converters.openai_gpt2:main",
             "ct2-opennmt-py-converter=ctranslate2.converters.opennmt_py:main",
             "ct2-opennmt-tf-converter=ctranslate2.converters.opennmt_tf:main",

@@ -33,7 +33,8 @@ namespace ctranslate2 {
                                   const cuda::index_t head_size,
                                   const cuda::index_t ndims,
                                   const cuda::index_t depth,
-                                  const bool transpose) {
+                                  const bool transpose,
+                                  const bool round_products) {
       const auto time = transpose ? blockIdx.x % max_time : blockIdx.x / head_size;
       const auto middle = ndims / 2;
 
@@ -48,7 +49,11 @@ namespace ctranslate2 {
       for (cuda::index_t i = threadIdx.x; i < depth; i += blockDim.x) {
         if (i >= ndims)
           y[i] = x[i];
-        else if (interleave)
+        else if (round_products) {
+          const C rotated = interleave ? (i % 2 == 0 ? -C(x[i + 1]) : C(x[i - 1]))
+            : (i < middle ? -C(x[i + middle]) : C(x[i - middle]));
+          y[i] = C(T(float(x[i]) * float(cos[i]))) + C(T(float(rotated) * float(sin[i])));
+        } else if (interleave)
           y[i] = C(x[i]) * C(cos[i]) + (i % 2 == 0 ? -C(x[i + 1]) : C(x[i - 1])) * C(sin[i]);
         else
           y[i] = C(x[i]) * C(cos[i]) + (i < middle ? -C(x[i + middle]) : C(x[i - middle])) * C(sin[i]);
@@ -78,10 +83,10 @@ namespace ctranslate2 {
 
       if (_interleave)
         rotary_kernel<DeviceT, true><<<blocks, threads, 0, cuda::get_cuda_stream()>>>(
-          x, s, c, y, max_time, head_size, ndims, depth, is_transposed);
+          x, s, c, y, max_time, head_size, ndims, depth, is_transposed, _round_products);
       else
         rotary_kernel<DeviceT, false><<<blocks, threads, 0, cuda::get_cuda_stream()>>>(
-          x, s, c, y, max_time, head_size, ndims, depth, is_transposed);
+          x, s, c, y, max_time, head_size, ndims, depth, is_transposed, _round_products);
     }
 
 #define DECLARE_IMPL(T)                                                 \
