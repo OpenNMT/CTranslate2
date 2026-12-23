@@ -83,11 +83,96 @@ TEST(GPUPrimitiveTest, HalfWeightGemmFloatBiasResidualActivationAndInPlace) {
 }
 #endif
 
+TEST(OpTest, TopKEmptyAxis) {
+  const StorageView x({1, 0}, DataType::FLOAT32);
+  StorageView values;
+  StorageView indices(DataType::INT32);
+  for (const dim_t k : {0, 1})
+    EXPECT_THROW(ops::TopK{k}(x, values, indices), std::invalid_argument);
+}
+
+TEST(OpTest, TopKGreaterThanAxisSize) {
+  const StorageView x({1, 2}, std::vector<float>{1, 2});
+  StorageView values;
+  StorageView indices(DataType::INT32);
+  EXPECT_THROW(ops::TopK(3)(x, values, indices), std::invalid_argument);
+}
+
+TEST(OpTest, MedianFilterInvalidWidth) {
+  for (const dim_t width : {-1, 0, 2, 4})
+    EXPECT_THROW(ops::MedianFilter{width}, std::invalid_argument);
+}
+
+TEST(OpTest, GatherIndexOutOfRange) {
+  for (const int32_t index : {-1, 2, 100000000}) {
+    StorageView data({2, 2}, std::vector<float>{1, 2, 3, 4});
+    const StorageView indices({1}, std::vector<int32_t>{index});
+    StorageView output;
+    EXPECT_THROW(ops::Gather()(data, indices, output), std::invalid_argument);
+    EXPECT_THROW(ops::Gather()(data, indices), std::invalid_argument);  // In place.
+  }
+}
+
 TEST(OpTest, Transpose1D) {
   StorageView x({4}, std::vector<float>{1, 2, 3, 4});
   StorageView y;
   ops::Transpose()(x, y);
   expect_storage_eq(y, x);
+}
+
+TEST(OpTest, NormParameterSizeMismatch) {
+  const StorageView x({2, 4}, std::vector<float>(8, 1));
+  const StorageView full({4}, std::vector<float>(4, 1));
+  const StorageView small({2}, std::vector<float>(2, 1));
+  StorageView y;
+  EXPECT_THROW(ops::LayerNorm()(small, full, x, y), std::invalid_argument);
+  EXPECT_THROW(ops::LayerNorm()(full, small, x, y), std::invalid_argument);
+  EXPECT_THROW(ops::RMSNorm()(small, x, y), std::invalid_argument);
+}
+
+TEST(OpTest, DequantizeShortScale) {
+  const StorageView c({2, 4}, std::vector<int32_t>(8, 1));
+  const StorageView rows({2}, std::vector<float>(2, 1));
+  const StorageView depth({4}, std::vector<float>(4, 1));
+  StorageView y;
+  EXPECT_THROW(ops::Dequantize()(c, rows, rows, false, true, y), std::invalid_argument);
+  EXPECT_THROW(ops::Dequantize()(c, rows, rows, true, false, y), std::invalid_argument);
+  ops::Dequantize()(c, rows, depth, false, true, y);
+  ops::Dequantize()(c, depth, rows, true, false, y);
+  expect_storage_eq(y, StorageView({2, 4}, std::vector<float>(8, 1)));
+}
+
+TEST(OpTest, DequantizeShortBias) {
+  const StorageView c({2, 4}, std::vector<int32_t>(8, 1));
+  const StorageView rows({2}, 1.f);
+  const StorageView depth({4}, 1.f);
+  const StorageView short_bias({1}, 2.f);
+  StorageView y;
+  EXPECT_THROW(ops::Dequantize()(c, rows, depth, false, true, y, &short_bias),
+               std::invalid_argument);
+  const StorageView scalar(1.f);
+  EXPECT_THROW(ops::Dequantize()(c, scalar, scalar, false, true, y, &short_bias),
+               std::invalid_argument);
+
+  for (const dim_t size : {4, 8}) {
+    const StorageView bias({size}, 2.f);
+    ops::Dequantize()(c, rows, depth, false, true, y, &bias);
+    expect_storage_eq(y, StorageView({2, 4}, 3.f));
+  }
+  ops::Dequantize()(c, rows, depth, false, true, y);
+  expect_storage_eq(y, StorageView({2, 4}, 1.f));
+  const StorageView full_bias({4}, 2.f);
+  ops::Dequantize()(c, scalar, scalar, false, true, y, &full_bias);
+  expect_storage_eq(y, StorageView({2, 4}, 3.f));
+}
+
+TEST(OpTest, Conv1DShortScale) {
+  const StorageView input({4, 2, 4}, std::vector<float>(32, 1));  // Batch of 4: runs in parallel.
+  const StorageView weight({4, 2, 1}, std::vector<int8_t>(8, 1));
+  const StorageView scale({2}, std::vector<float>(2, 1));
+  StorageView output;
+  // Must be catchable: the scales are used inside a parallel loop.
+  EXPECT_ANY_THROW(ops::Conv1D(1, 0)(input, weight, output, &scale));
 }
 
 TEST(OpTest, Squeeze) {

@@ -66,8 +66,9 @@ namespace ctranslate2 {
         apply_bias_and_activation(y, bias, _activation_type);
 
       } else {
-        const dim_t batch_size = a_scale.size();
         const dim_t depth = c.dim(-1);
+        // Not a_scale.size(): it is the depth when a is transposed.
+        const dim_t batch_size = depth > 0 ? c.size() / depth : 0;
 
         const auto* a_scale_data = a_scale.data<float>();
         const auto* b_scale_data = b_scale.data<float>();
