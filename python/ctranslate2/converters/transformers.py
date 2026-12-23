@@ -184,7 +184,9 @@ class TransformersConverter(Converter):
             return spec
         with torch.no_grad():
             config = transformers.AutoConfig.from_pretrained(
-                self._model_name_or_path, trust_remote_code=self._trust_remote_code
+                self._model_name_or_path,
+                trust_remote_code=self._trust_remote_code,
+                revision=self._revision,
             )
 
             config_name = config.__class__.__name__
@@ -231,7 +233,10 @@ class TransformersConverter(Converter):
                 tokenizer_kwargs["trust_remote_code"] = self._trust_remote_code
 
             tokenizer = self.load_tokenizer(
-                tokenizer_class, self._model_name_or_path, **tokenizer_kwargs
+                tokenizer_class,
+                self._model_name_or_path,
+                revision=self._revision,
+                **tokenizer_kwargs,
             )
 
             spec = loader(model, tokenizer)
@@ -260,7 +265,9 @@ class TransformersConverter(Converter):
         else:
             try:
                 path = huggingface_hub.hf_hub_download(
-                    repo_id=self._model_name_or_path, filename=filename
+                    repo_id=self._model_name_or_path,
+                    filename=filename,
+                    revision=self._revision,
                 )
             except huggingface_hub.utils.EntryNotFoundError:
                 path = None
