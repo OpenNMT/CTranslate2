@@ -4,7 +4,7 @@ set -e
 set -x
 set -o pipefail
 
-OPENBLAS_VERSION=0.3.28
+OPENBLAS_VERSION=0.3.34
 OPENBLAS_ROOT="$PWD/openblas-install"
 
 curl --netrc-optional -L -o openblas.tar.gz https://github.com/OpenMathLib/OpenBLAS/releases/download/v${OPENBLAS_VERSION}/OpenBLAS-${OPENBLAS_VERSION}.tar.gz

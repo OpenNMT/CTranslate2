@@ -7,8 +7,11 @@ namespace ctranslate2 {
 
     class FusedAttention : public Op {
     public:
-      explicit FusedAttention(bool allow_tiled = false, bool bidirectional_prefix = false)
-        : _allow_tiled(allow_tiled), _bidirectional_prefix(bidirectional_prefix) {}
+      // Opt in to tiled attention for standard BHTD queries and per-row
+      // prefix lengths. Unsupported configurations return false as usual.
+      explicit FusedAttention(bool allow_tiled = false)
+        : _allow_tiled(allow_tiled) {}
+
       bool operator()(const StorageView& queries,
                       const StorageView& keys,
                       const StorageView& values,
@@ -21,8 +24,6 @@ namespace ctranslate2 {
 
     private:
       const bool _allow_tiled;
-      // Prefix lengths are identical for every query and head of an item.
-      const bool _bidirectional_prefix;
       template <Device D>
       bool compute(const StorageView& queries,
                    const StorageView& keys,

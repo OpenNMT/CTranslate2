@@ -184,7 +184,9 @@ class TransformersConverter(Converter):
             return spec
         with torch.no_grad():
             config = transformers.AutoConfig.from_pretrained(
-                self._model_name_or_path, trust_remote_code=self._trust_remote_code
+                self._model_name_or_path,
+                trust_remote_code=self._trust_remote_code,
+                revision=self._revision,
             )
 
             config_name = config.__class__.__name__
@@ -231,7 +233,10 @@ class TransformersConverter(Converter):
                 tokenizer_kwargs["trust_remote_code"] = self._trust_remote_code
 
             tokenizer = self.load_tokenizer(
-                tokenizer_class, self._model_name_or_path, **tokenizer_kwargs
+                tokenizer_class,
+                self._model_name_or_path,
+                revision=self._revision,
+                **tokenizer_kwargs,
             )
 
             spec = loader(model, tokenizer)
@@ -260,7 +265,9 @@ class TransformersConverter(Converter):
         else:
             try:
                 path = huggingface_hub.hf_hub_download(
-                    repo_id=self._model_name_or_path, filename=filename
+                    repo_id=self._model_name_or_path,
+                    filename=filename,
+                    revision=self._revision,
                 )
             except huggingface_hub.utils.EntryNotFoundError:
                 path = None
@@ -2788,6 +2795,8 @@ class Gemma4Loader(ModelLoader):
 
     def get_model_spec(self, model):
         text_config = getattr(model.config, "text_config", model.config)
+        # Transformers >= 5.15 raises on global reads of per-layer attributes.
+        text_config.allow_global_per_layer_attribute_access = True
         num_layers = text_config.num_hidden_layers
         num_heads = text_config.num_attention_heads
         num_heads_kv = getattr(text_config, "num_key_value_heads", num_heads)
@@ -2809,6 +2818,16 @@ class Gemma4Loader(ModelLoader):
 
         # num_global_key_value_heads overrides num_key_value_heads for full-attention layers
         num_global_kv_heads = getattr(text_config, "num_global_key_value_heads", None)
+        if hasattr(text_config, "per_layer_config") and "full_attention" in (
+            text_config.layer_types or []
+        ):  # Newer Transformers keep the global values only as per-layer overrides.
+            full = text_config.per_layer_config[
+                text_config.layer_types.index("full_attention")
+            ]
+            global_head_dim, num_global_kv_heads = (
+                full.head_dim,
+                full.num_key_value_heads,
+            )
 
         # attention_k_eq_v: full-attention layers reuse key projection as value projection
         attention_k_eq_v = getattr(text_config, "attention_k_eq_v", False)
@@ -2892,8 +2911,7 @@ class Gemma4Loader(ModelLoader):
             v_norm=True,
         )
 
-        # Set it to 0 so the decoder processes all tokens at once; per-layer sliding_window
-        # set below handles KV-cache trimming for sliding-attention layers.
+        # Process all tokens at once and apply the window per attention layer.
         spec.decoder.sliding_window = np.dtype("int32").type(0)
 
         self._layer_types = layer_types
@@ -2926,6 +2944,7 @@ class Gemma4Loader(ModelLoader):
                 layer.self_attention.sliding_window = np.dtype("int32").type(
                     sliding_window
                 )
+                layer.self_attention.absolute_window = sliding_window > 0
 
         text_config = getattr(model.config, "text_config", model.config)
         final_softcap = getattr(text_config, "final_logit_softcapping", None)

@@ -220,7 +220,7 @@ namespace ctranslate2 {
                                dim_t window, dim_t offset,
                                float attn_logit_softcapping,
                                dim_t bidirectional_window,
-                               bool prefer_tiled_attention) {
+                               bool allow_tiled_attention) {
       PROFILE("dot_product_attention");
 
       if (!window && !attn_logit_softcapping && !bidirectional_window
@@ -230,7 +230,7 @@ namespace ctranslate2 {
           && !relative_attention_bias
           && !alibi
           && !attention
-          && ops::FusedAttention(prefer_tiled_attention, !is_decoder)(queries,
+          && ops::FusedAttention(allow_tiled_attention)(queries,
                                    keys,
                                    values,
                                    values_lengths,
@@ -267,7 +267,7 @@ namespace ctranslate2 {
                               alibi,
                               position_bias,
                               false, window, offset, attn_logit_softcapping,
-                              bidirectional_window, prefer_tiled_attention);
+                              bidirectional_window, allow_tiled_attention);
         transpose_op(standard_output, output);
         return;
       }
@@ -417,7 +417,7 @@ namespace ctranslate2 {
     }
 
     static bool prefer_tiled_attention(const models::Model& model, DataType dtype, dim_t head_dim) {
-#ifdef CT2_WITH_OMNIVOICE_FUSED_ATTENTION
+#if defined(CT2_WITH_CUDA) && defined(CT2_WITH_FLASH_ATTN)
       if (model.device() == Device::CUDA
           && model.config.is_object() && model.config.value("model_type", "") == "omnivoice"
           && (dtype == DataType::FLOAT16 || dtype == DataType::BFLOAT16)

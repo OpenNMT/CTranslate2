@@ -349,10 +349,6 @@ namespace ctranslate2 {
                  dim_t depth,
                  bool log);
 
-    // Hardware capability only; tiled_attention also validates shapes and flags.
-    // Paravirtual Metal devices may not expose the required simdgroup matrices.
-    bool supports_tiled_attention(DataType dtype, dim_t depth);
-
     void mask_merged_attention(DataType dtype, void* scores,
                                const int32_t* self_lengths,
                                const int32_t* memory_lengths, dim_t rows,
@@ -363,6 +359,11 @@ namespace ctranslate2 {
     // Computes softmax(scale * Q * K^T) * V for contiguous FP16 attention
     // matrices. Returns false when the shape is outside the specialized
     // decoder path so callers can use the generic operators.
+    // Capability only: dispatch also checks shapes, aliases and the disable flag.
+    bool supports_tiled_attention(DataType dtype, dim_t depth);
+
+    // Contiguous BHTD FP32/FP16 attention with optional BHT prefix lengths.
+    // Uses FP32 online softmax without materializing the attention matrix.
     bool tiled_attention(DataType dtype, const void* queries, const void* keys,
                          const void* values, const int32_t* lengths, void* output,
                          dim_t matrix_batch, dim_t queries_length, dim_t keys_length,

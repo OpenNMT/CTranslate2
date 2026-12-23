@@ -7,8 +7,8 @@ pip install "cmake==3.24.*"
 
 if [ "$CIBW_ARCHS" == "aarch64" ]; then
 
-    OPENBLAS_VERSION=0.3.26
-    curl -L -O https://github.com/xianyi/OpenBLAS/releases/download/v${OPENBLAS_VERSION}/OpenBLAS-${OPENBLAS_VERSION}.tar.gz
+    OPENBLAS_VERSION=0.3.34
+    curl -L -O https://github.com/OpenMathLib/OpenBLAS/releases/download/v${OPENBLAS_VERSION}/OpenBLAS-${OPENBLAS_VERSION}.tar.gz
     tar xf *.tar.gz && rm *.tar.gz
     cd OpenBLAS-*
     # NUM_THREADS: maximum value for intra_threads
@@ -40,7 +40,7 @@ else
     "$CUDACXX" --version
 
     "$(dirname "$0")/install_mkl.sh" 2025.3
-    "$(dirname "$0")/build_onednn.sh" 3.1.1
+    "$(dirname "$0")/build_onednn.sh" 3.5.3
     "$(dirname "$0")/build_openmpi.sh" 4.1.6
     export LD_LIBRARY_PATH="/usr/local/lib/:$LD_LIBRARY_PATH"
 fi

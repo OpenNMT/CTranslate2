@@ -1,6 +1,7 @@
 #pragma once
 
 #include <gtest/gtest.h>
+#include <array>
 
 #include "ctranslate2/devices.h"
 #include "ctranslate2/storage_view.h"
@@ -11,6 +12,16 @@ using namespace ctranslate2;
 
 const std::string& get_data_dir();
 std::string default_model_dir();
+
+// Deterministic CPU FP32 inputs; callers round to the tested dtype before
+// constructing their independent double-precision reference.
+void fill_attention_inputs(StorageView& queries, StorageView& keys, StorageView& values,
+                           std::array<float, 3> frequencies = {.017f, .024f, .009f},
+                           std::array<float, 3> scales = {.3f, 1.5f, .2f},
+                           std::array<float, 3> offsets = {0, 0, 0});
+StorageView reference_attention(const StorageView& queries, const StorageView& keys,
+                                const StorageView& values, const StorageView* lengths,
+                                float scale);
 
 #define ASSERT_RAISES(STMT, EXCEPT)                     \
   do {                                                  \

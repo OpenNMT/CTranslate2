@@ -16,7 +16,7 @@ namespace ctranslate2 {
       return false;
     }
 
-#ifndef CT2_WITH_OMNIVOICE_FUSED_ATTENTION
+#ifndef CT2_WITH_FLASH_ATTN
     template<>
     bool FusedAttention::compute<Device::CUDA>(const StorageView&,
                                                 const StorageView&,

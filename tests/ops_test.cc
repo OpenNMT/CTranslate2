@@ -1897,6 +1897,57 @@ TEST_P(OpDeviceFPTest, Conv1DLongOutput) {
   }
 }
 
+#ifdef CT2_WITH_CUDA
+TEST(GPUPrimitiveTest, Conv1DWideOffsets) {
+  SKIP_IF_NO_DEVICE(Device::CUDA);
+  // Only the center tap is in range. Truncating dilation to 32 bits would
+  // make the neighboring taps visible without requiring a huge allocation.
+  const dim_t dilation = (dim_t(1) << 32) + 1;
+  const StorageView input({1, 1, 3}, std::vector<float>{1, 2, 3});
+  const StorageView weight({1, 1, 3}, 1.f);
+  StorageView output(DataType::FLOAT32, Device::CUDA);
+  ops::Conv1D(1, dilation, dilation)(input.to(Device::CUDA), weight.to(Device::CUDA), output);
+  expect_storage_eq(output, input);
+}
+
+TEST(GPUPrimitiveTest, Conv1DLargeBatch) {
+  SKIP_IF_NO_DEVICE(Device::CUDA);
+  // One more batch item than the CUDA grid Z limit.
+  StorageView input({65536, 1, 1}, 1.f);
+  input.data<float>()[65535] = 2.f;
+  const StorageView weight({1, 1, 1}, 1.f);
+  StorageView output(DataType::FLOAT32, Device::CUDA);
+  ops::Conv1D()(input.to(Device::CUDA), weight.to(Device::CUDA), output);
+  expect_storage_eq(output, input);
+}
+
+TEST(GPUPrimitiveTest, Conv1DTiledWorkspace) {
+  SKIP_IF_NO_DEVICE(Device::CUDA);
+  // At 256 MiB the first case fits two of three items. The second
+  // splits one item across time, including a partial final tile.
+  constexpr dim_t length = 65537;
+  for (const dim_t taps : {173, 1025}) {
+    SCOPED_TRACE(taps);
+    const dim_t batch = taps == 173 ? 3 : 1;
+    const dim_t groups = taps == 173 ? 2 : 1;
+    StorageView input({batch, groups, 2 * length - 1});
+    StorageView weight({groups, 1, taps}, 0.f);
+    StorageView expected({batch, groups, length});
+    for (dim_t i = 0; i < input.size(); ++i)
+      input.data<float>()[i] = float(i % 17 - 8);
+    for (dim_t g = 0; g < groups; ++g)
+      weight.data<float>()[g * taps + taps / 2] = float(g + 1);
+    for (dim_t i = 0; i < batch * groups; ++i)
+      for (dim_t t = 0; t < length; ++t)
+        expected.data<float>()[i * length + t] =
+          input.data<float>()[i * input.dim(2) + 2 * t] * (i % groups + 1);
+    StorageView output(DataType::FLOAT32, Device::CUDA);
+    ops::Conv1D(2, taps / 2, 1, groups)(input.to(Device::CUDA), weight.to(Device::CUDA), output);
+    expect_storage_eq(output, expected);
+  }
+}
+#endif
+
 TEST_P(OpDeviceFPTest, Conv1DNoBias) {
   const Device device = GetParam().device;
   const DataType dtype = GetParam().dtype;
@@ -3558,68 +3609,6 @@ TEST_P(OpDeviceTest, OmniVoiceUnmaskMatchesCpuAcrossSortSizesAndTies) {
       expect_storage_eq(ids, expected);
       expect_storage_eq(status, expected_status);
     }
-}
-
-TEST_P(OpDeviceTest, FusedBidirectionalAttentionPrefixMasksAndTails) {
-  const auto device = GetParam();
-  if (device != Device::CUDA)
-    GTEST_SKIP();
-  for (const auto dtype : {DataType::FLOAT16, DataType::BFLOAT16}) {
-    for (const dim_t query_time : {dim_t(1), dim_t(65), dim_t(137)}) {
-      const dim_t key_time = query_time + 4;
-      constexpr dim_t batch = 3, heads = 2, depth = 128;
-      StorageView q({batch, heads, query_time, depth});
-      StorageView k({batch, heads, key_time, depth});
-      StorageView v(k.shape());
-      for (dim_t i = 0; i < q.size(); ++i)
-        q.data<float>()[i] = std::sin(float(i) * .17f) * (query_time == 65 ? 9.f : 1.f);
-      for (dim_t i = 0; i < k.size(); ++i) {
-        k.data<float>()[i] = std::cos(float(i) * .13f) * (query_time == 65 ? 7.f : 1.f);
-        v.data<float>()[i] = std::sin(float(i) * .07f);
-      }
-      // Compute the scalar reference from the exact low-precision inputs.
-      q = q.to(dtype).to_float32();
-      k = k.to(dtype).to_float32();
-      v = v.to(dtype).to_float32();
-      StorageView lengths({batch, heads, query_time}, int32_t(0));
-      StorageView expected(q.shape(), 0.f);
-      const float scale = 1.f / std::sqrt(float(depth));
-      for (dim_t b = 0; b < batch; ++b) {
-        const dim_t length = b == 0 ? 0 : (b == 1 ? 1 : key_time - 1);
-        for (dim_t h = 0; h < heads; ++h)
-          for (dim_t t = 0; t < query_time; ++t) {
-            lengths.data<int32_t>()[(b * heads + h) * query_time + t] = length;
-            std::vector<double> scores(length);
-            double maximum = -std::numeric_limits<double>::infinity();
-            for (dim_t s = 0; s < length; ++s) {
-              double dot = 0;
-              for (dim_t d = 0; d < depth; ++d)
-                dot += double(q.at<float>({b, h, t, d})) * k.at<float>({b, h, s, d});
-              scores[s] = dot * scale;
-              maximum = std::max(maximum, scores[s]);
-            }
-            double sum = 0;
-            for (auto& score : scores) {
-              score = std::exp(score - maximum);
-              sum += score;
-            }
-            for (dim_t d = 0; d < depth; ++d) {
-              double value = 0;
-              for (dim_t s = 0; s < length; ++s)
-                value += scores[s] / sum * v.at<float>({b, h, s, d});
-              expected.at<float>({b, h, t, d}) = value;
-            }
-          }
-      }
-      const auto dq = q.to(dtype).to(device), dk = k.to(dtype).to(device);
-      const auto dv = v.to(dtype).to(device), mask = lengths.to(device);
-      StorageView actual(dtype, device);
-      if (!ops::FusedAttention(true, true)(dq, dk, dv, &mask, scale, false, actual))
-        GTEST_SKIP() << "Fused bidirectional attention requires an Ampere or newer CUDA GPU";
-      expect_storage_eq(actual.to_float32(), expected, dtype == DataType::FLOAT16 ? 3e-3f : 3e-2f);
-      EXPECT_FALSE(ops::FusedAttention(true)(dq, dk, dv, &mask, scale, false, actual));
-    }
-  }
 }
 
 TEST_P(OpDeviceTest, OmniVoiceUnmaskReportsNonFiniteLogits) {
