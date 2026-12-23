@@ -386,6 +386,8 @@ namespace ctranslate2 {
           placeholder_type_ids.zero();
           inputs.emplace_back(std::move(placeholder_type_ids));
         } else {
+          if (token_type_ids.shape() != ids.shape())
+            throw std::invalid_argument("token_type_ids must have the same shape as ids");
           inputs.emplace_back(token_type_ids);
         }
       }

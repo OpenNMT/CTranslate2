@@ -27,6 +27,8 @@ namespace ctranslate2 {
       }
 
       case DataType::INT8: {
+        if (input.empty())
+          return;
         const dim_t batch_size = input.size() / input.dim(-1);
         if (scale.size() != batch_size)
           throw std::invalid_argument("INT8 dequantization expects per-batch scales");
@@ -51,6 +53,8 @@ namespace ctranslate2 {
                                 StorageView& y,
                                 const StorageView* bias) const {
       PROFILE("DequantizeGemmOutput");
+      if (bias && bias->size() < c.dim(-1))
+        throw std::invalid_argument("Dequantize: bias is smaller than the output depth");
       // The scales can come from the model file: check that they cover the output.
       if (!a_scale.is_scalar() || !b_scale.is_scalar()) {
         const dim_t depth = c.dim(-1);

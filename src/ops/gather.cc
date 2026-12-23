@@ -93,6 +93,8 @@ namespace ctranslate2 {
 
       const dim_t axis = _axis < 0 ? data.rank() + _axis : _axis;
       output.resize(compute_output_shape(data, input, axis));
+      if (output.empty())
+        return;
       DEVICE_AND_TYPE_DISPATCH(data.device(), data.dtype(),
                                (compute<D, T>(data, input, axis, _batch_dims, output)));
     }

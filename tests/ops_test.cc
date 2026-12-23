@@ -142,6 +142,30 @@ TEST(OpTest, DequantizeShortScale) {
   expect_storage_eq(y, StorageView({2, 4}, std::vector<float>(8, 1)));
 }
 
+TEST(OpTest, DequantizeShortBias) {
+  const StorageView c({2, 4}, std::vector<int32_t>(8, 1));
+  const StorageView rows({2}, 1.f);
+  const StorageView depth({4}, 1.f);
+  const StorageView short_bias({1}, 2.f);
+  StorageView y;
+  EXPECT_THROW(ops::Dequantize()(c, rows, depth, false, true, y, &short_bias),
+               std::invalid_argument);
+  const StorageView scalar(1.f);
+  EXPECT_THROW(ops::Dequantize()(c, scalar, scalar, false, true, y, &short_bias),
+               std::invalid_argument);
+
+  for (const dim_t size : {4, 8}) {
+    const StorageView bias({size}, 2.f);
+    ops::Dequantize()(c, rows, depth, false, true, y, &bias);
+    expect_storage_eq(y, StorageView({2, 4}, 3.f));
+  }
+  ops::Dequantize()(c, rows, depth, false, true, y);
+  expect_storage_eq(y, StorageView({2, 4}, 1.f));
+  const StorageView full_bias({4}, 2.f);
+  ops::Dequantize()(c, scalar, scalar, false, true, y, &full_bias);
+  expect_storage_eq(y, StorageView({2, 4}, 3.f));
+}
+
 TEST(OpTest, Conv1DShortScale) {
   const StorageView input({4, 2, 4}, std::vector<float>(32, 1));  // Batch of 4: runs in parallel.
   const StorageView weight({4, 2, 1}, std::vector<int8_t>(8, 1));

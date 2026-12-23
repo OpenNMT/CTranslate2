@@ -8,6 +8,8 @@ namespace ctranslate2 {
                  const dim_t max_time,
                  const dim_t pad_batch_to_multiple)
     : _batch_size(lengths.size()) {
+    if (lengths.empty())
+      throw std::invalid_argument("Padder requires non-empty lengths");
     const std::vector<int32_t> lengths_vec = lengths.to_vector<int32_t>();
     if (max_time < 0)
       _max_time = *std::max_element(lengths_vec.begin(), lengths_vec.end());
@@ -18,7 +20,7 @@ namespace ctranslate2 {
                                          [this](const int32_t length) {
                                            return length != _max_time;
                                          });
-    if (!has_padding)
+    if (!has_padding && _max_time > 0)
       return;
 
     const dim_t max_size = _max_time * _batch_size;
