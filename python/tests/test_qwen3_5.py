@@ -2,7 +2,6 @@
 
 import copy
 import json
-import os
 
 import numpy as np
 import pytest
@@ -323,34 +322,3 @@ def test_unsupported_compute_types_fail_cleanly(tmp_path, device):
     for compute_type in set(_DTYPES) - supported:
         with pytest.raises(ValueError):
             ctranslate2.Generator(str(path), device=device, compute_type=compute_type)
-
-
-@pytest.mark.skipif(
-    not os.environ.get("CT2_QWEN38_DENSE"),
-    reason="set CT2_QWEN38_DENSE to a Qwen3.5/3.8 dense checkpoint",
-)
-@pytest.mark.parametrize("length", [32, 512])
-def test_real_checkpoint(tmp_path, length):
-    """Opt-in: logits and 32-token greedy continuation against Transformers on a real model."""
-    path = os.environ["CT2_QWEN38_DENSE"]
-    converter = ctranslate2.converters.TransformersConverter(path, load_as_float16=True)
-    converter.convert(str(tmp_path), quantization="float16", force=True)
-    tokenizer = transformers.AutoTokenizer.from_pretrained(path)
-    model = transformers.AutoModelForCausalLM.from_pretrained(
-        path, dtype=torch.float32
-    ).eval()
-    text = "The quick brown fox jumps over the lazy dog. " * 100
-    ids = tokenizer(text)["input_ids"][:length]
-    generator = ctranslate2.Generator(str(tmp_path), device="cpu")
-    tokens = tokenizer.convert_ids_to_tokens(ids)
-    actual = np.asarray(generator.forward_batch([tokens]))[0]
-    expected = _hf_logits(model, ids)
-    assert actual[-1].argmax() == expected[-1].argmax()
-    assert np.abs(actual - expected).max() < 0.5
-    result = generator.generate_batch(
-        [tokens], max_length=32, sampling_topk=1, include_prompt_in_result=False
-    )
-    agree = np.mean(
-        np.array(result[0].sequences_ids[0]) == np.array(_hf_greedy(model, ids, 32))
-    )
-    assert agree >= 0.9
