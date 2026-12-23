@@ -234,6 +234,16 @@ _TRANSFORMERS_GENERATION_TESTS = [
         "<|im_start|> assistant Ċ <think> ĊĊ </think> ĊĊ The Ġcapital Ġof ĠPortugal Ġis ĠLisbon .",
     ),
     (
+        "Qwen/Qwen3.5-0.8B",
+        "<|im_start|> user Ċ What Ġis Ġthe Ġcapital Ġof ĠPortugal ? Ġ/ no _th ink Ċ <|im_end|> Ċ "
+        "<|im_start|> assistant Ċ",
+        50,
+        "<|im_start|> user Ċ What Ġis Ġthe Ġcapital Ġof ĠPortugal ? Ġ/ no _th ink Ċ <|im_end|> Ċ "
+        "<|im_start|> assistant Ċ <think> ĊĊ </think> ĊĊ The Ġcapital Ġof ĠPortugal Ġis "
+        "Ġ** Port o **. ĊĊ It Ġis Ġthe Ġlargest Ġcity Ġin ĠPortugal Ġand Ġthe Ġsecond -largest "
+        "Ġcity Ġin ĠEurope .",
+    ),
+    (
         "EleutherAI/pythia-14m",
         "The Ġcapital Ġof ĠFrance Ġis",
         20,
@@ -257,6 +267,9 @@ def test_transformers_generation(
     max_length,
     expected_tokens,
 ):
+    if model.startswith("Qwen/Qwen3.5"):
+        pytest.importorskip("transformers", minversion="5.22")
+
     converter = ctranslate2.converters.TransformersConverter(model)
     output_dir = str(tmp_dir.join("ctranslate2_model"))
     output_dir = converter.convert(output_dir)
