@@ -58,5 +58,21 @@ namespace ctranslate2 {
                       (compute<D, float>(query, key, value, log_decay, beta, state, output)));
     }
 
+    void GatedDeltaGates::operator()(StorageView& a, StorageView& b,
+                                     const StorageView& neg_exp_a_log,
+                                     const StorageView& dt_bias) const {
+      const dim_t heads = dt_bias.size();
+      for (const auto* t : {static_cast<const StorageView*>(&a), static_cast<const StorageView*>(&b),
+                            &neg_exp_a_log, &dt_bias}) {
+        if (t->dtype() != DataType::FLOAT32 || t->device() != a.device())
+          throw std::invalid_argument("GatedDeltaGates requires float32 tensors on the same device");
+      }
+      if (a.shape() != b.shape() || neg_exp_a_log.size() != heads || heads <= 0
+          || a.size() % heads != 0)
+        throw std::invalid_argument("GatedDeltaGates has incompatible shapes");
+      const ScopedDeviceSetter setter(a.device(), a.device_index());
+      DEVICE_DISPATCH(a.device(), (compute<D>(a, b, neg_exp_a_log, dt_bias)));
+    }
+
   }
 }

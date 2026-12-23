@@ -147,15 +147,17 @@ namespace ctranslate2 {
     }
 
     void CachingAllocator::clear_cache() {
-      {
-        std::lock_guard<std::mutex> lock(_mutex);
-        for (auto& pair : _free_blocks)
-          for (void* block : pair.second)
-            _base.free(block, -1);
-        _free_blocks.clear();
-        _cached_bytes = 0;
-      }
+      clear_cached_blocks();
       _base.clear_cache();
+    }
+
+    void CachingAllocator::clear_cached_blocks() {
+      std::lock_guard<std::mutex> lock(_mutex);
+      for (auto& pair : _free_blocks)
+        for (void* block : pair.second)
+          _base.free(block, -1);
+      _free_blocks.clear();
+      _cached_bytes = 0;
     }
 
   }
@@ -181,6 +183,12 @@ namespace ctranslate2 {
       return base_allocator;
     static cpu::CachingAllocator allocator(base_allocator, static_cast<size_t>(cache_mb) << 20);
     return allocator;
+  }
+
+  void clear_cpu_allocator_cache() {
+    auto& allocator = get_allocator<Device::CPU>();
+    if (auto* cache = dynamic_cast<cpu::CachingAllocator*>(&allocator))
+      cache->clear_cached_blocks();
   }
 
   namespace cpu {

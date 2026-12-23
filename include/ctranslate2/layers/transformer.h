@@ -2,6 +2,7 @@
 
 #include "ctranslate2/layers/attention.h"
 #include "ctranslate2/layers/flash_attention.h"
+#include "ctranslate2/layers/gated_delta_net_attention.h"
 #include "ctranslate2/layers/common.h"
 #include "ctranslate2/layers/moe.h"
 #include "ctranslate2/layers/decoder.h"
@@ -121,15 +122,22 @@ namespace ctranslate2 {
       }
 
       bool set_sequence_length_hint(dim_t length) const {
-        return _self_attention->set_sequence_length_hint(length);
+        return _self_attention && _self_attention->set_sequence_length_hint(length);
       }
 
-      const AttentionLayer& get_self_attention() const {
-        return *_self_attention;
+      // Null for gated DeltaNet (linear attention) layers, whose recurrent state is kept in the
+      // self_keys_i (convolution history) and self_values_i (delta state) cache slots.
+      const AttentionLayer* get_self_attention() const {
+        return _self_attention.get();
+      }
+
+      bool has_linear_attention() const {
+        return bool(_linear_attention);
       }
 
     private:
       const std::unique_ptr<AttentionLayer> _self_attention;
+      const std::unique_ptr<const GatedDeltaNetAttention> _linear_attention;
       const std::unique_ptr<const LayerNorm> _shared_layer_norm;
       const std::unique_ptr<const LayerNorm> _input_layer_norm;
       const std::unique_ptr<const LayerNorm> _post_attention_layer_norm;
@@ -154,6 +162,10 @@ namespace ctranslate2 {
 
       size_t num_input_features() const override {
         return _embeddings.num_inputs();
+      }
+
+      void check_input_ids(const std::vector<StorageView>& ids) const override {
+        _embeddings.check_ids(ids);
       }
 
       DataType output_type() const override {
@@ -190,6 +202,14 @@ namespace ctranslate2 {
 
       DecoderState initial_state(bool iterative_decoding = true) const override;
       bool set_sequence_length_hint(dim_t length) override;
+
+      void check_input_ids(const StorageView& ids) const override {
+        _embeddings.check_ids(ids);
+      }
+
+      dim_t input_vocabulary_size() const {
+        return _embeddings.vocabulary_size();
+      }
       bool replicate_state(const std::string& name) const override;
 
       void operator()(dim_t step,
@@ -222,6 +242,9 @@ namespace ctranslate2 {
         return _proj;
       }
 
+      // First layer using regular attention (hybrid models may start with linear attention).
+      const AttentionLayer& first_self_attention() const;
+
       void decode(const StorageView& ids,
                   const StorageView* lengths,
                   dim_t step,
@@ -244,6 +267,7 @@ namespace ctranslate2 {
       const bool _use_flash_attention;
       const std::vector<std::unique_ptr<const TransformerDecoderLayer>> _layers;
       const bool _mps_compact_cache;
+      const bool _has_linear_attention;
       const std::unique_ptr<PositionEncoder> _position_encoder;
       const bool _with_encoder_attention;
       std::vector<std::vector<dim_t>> _alignment_heads;

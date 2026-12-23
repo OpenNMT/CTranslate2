@@ -1,8 +1,33 @@
 ## Unreleased
 
+## [v4.9.4](https://github.com/OpenNMT/CTranslate2/releases/tag/v4.9.4) (2026-12-17)
+
+### New features
+
+* Add optimized Whisper timestamp rules on CPU, CUDA/HIP and Metal. The rules are decided on the host and applied to all batch rows in one device pass, replacing the per-row token masking and full log-softmax, which speeds up Whisper generation with timestamps (#2231, #2238) by [@yairl](https://github.com/yairl) and [@TBO22](https://github.com/TBO22). The optimized path is enabled by default; to fall back to the generic token-masking and log-softmax path for troubleshooting, set `CT2_USE_FUSED_TIMESTAMP_RULES=0`
+
 ### Fixes and improvements
 
-* Preserve Gemma 2 attention softcapping and per-layer sliding windows (#2211) by [@TBO22](https://github.com/TBO22). Existing models require reconversion. These settings use generic attention instead of fused/FlashAttention kernels, which can reduce throughput
+* Select the CPU allocator at runtime (#2166) by [@niyongsheng](https://github.com/niyongsheng)
+* Preserve Gemma 2 attention softcapping and per-layer sliding windows, and fix Gemma 3 attention windows for long prompts (#2211, #2247) by [@TBO22](https://github.com/TBO22) and [@jordimas](https://github.com/jordimas). Existing Gemma 2 models require reconversion. These settings use generic attention instead of fused/FlashAttention kernels, which can reduce throughput
+* Export attention softcapping for T5Gemma (#2246) by [@jordimas](https://github.com/jordimas)
+* Prevent T5Gemma2 overflow on CUDA and ROCm, and keep MPS T5Gemma2 activations in FP32 with FP16 weights (#2241, #2176) by [@jordimas](https://github.com/jordimas) and [@TBO22](https://github.com/TBO22)
+* Keep decoder and encoder masks separate in merged attention (#2175) by [@TBO22](https://github.com/TBO22)
+* Fix the Wav2Vec2-BERT adapter dropping the feed-forward output (#2235) by [@jordimas](https://github.com/jordimas)
+* Fix CUDA Conv1D launches for long inputs (#2244) by [@jordimas](https://github.com/jordimas)
+* Speed up CUDA and HIP RMSNorm for narrow rows (#2229) by [@TBO22](https://github.com/TBO22)
+* Optimize Metal GEMM layouts, pointwise convolution, and tensor indexing (#2230) by [@TBO22](https://github.com/TBO22)
+* Compare Whisper GPU timestamp ranges using signed token IDs (#2242) by [@jordimas](https://github.com/jordimas)
+* Validate the Whisper generation prompt batch size (#2216) by [@jordimas](https://github.com/jordimas)
+* Fix Ruy float32 GEMM when beta is not zero (#2221) by [@jordimas](https://github.com/jordimas)
+* Make compute type inference independent of variable order (#2224) by [@jordimas](https://github.com/jordimas)
+* Record the CTranslate2 version and model type in `config.json` at conversion time (#2214) by [@jordimas](https://github.com/jordimas)
+* Fix the Eole converter import with eole 0.7.0 (#2234) by [@chsu-amd](https://github.com/chsu-amd)
+* Add primitive ops and kernels for Silero VAD (#2179) by [@jordimas](https://github.com/jordimas)
+* Guard lazy Drama3 reference encoder initialization with a mutex (#2237) by [@jordimas](https://github.com/jordimas)
+* Document retained host memory after GPU model loading (#2220) by [@jordimas](https://github.com/jordimas)
+* Update spdlog to v1.14.1 (#2215) by [@jordimas](https://github.com/jordimas)
+* Speed up CI on pull requests, fix the macOS Intel wheel job, and let GPU tests skip themselves without a device (#2217, #2236, #2245, #2248) by [@jordimas](https://github.com/jordimas)
 
 ## [v4.9.3](https://github.com/OpenNMT/CTranslate2/releases/tag/v4.9.3) (2026-12-12)
 

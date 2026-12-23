@@ -16,6 +16,10 @@ namespace ctranslate2 {
                              StorageView& output) const {
       PROFILE("RMSNorm");
 
+      if (gamma.size() != input.dim(-1))
+        throw std::invalid_argument("RMSNorm: gamma must have size "
+                                    + std::to_string(input.dim(-1)));
+
       output.resize_as(input);
 
       DEVICE_AND_FLOAT_DISPATCH("RMSNorm", input.device(), input.dtype(),

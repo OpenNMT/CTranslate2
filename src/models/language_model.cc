@@ -68,6 +68,29 @@ namespace ctranslate2 {
       return results;
     }
 
+    static void check_forward_inputs(const StorageView& ids, const StorageView& lengths) {
+      if (ids.rank() != 2)
+        throw std::invalid_argument("Expected input ids to have 2 dimensions, but got "
+                                    + std::to_string(ids.rank())
+                                    + " dimension(s) instead");
+      if (lengths.size() != ids.dim(0))
+        throw std::invalid_argument("Expected lengths vector to have size "
+                                    + std::to_string(ids.dim(0))
+                                    + ", but got size "
+                                    + std::to_string(lengths.size())
+                                    + " instead");
+
+      bool has_tokens = false;
+      for (const auto length : lengths.to_vector<int32_t>()) {
+        if (length < 0 || length > ids.dim(1))
+          throw std::invalid_argument("Sequence lengths must be between 0 and "
+                                      + std::to_string(ids.dim(1)));
+        has_tokens |= length > 0;
+      }
+      if (!has_tokens)
+        throw std::invalid_argument("At least one sequence in the batch must be non-empty");
+    }
+
     StorageView
     SequenceGeneratorReplica::forward(const std::vector<std::vector<std::string>>& tokens,
                                       const bool return_log_probs) {
@@ -91,6 +114,8 @@ namespace ctranslate2 {
       const auto& model = *this->model();
       const auto device = model.device();
       const auto scoped_device_setter = model.get_scoped_device_setter();
+
+      check_forward_inputs(ids, lengths);
 
       StorageView output;
       if (ids.device() != device)
@@ -286,18 +311,8 @@ namespace ctranslate2 {
     }
 
     StorageView DecoderReplica::forward(const StorageView& ids, const StorageView& lengths) {
-      if (ids.rank() != 2)
-        throw std::invalid_argument("Expected input ids to have 2 dimensions, but got "
-                                    + std::to_string(ids.rank())
-                                    + " dimension(s) instead");
-      if (lengths.size() != ids.dim(0))
-        throw std::invalid_argument("Expected lengths vector to have size "
-                                    + std::to_string(ids.dim(0))
-                                    + ", but got size "
-                                    + std::to_string(lengths.size())
-                                    + " instead");
-
       auto& decoder = *_decoder;
+      decoder.check_input_ids(ids);
 
       decoder.update_output_layer(_model->preferred_size_multiple());
       auto state = decoder.initial_state(/*iterative_decoding=*/false);
@@ -332,6 +347,8 @@ namespace ctranslate2 {
       const auto device = model.device();
       const auto scoped_device_setter = model.get_scoped_device_setter();
 
+      check_forward_inputs(ids, lengths);
+
       StorageView input_token_type_ids = layers::make_sequence_inputs(token_type_ids, device);
       EncoderForwardOutput output;
 
@@ -362,17 +379,6 @@ namespace ctranslate2 {
     EncoderReplica::forward_impl(const StorageView& ids,
                                  const StorageView& lengths,
                                  const StorageView& token_type_ids) {
-      if (ids.rank() != 2)
-        throw std::invalid_argument("Expected input ids to have 2 dimensions, but got "
-                                    + std::to_string(ids.rank())
-                                    + " dimension(s) instead");
-      if (lengths.size() != ids.dim(0))
-        throw std::invalid_argument("Expected lengths vector to have size "
-                                    + std::to_string(ids.dim(0))
-                                    + ", but got size "
-                                    + std::to_string(lengths.size())
-                                    + " instead");
-
       const Device device = _model->device();
       const DataType dtype = _encoder->output_type();
 
@@ -384,9 +390,13 @@ namespace ctranslate2 {
           placeholder_type_ids.zero();
           inputs.emplace_back(std::move(placeholder_type_ids));
         } else {
+          if (token_type_ids.shape() != ids.shape())
+            throw std::invalid_argument("token_type_ids must have the same shape as ids");
           inputs.emplace_back(token_type_ids);
         }
       }
+
+      _encoder->check_input_ids(inputs);
 
       StorageView last_hidden_state(dtype, device);
       (*_encoder)(inputs, lengths, last_hidden_state);

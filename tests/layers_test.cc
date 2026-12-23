@@ -3,6 +3,9 @@
 #include "ctranslate2/padder.h"
 
 class LayerDeviceFPTest : public ::testing::TestWithParam<FloatType> {
+  void SetUp() override {
+    SKIP_IF_NO_DEVICE(GetParam().device);
+  }
 };
 
 TEST(LayerTest, MakeRelativePositions1D) {
@@ -306,6 +309,26 @@ TEST(LayerTest, Padder) {
   expect_storage_eq(x, w_padding);
 }
 
+TEST(LayerTest, PadderEmptyFirstSequence) {
+  const StorageView lengths({2}, std::vector<int32_t>{0, 2});
+  const Padder padder(lengths, /*max_time=*/2);
+
+  StorageView x({2}, std::vector<int32_t>{7, 8});
+  padder.add_padding(x);
+  expect_storage_eq(x, StorageView({2, 2}, std::vector<int32_t>{7, 7, 7, 8}));
+}
+
+TEST(LayerTest, PadderAllEmptySequences) {
+  const StorageView lengths({2}, std::vector<int32_t>{0, 0});
+  EXPECT_THROW(Padder(lengths, /*max_time=*/2), std::invalid_argument);
+}
+
+TEST(LayerTest, PadderEmptyLengths) {
+  const StorageView lengths({0}, DataType::INT32);
+  for (const dim_t max_time : {-1, 0, 2})
+    EXPECT_THROW(Padder(lengths, max_time), std::invalid_argument);
+}
+
 TEST(LayerTest, PadderToMultiple) {
   const StorageView lengths({3}, std::vector<int32_t>{2, 3, 1});
   const Padder padder(lengths, /*max_time=*/4, /*pad_batch_to_multiple=*/8);
@@ -391,6 +414,7 @@ protected:
 };
 
 TEST(GPULayerTest, T5GemmaPromotesNormsAtLoadOnlyForGPUHalfCompute) {
+  SKIP_IF_NO_DEVICE(gpu_device);
   for (DataType saved_dtype : {DataType::FLOAT16, DataType::FLOAT32})
     for (Device device : {Device::CPU, gpu_device})
       for (bool merged : {false, true}) {
@@ -416,6 +440,7 @@ TEST(GPULayerTest, T5GemmaPromotesNormsAtLoadOnlyForGPUHalfCompute) {
 }
 
 TEST(GPULayerTest, T5GemmaPaddingRemovalRetainsMixedPrecisionResults) {
+  SKIP_IF_NO_DEVICE(gpu_device);
   T5GemmaPrecisionModel model(DataType::FLOAT16, gpu_device, true);
   ASSERT_TRUE(Padder::allow_padding_removal(gpu_device, model.effective_compute_type()));
   layers::Embeddings embeddings(model, "embeddings");
@@ -452,6 +477,7 @@ protected:
 };
 
 TEST(GPULayerTest, PreservedEmbeddingStorageDoesNotEnableT5GemmaPromotion) {
+  SKIP_IF_NO_DEVICE(gpu_device);
   for (Device device : {Device::CPU, gpu_device})
     for (DataType saved_dtype : {DataType::FLOAT16, DataType::FLOAT32})
       for (ComputeType compute_type : {ComputeType::FLOAT16, ComputeType::FLOAT32}) {

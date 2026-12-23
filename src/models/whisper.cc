@@ -245,6 +245,9 @@ namespace ctranslate2 {
       size_t sot_index = 0;
       size_t prompt_length = 0;  // Length of the prompt before the text tokens.
       check_prompts(prompts, _sot_id, _no_timestamps_id, sot_index, prompt_length);
+      for (const auto& prompt : prompts)
+        layers::check_token_ids(
+          prompt.data(), prompt.size(), _decoder->input_vocabulary_size());
 
       const auto& vocabulary = _model->get_vocabulary();
       const auto scoped_device_setter = _model->get_scoped_device_setter();
@@ -453,6 +456,12 @@ namespace ctranslate2 {
               + " frames for the given features");
         }
       }
+
+      layers::check_token_ids(
+        start_sequence.data(), start_sequence.size(), _decoder->input_vocabulary_size());
+      for (const auto& text_sequence : text_tokens)
+        layers::check_token_ids(
+          text_sequence.data(), text_sequence.size(), _decoder->input_vocabulary_size());
 
       const auto alignment_heads = _model->config.find("alignment_heads");
       if (alignment_heads == _model->config.end())

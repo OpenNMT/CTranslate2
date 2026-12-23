@@ -24,6 +24,7 @@
 #include "ctranslate2/profiler.h"
 #include "mps/utils.h"
 #include "ctranslate2/random.h"
+#include "ctranslate2/storage_view.h"
 
 namespace ctranslate2 {
   namespace mps {
@@ -33,6 +34,123 @@ namespace ctranslate2 {
 #include <metal_stdlib>
 #include <metal_simdgroup_matrix>
 using namespace metal;
+
+// Each thread owns one channel and its history, oldest sample first.
+kernel void causal_depthwise_conv1d(device const float* x [[buffer(0)]],
+                                   device const float* weights [[buffer(1)]],
+                                   device const float* bias [[buffer(2)]],
+                                   device float* history [[buffer(3)]],
+                                   device float* output [[buffer(4)]],
+                                   constant ulong* args [[buffer(5)]],
+                                   uint id [[thread_position_in_grid]]) {
+  const ulong steps = args[0], channels = args[1], width = args[2], past = width - 1;
+  const ulong c = id % channels, start = (id / channels) * steps * channels + c;
+  const float offset = args[3] ? bias[c] : 0.f;
+  const bool silu = args[4] != 0;
+  weights += c * width;
+  history += id * past;
+  if (width == 4) {
+    float a = history[0], b = history[1], d = history[2];
+    for (ulong t = 0; t < steps; ++t) {
+      const ulong i = start + t * channels;
+      const float v = offset + a * weights[0] + b * weights[1] + d * weights[2] + x[i] * weights[3];
+      output[i] = silu ? v / (1.f + exp(-v)) : v;
+      a = b;
+      b = d;
+      d = x[i];
+    }
+    history[0] = a;
+    history[1] = b;
+    history[2] = d;
+    return;
+  }
+  // Read the concatenation of history and input without materializing it.
+  for (ulong t = 0; t < steps; ++t) {
+    float v = offset;
+    for (ulong j = 0; j < width; ++j) {
+      const ulong i = t + j;
+      v += weights[j] * (i < past ? history[i] : x[start + (i - past) * channels]);
+    }
+    output[start + t * channels] = silu ? v / (1.f + exp(-v)) : v;
+  }
+  for (ulong j = 0; j < past; ++j) {
+    const ulong i = steps + j;
+    history[j] = i < past ? history[i] : x[start + (i - past) * channels];
+  }
+}
+
+kernel void gated_delta_gates(device float* a [[buffer(0)]],
+                              device float* b [[buffer(1)]],
+                              device const float* neg_exp_a_log [[buffer(2)]],
+                              device const float* dt_bias [[buffer(3)]],
+                              constant ulong& heads [[buffer(4)]],
+                              uint i [[thread_position_in_grid]]) {
+  const ulong h = i % heads;
+  const float x = a[i] + dt_bias[h];
+  // Metal lacks log1p. Use its first two terms when adding 1 loses precision.
+  const float z = exp(-abs(x));
+  const float softplus = max(x, 0.f) + (z < 0.0004f ? z * (1.f - 0.5f * z) : log(1.f + z));
+  a[i] = neg_exp_a_log[h] * softplus;
+  b[i] = 1.f / (1.f + exp(-b[i]));
+}
+
+// As on CUDA, one thread owns a state column across all time steps. Keep
+// common key widths private so prefill only reads and writes state once.
+template <uint KeyDim>
+kernel void gated_delta_net(device const float* q [[buffer(0)]],
+                            device const float* k [[buffer(1)]],
+                            device const float* v [[buffer(2)]],
+                            device const float* log_decay [[buffer(3)]],
+                            device const float* beta [[buffer(4)]],
+                            device float* state [[buffer(5)]],
+                            device float* output [[buffer(6)]],
+                            constant ulong* args [[buffer(7)]],
+                            uint id [[thread_position_in_grid]]) {
+  const ulong steps = args[0], heads = args[1], group = heads / args[2];
+  const ulong kd = KeyDim ? KeyDim : args[3], vd = args[4];
+  const ulong bh = id / vd, col = id % vd;
+  state += bh * kd * vd + col;
+  float memory[KeyDim ? KeyDim : 1];
+  if (KeyDim)
+    for (ulong i = 0; i < kd; ++i)
+      memory[i] = state[i * vd];
+  const float scale = rsqrt(float(kd));
+  for (ulong t = 0; t < steps; ++t) {
+    const ulong row = (bh / heads * steps + t) * heads + bh % heads;
+    const ulong key = row / group * kd;
+    const float decay = exp(log_decay[row]);
+    float prediction = 0.f;
+    for (ulong i = 0; i < kd; ++i) {
+      const float cell = (KeyDim ? memory[i] : state[i * vd]) * decay;
+      if (KeyDim)
+        memory[i] = cell;
+      prediction += k[key + i] * cell;
+    }
+    const float residual = beta[row] * (v[row * vd + col] - prediction);
+    float value = 0.f;
+    for (ulong i = 0; i < kd; ++i) {
+      const float cell = (KeyDim ? memory[i] : state[i * vd] * decay) + k[key + i] * residual;
+      if (KeyDim)
+        memory[i] = cell;
+      else
+        state[i * vd] = cell;
+      value += q[key + i] * scale * cell;
+    }
+    output[row * vd + col] = value;
+  }
+  if (KeyDim)
+    for (ulong i = 0; i < kd; ++i)
+      state[i * vd] = memory[i];
+}
+
+#define INSTANTIATE_DELTA(D) \
+  template [[host_name("gated_delta_net_" #D)]] kernel void gated_delta_net<D>( \
+    device const float*, device const float*, device const float*, device const float*, \
+    device const float*, device float*, device float*, constant ulong*, uint);
+INSTANTIATE_DELTA(0)
+INSTANTIATE_DELTA(64)
+INSTANTIATE_DELTA(128)
+#undef INSTANTIATE_DELTA
 
 struct ElementwiseArgs {
   ulong size;
@@ -1915,6 +2033,30 @@ SPLIT2_KERNEL(split2_i8, char)
 SPLIT2_KERNEL(split2_i16, short)
 SPLIT2_KERNEL(split2_i32, int)
 
+// Split the fused QKV/Z/B/A and Q/K/V/gate projections in one dispatch.
+#define SPLIT4_KERNEL(NAME, TYPE)                                                    \
+kernel void NAME(device const TYPE* input [[buffer(0)]],                             \
+                 device TYPE* a [[buffer(1)]],                                       \
+                 device TYPE* b [[buffer(2)]],                                       \
+                 device TYPE* c [[buffer(3)]],                                       \
+                 device TYPE* d [[buffer(4)]],                                       \
+                 constant ulong* sizes [[buffer(5)]],                                \
+                 uint gid [[thread_position_in_grid]]) {                             \
+  const ulong ab = sizes[0] + sizes[1], abc = ab + sizes[2];                         \
+  const ulong width = abc + sizes[3], row = gid / width, col = gid % width;          \
+  if (col < sizes[0]) a[row * sizes[0] + col] = input[gid];                          \
+  else if (col < ab) b[row * sizes[1] + col - sizes[0]] = input[gid];                \
+  else if (col < abc) c[row * sizes[2] + col - ab] = input[gid];                     \
+  else d[row * sizes[3] + col - abc] = input[gid];                                   \
+}
+
+SPLIT4_KERNEL(split4_f32, float)
+SPLIT4_KERNEL(split4_f16, half)
+SPLIT4_KERNEL(split4_bf16, ushort)
+SPLIT4_KERNEL(split4_i8, char)
+SPLIT4_KERNEL(split4_i16, short)
+SPLIT4_KERNEL(split4_i32, int)
+
 #define SPLIT3_KERNEL(NAME, TYPE)                                                    \
 kernel void NAME(device const TYPE* input [[buffer(0)]],                             \
                  device TYPE* a [[buffer(1)]],                                       \
@@ -2436,11 +2578,12 @@ kernel void NAME(device const TYPE4* a [[buffer(0)]],                           
   const uint i2 = local / args.d1;                                                   \
   const uint i1 = local - i2 * args.d1;                                              \
   const uint source_block = (batch * args.d1 + i1) * args.d2 + i2;                   \
-  for (uint v = tid; v < args.d3_vectors; v += nt)                                  \
+  for (ulong v = tid; v < args.d3_vectors; v += nt)                                 \
     b[block * args.d3_vectors + v] = a[source_block * args.d3_vectors + v];          \
 }
 
 TRANSPOSE_0213_VEC4_KERNEL(transpose_0213_vec4_f16, half4)
+TRANSPOSE_0213_VEC4_KERNEL(transpose_0213_vec4_f32, float4)
 
 #define SOFTMAX_KERNEL(NAME, TYPE, LOAD, STORE)                                        \
 kernel void NAME(device const TYPE* x [[buffer(0)]],                                   \
@@ -2901,17 +3044,17 @@ RMS_NORM_KERNEL(rms_norm_f32, float, load_value<float>, store_value<float>)
 RMS_NORM_KERNEL(rms_norm_f16, half, load_value<half>, store_value<half>)
 RMS_NORM_KERNEL(rms_norm_bf16, ushort, load_value_bf16, store_value_bf16)
 
-#define ROTARY_KERNEL(NAME, TYPE, LOAD, STORE)                                         \
+#define ROTARY_KERNEL(NAME, TYPE, LOAD, STORE, INDEX)                                 \
 kernel void NAME(device const TYPE* input [[buffer(0)]],                               \
                  device const TYPE* sinv [[buffer(1)]],                                \
                  device const TYPE* cosv [[buffer(2)]],                                \
                  device TYPE* output [[buffer(3)]],                                    \
                  constant RotaryArgs& args [[buffer(4)]],                              \
                  uint gid [[thread_position_in_grid]]) {                               \
-  ulong idx = (ulong)gid;                                                              \
+  INDEX idx = INDEX(gid);                                                             \
   if (idx >= args.size) return;                                                        \
-  ulong i = idx % args.depth;                                                          \
-  ulong t = (idx / args.depth / args.interleaved_heads) % args.max_time;                                        \
+  INDEX i = idx % INDEX(args.depth);                                                  \
+  INDEX t = (idx / INDEX(args.depth) / INDEX(args.interleaved_heads)) % INDEX(args.max_time); \
   if (i >= args.ndims) {                                                               \
     output[idx] = input[idx];                                                          \
     return;                                                                            \
@@ -2934,23 +3077,29 @@ kernel void NAME(device const TYPE* input [[buffer(0)]],                        
   STORE(output, idx, LOAD(input, idx) * c + rotated * s);                              \
 }
 
-ROTARY_KERNEL(rotary_f32, float, load_value<float>, store_value<float>)
-ROTARY_KERNEL(rotary_f16, half, load_value<half>, store_value<half>)
-ROTARY_KERNEL(rotary_bf16, ushort, load_value_bf16, store_value_bf16)
+ROTARY_KERNEL(rotary_f32, float, load_value<float>, store_value<float>, ulong)
+ROTARY_KERNEL(rotary_f16, half, load_value<half>, store_value<half>, ulong)
+ROTARY_KERNEL(rotary_bf16, ushort, load_value_bf16, store_value_bf16, ulong)
 
-#define IM2COL_KERNEL(NAME, TYPE)                                                      \
+ROTARY_KERNEL(rotary_f32_u32, float, load_value<float>, store_value<float>, uint)
+ROTARY_KERNEL(rotary_f16_u32, half, load_value<half>, store_value<half>, uint)
+ROTARY_KERNEL(rotary_bf16_u32, ushort, load_value_bf16, store_value_bf16, uint)
+
+#define IM2COL_KERNEL(NAME, TYPE, INDEX)                                               \
 kernel void NAME(device const TYPE* input [[buffer(0)]],                               \
                  device TYPE* output [[buffer(1)]],                                    \
                  constant Im2Col1DArgs& args [[buffer(2)]],                            \
                  uint gid [[thread_position_in_grid]]) {                               \
-  ulong idx = (ulong)gid;                                                              \
+  INDEX idx = INDEX(gid);                                                              \
   if (idx >= args.total) return;                                                       \
-  ulong c = idx % args.k;                                                              \
-  ulong t = (idx / args.k) % args.output_length;                                       \
-  ulong g = (idx / (args.k * args.output_length)) % args.groups;                       \
-  ulong b = idx / (args.groups * args.output_length * args.k);                         \
-  ulong c_offset = c / args.kernel_size;                                               \
-  ulong k_offset = c - c_offset * args.kernel_size;                                    \
+  const INDEX width = INDEX(args.k), length = INDEX(args.output_length);              \
+  const INDEX groups = INDEX(args.groups), kernel_width = INDEX(args.kernel_size);    \
+  INDEX c = idx % width;                                                              \
+  INDEX t = (idx / width) % length;                                                    \
+  INDEX g = (idx / (width * length)) % groups;                                        \
+  INDEX b = idx / (groups * length * width);                                          \
+  INDEX c_offset = c / kernel_width;                                                  \
+  INDEX k_offset = c - c_offset * kernel_width;                                       \
   long in_t = long(t) * long(args.stride) - long(args.padding) +                       \
               long(args.dilation) * long(k_offset);                                    \
   TYPE v = TYPE(0);                                                                    \
@@ -2962,9 +3111,12 @@ kernel void NAME(device const TYPE* input [[buffer(0)]],                        
   output[idx] = v;                                                                     \
 }
 
-IM2COL_KERNEL(im2col_conv1d_f32, float)
-IM2COL_KERNEL(im2col_conv1d_f16, half)
-IM2COL_KERNEL(im2col_conv1d_bf16, ushort)
+IM2COL_KERNEL(im2col_conv1d_f32, float, ulong)
+IM2COL_KERNEL(im2col_conv1d_f16, half, ulong)
+IM2COL_KERNEL(im2col_conv1d_bf16, ushort, ulong)
+IM2COL_KERNEL(im2col_conv1d_f32_u32, float, uint)
+IM2COL_KERNEL(im2col_conv1d_f16_u32, half, uint)
+IM2COL_KERNEL(im2col_conv1d_bf16_u32, ushort, uint)
 
 )METAL"
 // Shader fragments have declaration dependencies; preserve this order.
@@ -2979,6 +3131,7 @@ IM2COL_KERNEL(im2col_conv1d_bf16, ushort)
 #include "mps/mixed_gemm_metal.h"
 #include "mps/int4_metal.h"
 #include "mps/precise_dense_metal.h"
+#include "tiled_attention_metal.inc"
 ;
       // clang-format on
 
@@ -3622,9 +3775,14 @@ IM2COL_KERNEL(im2col_conv1d_bf16, ushort)
                          const std::vector<std::pair<const void*, size_t>>& buffers,
                          const void* args,
                          size_t args_size,
-                         NSUInteger args_index) {
+                         NSUInteger args_index,
+                         NSUInteger max_threads = 256) {
         if (size == 0)
           return;
+        // These kernels receive thread_position_in_grid as uint. Widening
+        // their argument arithmetic does not widen that grid coordinate.
+        if (size > UINT32_MAX)
+          throw std::invalid_argument("MPS 1D dispatch exceeds the 32-bit thread index range");
 
         id<MTLComputePipelineState> state = pipeline(name);
         id<MTLComputeCommandEncoder> encoder =
@@ -3637,7 +3795,7 @@ IM2COL_KERNEL(im2col_conv1d_bf16, ushort)
           [encoder setBytes:args length:args_size atIndex:args_index];
 
         const NSUInteger simd_width = std::max<NSUInteger>(1, state.threadExecutionWidth);
-        NSUInteger threads = std::min<NSUInteger>(256, state.maxTotalThreadsPerThreadgroup);
+        NSUInteger threads = std::min(max_threads, state.maxTotalThreadsPerThreadgroup);
         if (threads >= simd_width)
           threads = std::max<NSUInteger>(simd_width, (threads / simd_width) * simd_width);
         MTLSize grid = MTLSizeMake(static_cast<NSUInteger>(size), 1, 1);
@@ -3893,16 +4051,27 @@ IM2COL_KERNEL(im2col_conv1d_bf16, ushort)
 
     static bool mps_matrix_layout_supported(dim_t rows,
                                             dim_t columns,
-                                            dim_t leading_dimension,
-                                            size_t element_size) {
-      if (rows <= 0 || columns <= 0 || leading_dimension < columns)
-        return false;
-      const size_t row_bytes = static_cast<size_t>(leading_dimension) * element_size;
-      return row_bytes % 16 == 0;
+                                            dim_t leading_dimension) {
+      // MPSMatrixDescriptor requires element-aligned rows. The stride returned
+      // by rowBytesForColumns is a performance recommendation, not a minimum
+      // alignment: tightly packed odd widths are valid too.
+      return rows > 0 && columns > 0 && leading_dimension >= columns;
     }
 
     static bool fits_u32(dim_t value) {
       return value >= 0 && static_cast<uint64_t>(value) <= UINT32_MAX;
+    }
+
+    static bool mps_matrix_shape_preferred(dim_t m, dim_t n,
+                                            dim_t lda, dim_t ldb, dim_t ldc,
+                                            size_t element_size) {
+      // Newly admitted odd row strides help prefill, but MPSMatrix is slower
+      // than the generic kernel for narrow beam-search attention matrices.
+      // Preserve the previous dispatch for small, already aligned matrices.
+      return std::min(m, n) >= 32
+        || ((static_cast<size_t>(lda) * element_size) % 16 == 0
+            && (static_cast<size_t>(ldb) * element_size) % 16 == 0
+            && (static_cast<size_t>(ldc) * element_size) % 16 == 0);
     }
 
     static bool small_m5_gemm_layout_supported(const void* a,
@@ -4158,7 +4327,11 @@ IM2COL_KERNEL(im2col_conv1d_bf16, ushort)
           && fits_u32(std::max<dim_t>(stridea, 0))
           && fits_u32(std::max<dim_t>(strideb, 0))
           && fits_u32(std::max<dim_t>(stridec, 0))
-          && fits_u32(batch_size)) {
+          && fits_u32(batch_size)
+          // The tiled kernel also forms batch/row offsets in uint.
+          && a_bytes / element_size <= UINT32_MAX
+          && b_bytes / element_size <= UINT32_MAX
+          && c_bytes / element_size <= UINT32_MAX) {
         tiled_gemm(dtype, transpose_a, transpose_b, m, n, k, alpha,
                    a, lda, stridea, b, ldb, strideb, beta,
                    c, ldc, stridec, batch_size, a_bytes, b_bytes, c_bytes);
@@ -4785,9 +4958,15 @@ IM2COL_KERNEL(im2col_conv1d_bf16, ushort)
       const dim_t b_rows = transpose_b ? n : k;
       const dim_t b_cols = transpose_b ? k : n;
 
-      if (!mps_matrix_layout_supported(a_rows, a_cols, lda, element_size)
-          || !mps_matrix_layout_supported(b_rows, b_cols, ldb, element_size)
-          || !mps_matrix_layout_supported(m, n, ldc, element_size)) {
+      // With nonunit alpha, MPSMatrix may read C even when beta is zero.
+      // Keep unaligned/padded scaled outputs on their established native path;
+      // clear aligned contiguous outputs below without changing MPS rounding.
+      if ((beta == 0.f && alpha != 1.f
+           && (ldc != n || (static_cast<size_t>(ldc) * element_size) % 16 != 0))
+          || !mps_matrix_shape_preferred(m, n, lda, ldb, ldc, element_size)
+          || !mps_matrix_layout_supported(a_rows, a_cols, lda)
+          || !mps_matrix_layout_supported(b_rows, b_cols, ldb)
+          || !mps_matrix_layout_supported(m, n, ldc)) {
         log_gemm(dtype, transpose_a, transpose_b, m, n, k, lda, ldb, ldc,
                  1, 0, 0, 0, "generic_unaligned");
         generic_gemm(dtype, transpose_a, transpose_b, m, n, k, alpha,
@@ -4797,6 +4976,11 @@ IM2COL_KERNEL(im2col_conv1d_bf16, ushort)
 
       log_gemm(dtype, transpose_a, transpose_b, m, n, k, lda, ldb, ldc,
                1, 0, 0, 0, "mps_matrix");
+
+      if (beta == 0.f && alpha != 1.f) {
+        const uint32_t zero_bits = 0;  // FP16 and FP32 share the all-zero encoding.
+        fill(dtype, &zero_bits, c, m * n);
+      }
 
       id<MTLDevice> device = (__bridge id<MTLDevice>)get_device();
       if (!device)
@@ -4981,15 +5165,19 @@ IM2COL_KERNEL(im2col_conv1d_bf16, ushort)
           (stridea > 0 && static_cast<size_t>(stridea) < a_elements)
           || (strideb > 0 && static_cast<size_t>(strideb) < b_elements)
           || static_cast<size_t>(stridec) < c_elements;
+      // Preserve the established scaled-output dispatch, as in gemm above.
       const bool unsupported_mps_layout =
-        !mps_matrix_layout_supported(a_rows, a_cols, lda, element_size)
-        || !mps_matrix_layout_supported(b_rows, b_cols, ldb, element_size)
-        || !mps_matrix_layout_supported(m, n, ldc, element_size)
-        || stridea == 0
-        || strideb == 0
-        || (static_cast<size_t>(stridea) * element_size) % 16 != 0
-        || (static_cast<size_t>(strideb) * element_size) % 16 != 0
-        || (static_cast<size_t>(stridec) * element_size) % 16 != 0;
+        (beta == 0.f && alpha != 1.f
+         && (ldc != n || (static_cast<size_t>(ldc) * element_size) % 16 != 0))
+        || !mps_matrix_shape_preferred(m, n, lda, ldb, ldc, element_size)
+        || !mps_matrix_layout_supported(a_rows, a_cols, lda)
+        || !mps_matrix_layout_supported(b_rows, b_cols, ldb)
+        || !mps_matrix_layout_supported(m, n, ldc)
+        // Some MPS implementations ignore matrixBytes padding between matrices.
+        // Keep gaps and input broadcasts on the generic path.
+        || static_cast<size_t>(stridea) != static_cast<size_t>(a_rows) * lda
+        || static_cast<size_t>(strideb) != static_cast<size_t>(b_rows) * ldb
+        || static_cast<size_t>(stridec) != static_cast<size_t>(m) * ldc;
       if (invalid_dense_stride || unsupported_mps_layout) {
         log_gemm(dtype, transpose_a, transpose_b, m, n, k, lda, ldb, ldc,
                  batch_size, stridea, strideb, stridec, "generic_batched");
@@ -5001,6 +5189,11 @@ IM2COL_KERNEL(im2col_conv1d_bf16, ushort)
 
       log_gemm(dtype, transpose_a, transpose_b, m, n, k, lda, ldb, ldc,
                batch_size, stridea, strideb, stridec, "mps_matrix_batched");
+
+      if (beta == 0.f && alpha != 1.f) {
+        const uint32_t zero_bits = 0;
+        fill(dtype, &zero_bits, c, batch_size * m * n);
+      }
 
       id<MTLDevice> device = (__bridge id<MTLDevice>)get_device();
       if (!device)
@@ -5244,6 +5437,45 @@ IM2COL_KERNEL(im2col_conv1d_bf16, ushort)
       record_profile_event(ProfileEvent::TopKGpu);
       record_profile_detail(kernel);
       return true;
+    }
+
+    static std::pair<const void*, size_t> tensor_buffer(const StorageView& tensor) {
+      return {tensor.buffer(), static_cast<size_t>(tensor.size()) * dtype_size(tensor.dtype())};
+    }
+
+    void causal_depthwise_conv1d(const StorageView& input, const StorageView& weight,
+                                 const StorageView* bias, StorageView& history,
+                                 StorageView& output, bool apply_silu) {
+      StreamGuard stream_guard;
+      const dim_t args[] = {input.dim(1), input.dim(2), weight.dim(1), bias != nullptr, apply_silu};
+      // Bind valid buffers even when the shader skips bias or width-one history.
+      run_1d("causal_depthwise_conv1d", input.dim(0) * input.dim(2),
+             {tensor_buffer(input), tensor_buffer(weight), tensor_buffer(bias ? *bias : weight),
+              tensor_buffer(history.empty() ? output : history), tensor_buffer(output)},
+             args, sizeof(args), 5);
+    }
+
+    void gated_delta_gates(StorageView& a, StorageView& b, const StorageView& neg_exp_a_log,
+                           const StorageView& dt_bias) {
+      StreamGuard stream_guard;
+      const dim_t heads = dt_bias.size();
+      run_1d("gated_delta_gates", a.size(),
+             {tensor_buffer(a), tensor_buffer(b), tensor_buffer(neg_exp_a_log), tensor_buffer(dt_bias)},
+             &heads, sizeof(heads), 4);
+    }
+
+    void gated_delta_net(const StorageView& query, const StorageView& key,
+                         const StorageView& value, const StorageView& log_decay,
+                         const StorageView& beta, StorageView& state, StorageView& output) {
+      StreamGuard stream_guard;
+      const dim_t kd = query.dim(3);
+      const dim_t args[] = {query.dim(1), value.dim(2), query.dim(2), kd, value.dim(3)};
+      const char* name = kd == 128 ? "gated_delta_net_128" : kd == 64 ? "gated_delta_net_64"
+                                                                     : "gated_delta_net_0";
+      run_1d(name, value.dim(0) * value.dim(2) * value.dim(3),
+             {tensor_buffer(query), tensor_buffer(key), tensor_buffer(value), tensor_buffer(log_decay),
+              tensor_buffer(beta), tensor_buffer(state), tensor_buffer(output)},
+             args, sizeof(args), 7, 32);
     }
 
     void fill(DataType dtype, const void* value, void* y, dim_t size) {
@@ -5674,6 +5906,16 @@ IM2COL_KERNEL(im2col_conv1d_bf16, ushort)
              3);
     }
 
+    void split4(const StorageView& input, StorageView& a, StorageView& b,
+                StorageView& c, StorageView& d, dim_t outer_size) {
+      StreamGuard stream_guard;
+      const dim_t sizes[] = {a.size() / outer_size, b.size() / outer_size,
+                             c.size() / outer_size, d.size() / outer_size};
+      run_1d(storage_kernel_name("split4", input.dtype()), input.size(),
+             {tensor_buffer(input), tensor_buffer(a), tensor_buffer(b), tensor_buffer(c), tensor_buffer(d)},
+             sizes, sizeof(sizes), 5);
+    }
+
     void split3(DataType dtype,
                 const void* input,
                 void* a,
@@ -5884,11 +6126,12 @@ IM2COL_KERNEL(im2col_conv1d_bf16, ushort)
                                    * static_cast<uint64_t>(dims[2]);
       const bool swap_middle_dimensions = perm[0] == 0 && perm[1] == 2
                                           && perm[2] == 1 && perm[3] == 3;
-      if (dtype == DataType::FLOAT16
+      if ((dtype == DataType::FLOAT16 || dtype == DataType::FLOAT32)
           && swap_middle_dimensions
           && dims[0] > 0 && dims[1] > 0 && dims[2] > 0 && dims[3] > 0
           && dims[3] % 4 == 0
           && block_count <= UINT32_MAX
+          && size / 4 <= UINT32_MAX
           && fits_u32(dims[1]) && fits_u32(dims[2]) && fits_u32(dims[3] / 4)
           && reinterpret_cast<uintptr_t>(a) % vector_bytes == 0
           && reinterpret_cast<uintptr_t>(b) % vector_bytes == 0) {
@@ -6214,7 +6457,9 @@ IM2COL_KERNEL(im2col_conv1d_bf16, ushort)
                             static_cast<uint64_t>(depth),
                             interleave ? 1u : 0u,
                             static_cast<uint32_t>(interleaved_heads)};
-      run_1d(kernel_name("rotary", dtype),
+      const bool narrow = size <= UINT32_MAX && fits_u32(depth) && fits_u32(max_time)
+                          && fits_u32(interleaved_heads);
+      run_1d(kernel_name("rotary", dtype) + (narrow ? "_u32" : ""),
              size,
              {{input, static_cast<size_t>(size) * element_size},
               {sin, static_cast<size_t>(max_time * ndims) * element_size},
@@ -6254,7 +6499,14 @@ IM2COL_KERNEL(im2col_conv1d_bf16, ushort)
                               static_cast<uint64_t>(k),
                               static_cast<uint64_t>(in_batch_stride),
                               static_cast<uint64_t>(in_group_stride)};
-      run_1d(kernel_name("im2col_conv1d", dtype),
+      // Integer division on 64-bit indices is expensive on Apple GPUs. Keep
+      // the wide-address fallback, but use 32-bit division when every index
+      // decomposition fits (including strides of empty batches).
+      const bool narrow = total <= UINT32_MAX && fits_u32(k) && fits_u32(output_length)
+        && fits_u32(groups) && fits_u32(kernel_size)
+        && uint64_t(k) * uint64_t(output_length) <= UINT32_MAX
+        && uint64_t(k) * uint64_t(output_length) * uint64_t(groups) <= UINT32_MAX;
+      run_1d(kernel_name("im2col_conv1d", dtype) + (narrow ? "_u32" : ""),
              total,
              {{input, static_cast<size_t>(batch_size * in_batch_stride) * element_size},
               {output, static_cast<size_t>(total) * element_size}},
@@ -6467,6 +6719,7 @@ IM2COL_KERNEL(im2col_conv1d_bf16, ushort)
              3);
     }
 
+#include "tiled_attention_kernels.inc"
   }
 }
 

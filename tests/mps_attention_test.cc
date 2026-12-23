@@ -157,3 +157,21 @@ TEST(MPSBackendTest, LongCausalAttentionIgnoresPoisonedScoreStorage) {
       ASSERT_NEAR(value, 1.f, 0.002f) << "AV iteration=" << iteration;
   }
 }
+
+TEST(MPSBackendTest, ScaledMatMulIgnoresNonfiniteOutput) {
+  for (auto dtype : {DataType::FLOAT16, DataType::FLOAT32})
+    for (dim_t time : {dim_t(33), dim_t(64)})
+      for (dim_t heads : {dim_t(1), dim_t(2)})
+        for (float poison : {std::numeric_limits<float>::quiet_NaN(),
+                             std::numeric_limits<float>::infinity()})
+          for (float alpha : {.125f, -.25f}) {
+            SCOPED_TRACE(::testing::Message() << dtype_name(dtype) << " time=" << time
+                         << " heads=" << heads << " alpha=" << alpha << " poison=" << poison);
+            StorageView q = StorageView({1, heads, time, 128}, .125f).to(dtype).to(Device::MPS);
+            StorageView k = StorageView({1, heads, time, 128}, .0625f).to(dtype).to(Device::MPS);
+            StorageView scores = StorageView({1, heads, time, time}, poison).to(dtype).to(Device::MPS);
+            ops::MatMul(false, true, alpha)(q, k, scores);
+            for (float value : scores.to_float32().to_vector<float>())
+              ASSERT_FLOAT_EQ(value, alpha);
+          }
+}

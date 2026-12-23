@@ -5,6 +5,9 @@
 namespace ctranslate2 {
   namespace ops {
 
+    // Throws if a CPU index is outside [0, size).
+    void check_gather_indices(const StorageView& indices, const dim_t size);
+
     class Gather : public BinaryOp {
     public:
       Gather(const dim_t axis = 0, const dim_t batch_dims = 0);

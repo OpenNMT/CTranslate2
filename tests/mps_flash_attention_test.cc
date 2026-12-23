@@ -888,6 +888,9 @@ namespace {
   // of this helper; this fixture supplies independently checked cache contents.
   class CacheStateDecoder : public layers::Decoder {
   public:
+    void check_input_ids(const StorageView&) const override {
+      throw std::logic_error("CacheStateDecoder has no token input");
+    }
     explicit CacheStateDecoder(bool compact) : Decoder(Device::MPS), _compact(compact) {}
     layers::DecoderState initial_state(bool) const override { return {}; }
     size_t compact_gathers() const { return _compact_gathers; }

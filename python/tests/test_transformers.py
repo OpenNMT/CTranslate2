@@ -3,6 +3,8 @@ import json
 import os
 import shutil
 
+from unittest import mock
+
 import numpy as np
 import pytest
 import test_utils
@@ -232,6 +234,16 @@ _TRANSFORMERS_GENERATION_TESTS = [
         "<|im_start|> assistant Ċ <think> ĊĊ </think> ĊĊ The Ġcapital Ġof ĠPortugal Ġis ĠLisbon .",
     ),
     (
+        "Qwen/Qwen3.5-0.8B",
+        "<|im_start|> user Ċ What Ġis Ġthe Ġcapital Ġof ĠPortugal ? Ġ/ no _th ink Ċ <|im_end|> Ċ "
+        "<|im_start|> assistant Ċ",
+        50,
+        "<|im_start|> user Ċ What Ġis Ġthe Ġcapital Ġof ĠPortugal ? Ġ/ no _th ink Ċ <|im_end|> Ċ "
+        "<|im_start|> assistant Ċ <think> ĊĊ </think> ĊĊ The Ġcapital Ġof ĠPortugal Ġis "
+        "Ġ** Port o **. ĊĊ It Ġis Ġthe Ġlargest Ġcity Ġin ĠPortugal Ġand Ġthe Ġsecond -largest "
+        "Ġcity Ġin ĠEurope .",
+    ),
+    (
         "EleutherAI/pythia-14m",
         "The Ġcapital Ġof ĠFrance Ġis",
         20,
@@ -255,6 +267,9 @@ def test_transformers_generation(
     max_length,
     expected_tokens,
 ):
+    if model.startswith("Qwen/Qwen3.5"):
+        pytest.importorskip("transformers", minversion="5.22")
+
     converter = ctranslate2.converters.TransformersConverter(model)
     output_dir = str(tmp_dir.join("ctranslate2_model"))
     output_dir = converter.convert(output_dir)
@@ -269,6 +284,28 @@ def test_transformers_generation(
 
     with pytest.raises(ValueError, match="start token"):
         generator.generate_batch([[]])
+
+
+def test_revision_is_used_for_every_hub_load(monkeypatch, tmp_path):
+    transformers = pytest.importorskip("transformers")
+    converter = ctranslate2.converters.TransformersConverter(
+        "org/model", revision="abc"
+    )
+    config = mock.Mock(return_value=transformers.GPT2Config())
+    model = mock.Mock()
+    tokenizer = mock.Mock(side_effect=RuntimeError("stop"))
+    download = mock.Mock(return_value=__file__)
+    monkeypatch.setattr(transformers.AutoConfig, "from_pretrained", config)
+    monkeypatch.setattr(converter, "load_model", model)
+    monkeypatch.setattr(converter, "load_tokenizer", tokenizer)
+    monkeypatch.setattr("huggingface_hub.hf_hub_download", download)
+
+    with pytest.raises(RuntimeError, match="stop"):
+        converter.convert(str(tmp_path / "out"))
+    converter.get_model_file("file")
+
+    for load in (config, model, tokenizer, download):
+        assert load.call_args.kwargs["revision"] == "abc"
 
 
 @test_utils.only_on_linux
@@ -725,6 +762,69 @@ class TestGeneration:
         results.close()
 
 
+@test_utils.only_on_linux
+@test_utils.on_available_devices
+@pytest.mark.parametrize("architecture", ["gpt2", "bert"])
+def test_transformers_forward_batch_invalid_inputs(tmp_dir, device, architecture):
+    import transformers
+
+    words = ["[PAD]", "[UNK]", "[CLS]", "[SEP]", "[MASK]", "a", "b", "c"]
+    vocabulary = tmp_dir.join("vocab.txt")
+    vocabulary.write("\n".join(words))
+    tokenizer = transformers.BertTokenizer(
+        str(vocabulary), bos_token="[CLS]", eos_token="[SEP]"
+    )
+    config_class, model_class, runtime = {
+        "gpt2": (
+            transformers.GPT2Config,
+            transformers.GPT2LMHeadModel,
+            ctranslate2.Generator,
+        ),
+        "bert": (
+            transformers.BertConfig,
+            transformers.BertModel,
+            ctranslate2.Encoder,
+        ),
+    }[architecture]
+    config = config_class(
+        vocab_size=len(words),
+        hidden_size=16,
+        num_hidden_layers=1,
+        num_attention_heads=2,
+        intermediate_size=32,
+    )
+
+    model_dir = str(tmp_dir.join(architecture))
+    model_class(config).save_pretrained(model_dir)
+    tokenizer.save_pretrained(model_dir)
+    converter = ctranslate2.converters.TransformersConverter(model_dir)
+    output_dir = converter.convert(str(tmp_dir.join("ctranslate2_model")))
+    forward = runtime(output_dir, device=device).forward_batch
+
+    def array(values):
+        return ctranslate2.StorageView.from_array(np.array(values, np.int32))
+
+    ids = array([[5, 6], [5, 6]])
+    invalid_inputs = [
+        (([[5, len(words)]],), "outside the vocabulary"),
+        (([[5, 10**9]],), "outside the vocabulary"),
+        (([[5, 2**32 + 1]],), "does not fit in int32"),
+        (([[], []],), "non-empty"),
+        ((ids, array([0, 0])), "non-empty"),
+        ((ids, array([-1, 2])), "lengths"),
+        ((ids, array([3, 2])), "lengths"),
+    ]
+    for args, message in invalid_inputs:
+        with pytest.raises(ValueError, match=message):
+            forward(*args)
+
+    if architecture == "bert":
+        with pytest.raises(ValueError, match="does not fit in int32"):
+            forward([[5, 6]], token_type_ids=[[0, 2**32 + 1]])
+
+    forward([[], [5, 6]])
+
+
 class TestWhisper:
     @classmethod
     def teardown_class(cls):
@@ -930,7 +1030,7 @@ class TestWhisper:
 
     @test_utils.only_on_linux
     @test_utils.on_available_devices
-    def test_transformers_whisper_align_invalid_num_frames(self, tmp_dir, device):
+    def test_transformers_whisper_invalid_inputs(self, tmp_dir, device):
         model_name = "openai/whisper-tiny.en"
         converter = ctranslate2.converters.TransformersConverter(model_name)
         output_dir = str(tmp_dir.join("ctranslate2_model"))
@@ -953,6 +1053,27 @@ class TestWhisper:
         )
         with pytest.raises(ValueError, match="Invalid num_frames value"):
             model.align(mel_features, [50257], [[220], [220]], [2200, 3001])
+
+        for width in (0, 2):
+            with pytest.raises(ValueError, match="median filter width"):
+                model.align(
+                    mel_features,
+                    [50257],
+                    [[220], [220]],
+                    3000,
+                    median_filter_width=width,
+                )
+
+        # The vocabulary size, then a value that does not fit in 32 bits.
+        for bad_id in (51864, 2**32 + 1):
+            prompt = [50360, bad_id, 50257, 50362]
+            for call in (
+                lambda: model.generate(mel_features, [prompt] * 2),
+                lambda: model.align(mel_features, [50257], [[bad_id]] * 2, 3000),
+                lambda: model.align(mel_features, [bad_id], [[220]] * 2, 3000),
+            ):
+                with pytest.raises(ValueError, match="outside the vocabulary"):
+                    call()
 
     @test_utils.only_on_linux
     @test_utils.on_available_devices

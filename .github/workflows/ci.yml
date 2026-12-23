@@ -24,7 +24,7 @@ concurrency:
 
 env:
   MKL_VERSION: 2025.3
-  DNNL_VERSION: 3.1.1
+  DNNL_VERSION: 3.5.3
 
 jobs:
   build-and-test-cpp-x86_64:
@@ -223,9 +223,9 @@ jobs:
       - name: Build with OpenBLAS and Ruy
         if: matrix.backend == 'openblas'
         run: |
-          wget https://github.com/xianyi/OpenBLAS/archive/v0.3.13.tar.gz
-          tar xzvf v0.3.13.tar.gz
-          cd OpenBLAS-0.3.13
+          wget https://github.com/OpenMathLib/OpenBLAS/releases/download/v0.3.34/OpenBLAS-0.3.34.tar.gz
+          tar xzvf OpenBLAS-0.3.34.tar.gz
+          cd OpenBLAS-0.3.34
           make TARGET=ARMV8 NO_LAPACK=1 -j $(nproc)
           sudo make PREFIX=/usr/local install -j $(nproc)
           cd ..
@@ -256,9 +256,9 @@ jobs:
         if: matrix.backend == 'openblas-windows'
         shell: bash
         run: |
-          curl -L -o openblas.tar.gz https://github.com/OpenMathLib/OpenBLAS/releases/download/v0.3.28/OpenBLAS-0.3.28.tar.gz
+          curl -L -o openblas.tar.gz https://github.com/OpenMathLib/OpenBLAS/releases/download/v0.3.34/OpenBLAS-0.3.34.tar.gz
           tar xzf openblas.tar.gz
-          cmake -G Ninja -S OpenBLAS-0.3.28 -B OpenBLAS-0.3.28/build \
+          cmake -G Ninja -S OpenBLAS-0.3.34 -B OpenBLAS-0.3.34/build \
             -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
             -DTARGET=ARMV8 \
             -DBINARY=64 \
@@ -269,7 +269,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_SHARED_LIBS=ON \
             -DCMAKE_INSTALL_PREFIX="$PWD/openblas-install"
-          cmake --build OpenBLAS-0.3.28/build --target install --parallel
+          cmake --build OpenBLAS-0.3.34/build --target install --parallel
           cmake \
             -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
             -DCMAKE_INSTALL_PREFIX=$PWD/install \
@@ -365,10 +365,9 @@ jobs:
         if: runner.os == 'Linux'
         env:
           CT2_USE_MKL: 1
-        # The runner has no GPU, so skip the tests that need a CUDA device.
+        # The runner has no GPU: tests that need a device skip themselves at runtime.
         run: |
-          tests/ctranslate2_test tests/data \
-            --gtest_filter='-CUDA/*:OpTest.*CUDA*:AttentionTest.Float16ScoreAccumulation:AttentionTest.LowPrecisionAlignmentWithCachedAlibi:AttentionTest.AlignmentScorePrecision'
+          tests/ctranslate2_test tests/data
 
       - name: Test (Windows)
         if: runner.os == 'Windows'
@@ -481,6 +480,7 @@ jobs:
             python/tests/test_mps_gemma_phi.py \
             python/tests/test_moe_decoder.py python/tests/test_mps_kv_cache.py \
             python/tests/test_whisper_timestamp_rules.py \
+            python/tests/test_qwen3_5.py \
             --junitxml=python-mps-results.xml
 
       - name: Test portable prefill with windowed MoE decoding
@@ -777,6 +777,8 @@ jobs:
             -c 'import ctranslate2; print(ctranslate2.__version__)'
 
   test-legacy-converters:
+    # PR builds without full_ci only produce cp312/cp314 wheels, but this job needs cp310.
+    if: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full_ci') }}
     needs: [build-python-wheels]
     runs-on: ubuntu-22.04
 

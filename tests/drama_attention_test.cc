@@ -236,8 +236,7 @@ TEST(GatedSelfAttentionTest, ProjectionOverflowDoesNotCommitCacheOrOutput) {
 }
 
 TEST(DramaAttentionTest, ResidentGpuRotaryCacheCanSwitchDevices) {
-  if (!get_device_count(Device::CUDA))
-    GTEST_SKIP() << "No CUDA/HIP device";
+  SKIP_IF_NO_DEVICE(Device::CUDA);
   TinyAttentionModel model(.1f, .2f);
   layers::DramaExecutionOptions execution;
   execution.device = Device::CUDA;

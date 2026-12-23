@@ -34,6 +34,9 @@ namespace ctranslate2 {
                               StorageView* logits = nullptr,
                               StorageView* attention = nullptr) = 0;
 
+      // Throws if an input id is outside the embedding table.
+      virtual void check_input_ids(const StorageView& ids) const = 0;
+
       // Forwards a full sequence.
       virtual void operator()(const StorageView& ids,
                               const StorageView& lengths,

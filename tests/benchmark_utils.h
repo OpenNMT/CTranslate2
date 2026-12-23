@@ -4,37 +4,36 @@
 #include <iostream>
 #include <vector>
 
-#ifdef CT2_WITH_CUDA
-#ifdef CT2_USE_HIP
-#  include <hip/hip_runtime.h>
-#  define SYNCHRONIZE hipDeviceSynchronize()
-#else
-#  include <cuda_runtime.h>
-#  define SYNCHRONIZE cudaDeviceSynchronize()
-#endif
-#else
-#  define SYNCHRONIZE do {} while (false)
-#endif
+#include "ctranslate2/devices.h"
 
-#define BENCHMARK(fun_call, samples)                                    \
-  do {                                                                  \
-    std::cerr << "benchmarking "#fun_call << std::endl;                 \
-    for (size_t i = 0; i < 10; ++i)                                     \
-      fun_call;                                                         \
-    SYNCHRONIZE;                                                        \
-    std::chrono::high_resolution_clock::time_point t1 =                 \
-      std::chrono::high_resolution_clock::now();                        \
-    for (size_t i = 0; i < static_cast<size_t>(samples); ++i)           \
-      fun_call;                                                         \
-    SYNCHRONIZE;                                                        \
-    std::chrono::high_resolution_clock::time_point t2 =                 \
-      std::chrono::high_resolution_clock::now();                        \
-    auto duration = std::chrono::duration_cast<std::chrono::microseconds>(t2 - t1).count(); \
-    std::cerr << "avg   "                                               \
-      << static_cast<double>(duration) / (samples * 1000)               \
-              << " ms" << std::endl;                                    \
-  } while (false)
+// Extra arguments select a device and per-call synchronization. Return the
+// average wall time so related operations can report a paired speedup.
+template <typename Function>
+double benchmark_call(const char* name, Function&& function, size_t samples,
+                      ctranslate2::Device device = ctranslate2::Device::CPU,
+                      bool synchronize_each = false) {
+  if (!samples)
+    throw std::invalid_argument("Benchmark samples must be positive");
+  const auto sync = [&] { ctranslate2::synchronize_stream(device); };
+  std::cerr << "benchmarking " << name << std::endl;
+  for (size_t i = 0; i < 10; ++i)
+    function();
+  sync();
+  const auto start = std::chrono::steady_clock::now();
+  for (size_t i = 0; i < samples; ++i) {
+    function();
+    if (synchronize_each)
+      sync();
+  }
+  sync();
+  const double milliseconds = std::chrono::duration<double, std::milli>(
+    std::chrono::steady_clock::now() - start).count() / samples;
+  std::cerr << "avg   " << milliseconds << " ms" << std::endl;
+  return milliseconds;
+}
 
+#define BENCHMARK(fun_call, ...) \
+  benchmark_call(#fun_call, [&] { fun_call; }, __VA_ARGS__)
 
 inline
 std::vector<float> rand_vector(int size) {

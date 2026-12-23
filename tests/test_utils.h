@@ -1,7 +1,9 @@
 #pragma once
 
 #include <gtest/gtest.h>
+#include <array>
 
+#include "ctranslate2/devices.h"
 #include "ctranslate2/storage_view.h"
 
 #include "type_dispatch.h"
@@ -10,6 +12,16 @@ using namespace ctranslate2;
 
 const std::string& get_data_dir();
 std::string default_model_dir();
+
+// Deterministic CPU FP32 inputs; callers round to the tested dtype before
+// constructing their independent double-precision reference.
+void fill_attention_inputs(StorageView& queries, StorageView& keys, StorageView& values,
+                           std::array<float, 3> frequencies = {.017f, .024f, .009f},
+                           std::array<float, 3> scales = {.3f, 1.5f, .2f},
+                           std::array<float, 3> offsets = {0, 0, 0});
+StorageView reference_attention(const StorageView& queries, const StorageView& keys,
+                                const StorageView& values, const StorageView* lengths,
+                                float scale);
 
 #define ASSERT_RAISES(STMT, EXCEPT)                     \
   do {                                                  \
@@ -75,6 +87,12 @@ constexpr Device gpu_device = Device::MPS;
 #elif defined(CT2_WITH_CUDA)
 constexpr Device gpu_device = Device::CUDA;
 #endif
+
+#define SKIP_IF_NO_DEVICE(device) \
+  do { \
+    if (!ctranslate2::get_device_count(device)) \
+      GTEST_SKIP() << "No " << ctranslate2::device_to_str(device) << " device"; \
+  } while (0)
 
 struct FloatType {
   Device device;

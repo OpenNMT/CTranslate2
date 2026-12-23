@@ -1078,6 +1078,14 @@ namespace ctranslate2 {
       throw std::invalid_argument("The callback function is not compatible with "
                                   "beam_size > 1 or prefix_bias_beta > 0");
 
+    // Beam search needs 2 * beam_size candidates at each step, so random sampling cannot
+    // restrict them to fewer. A value of 1 disables sampling and 0 keeps all candidates.
+    if (options.sampling_topk > 1
+        && options.sampling_temperature != 0
+        && options.sampling_topk < 2 * options.beam_size)
+      throw std::invalid_argument("With beam_size = " + std::to_string(options.beam_size)
+                                  + ", sampling_topk must be 0, 1, or at least "
+                                  + std::to_string(2 * options.beam_size));
     if (options.sampling_topp <= 0 || options.sampling_topp > 1)
       throw std::invalid_argument("The sampling_topp parameter must be between 0 and 1");
     if (options.sampling_topp < 1

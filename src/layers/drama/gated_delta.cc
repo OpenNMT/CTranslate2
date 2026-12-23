@@ -10,6 +10,8 @@
 
 #include "ctranslate2/ops/causal_depthwise_conv1d.h"
 #include "ctranslate2/ops/gated_delta_net.h"
+#include "ctranslate2/ops/mul.h"
+#include "ctranslate2/ops/swish.h"
 #include "ops/storage_view_overlap.h"
 
 namespace ctranslate2 {
@@ -60,7 +62,6 @@ namespace ctranslate2 {
       , _a(model, scope + "/in_proj_a", options)
       , _b(model, scope + "/in_proj_b", options)
       , _out(model, scope + "/out_proj", options)
-      , _a_log(model.get_variable(scope + "/A_log"))
       , _dt_bias(model.get_variable(scope + "/dt_bias"))
       , _norm_weight(model.get_variable(scope + "/norm/weight"))
       , _conv_bias(model.get_variable_if_exists(scope + "/conv1d/bias"))
@@ -80,6 +81,7 @@ namespace ctranslate2 {
         throw std::invalid_argument("GatedDeltaNet projection dimensions overflow");
       _conv_channels = 2 * _key_width + _value_width;
       product(product(value_heads, key_dim), value_dim);
+      const auto& a_log = model.get_variable(scope + "/A_log");
       auto matrix = [&](const std::string& name) -> const StorageView& {
         const auto& weight = model.get_variable(scope + name + "/weight");
         if (weight.rank() != 2 || weight.device() != Device::CPU
@@ -109,20 +111,23 @@ namespace ctranslate2 {
       _kernel = conv.dim(2);
       _conv_weight = conv;
       _conv_weight.reshape({_conv_channels, _kernel});
-      _parameters.insert(_parameters.end(), {&conv, &_a_log, &_dt_bias, &_norm_weight});
+      _parameters.insert(_parameters.end(), {&conv, &a_log, &_dt_bias, &_norm_weight});
       if (_conv_bias)
         _parameters.push_back(_conv_bias);
-      for (const auto* parameter : {&conv, &_a_log, &_dt_bias, &_norm_weight, _conv_bias}) {
+      for (const auto* parameter : {&conv, &a_log, &_dt_bias, &_norm_weight, _conv_bias}) {
         if (parameter) {
           require_float(*parameter);
           require_finite(*parameter);
         }
       }
-      if (_a_log.shape() != Shape{value_heads} || _dt_bias.shape() != Shape{value_heads}
+      if (a_log.shape() != Shape{value_heads} || _dt_bias.shape() != Shape{value_heads}
           || _norm_weight.shape() != Shape{value_dim}
           || (_conv_bias && _conv_bias->shape() != Shape{_conv_channels}))
         throw std::invalid_argument(
             "GatedDeltaNet gate/norm/conv bias dimensions are incompatible");
+      _neg_exp_a_log = a_log;
+      for (dim_t i = 0; i < value_heads; ++i)
+        _neg_exp_a_log.data<float>()[i] = -std::exp(a_log.data<float>()[i]);
       _resident_gpu = options.resident_gpu();
       if (_resident_gpu) {
         const ScopedDeviceSetter setter(Device::CUDA,
@@ -130,7 +135,7 @@ namespace ctranslate2 {
         _gpu_conv = upload_drama_weight(_conv_weight, options, _shared_gpu_parameters);
         if (_conv_bias)
           _gpu_conv_bias = upload_drama_weight(*_conv_bias, options, _shared_gpu_parameters);
-        _gpu_a_log = upload_drama_weight(_a_log, options, _shared_gpu_parameters);
+        _gpu_neg_exp_a_log = upload_drama_weight(_neg_exp_a_log, options, _shared_gpu_parameters);
         _gpu_dt_bias = upload_drama_weight(_dt_bias, options, _shared_gpu_parameters);
         _gpu_norm = upload_drama_weight(_norm_weight, options, _shared_gpu_parameters);
       }
@@ -195,11 +200,13 @@ namespace ctranslate2 {
         _a(input, a);
         _b(input, b);
       }
+      ops::GatedDeltaGates()(a, b, _gpu_neg_exp_a_log, _gpu_dt_bias);
       StorageView core(DataType::FLOAT32, Device::CUDA);
-      ops::drama_delta_gpu(mixed, a, b, _gpu_a_log, _gpu_dt_bias, state, _key_heads, _value_heads,
-                           _key_dim, _value_dim, core);
+      ops::drama_delta_gpu(mixed, a, b, state, _key_heads, core);
       ops::RMSNorm{_rms_epsilon}(_gpu_norm, core, core);
-      ops::drama_swigate_gpu(core, z);
+      ops::Swish()(z, z);
+      z.reshape(core.shape());
+      ops::Mul()(core, z, core);
       core.reshape({input.dim(0), _value_width});
       _out(core, output);
 #else
@@ -262,7 +269,7 @@ namespace ctranslate2 {
       for (dim_t i = 0; i < steps * _value_heads; ++i) {
         const auto head = i % _value_heads;
         beta.data<float>()[i] = sigmoid(beta.data<float>()[i]);
-        a.data<float>()[i] = -std::exp(_a_log.data<float>()[head])
+        a.data<float>()[i] = _neg_exp_a_log.data<float>()[head]
                              * softplus(a.data<float>()[i] + _dt_bias.data<float>()[head]);
       }
       a.reshape({1, steps, _value_heads});

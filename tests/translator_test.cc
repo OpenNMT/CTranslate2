@@ -536,6 +536,9 @@ TEST(TranslatorTest, TranslateBatchWithWeaklyBiasedPrefix) {
 }
 
 class BiasedDecodingDeviceFPTest : public ::testing::TestWithParam<FloatType> {
+  void SetUp() override {
+    SKIP_IF_NO_DEVICE(GetParam().device);
+  }
 };
 
 TEST_P(BiasedDecodingDeviceFPTest, OneBatchOneBeam) {
