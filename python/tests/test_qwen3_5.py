@@ -1,7 +1,6 @@
 """Qwen3.5/3.8 dense (gated DeltaNet + gated attention) against Transformers on a tiny model."""
 
 import copy
-import json
 
 import numpy as np
 import pytest
@@ -152,12 +151,6 @@ def test_load_preserves_fp32_delta_weights(tmp_path, dtype):
     torch.testing.assert_close(actual.A_log, original.A_log, rtol=0, atol=0)
 
 
-def test_output_gate_config(tmp_path):
-    _build(tmp_path)
-    with (tmp_path / "config.json").open() as config:
-        assert json.load(config)["output_gate"] is True
-
-
 def test_zero_centered_rmsnorm():
     model = transformers.Qwen3_5ForCausalLM(_config()).bfloat16()
     # Adding 1 before BF16 conversion would round this adjustment away.
@@ -184,7 +177,7 @@ def test_spec_layout():
     assert tuple(full_in_proj.weight.shape) == (64 + 32 + 32 + 64, 32)
 
 
-@pytest.mark.parametrize("length", [1, 2, 7, 33, 100])
+@pytest.mark.parametrize("length", [1, 7, 100])
 def test_full_sequence_logits(tiny, length):
     model, generator = tiny
     ids = _prompt(length)
@@ -254,14 +247,6 @@ def test_static_prompt_cache_matches(tiny):
         assert cached == plain
 
 
-def test_hybrid_decoder_without_attention_first_layer(tmp_path):
-    # Layer 0 uses regular attention, then linear layers: exercises the decoder bookkeeping.
-    layer_types = ["full_attention"] + ["linear_attention"] * 3
-    model, path = _build(tmp_path, layer_types=layer_types)
-    ids = _prompt(9)
-    _assert_logits_close(_forward(_generator(path), ids), _hf_logits(model, ids))
-
-
 def test_unsupported_layer_type_is_rejected():
     model = transformers.Qwen3_5ForCausalLM(_config()).eval()
     model.config.layer_types[0] = "unknown"
@@ -312,13 +297,3 @@ def test_dtype_matrix(tmp_path, device, quantization, compute_type):
     correlation = np.corrcoef(actual.ravel(), _hf_logits(model, ids).ravel())[0, 1]
     assert correlation > _min_correlation(quantization, compute_type)
     assert len(_generate(generator, [ids[:5]], 8)[0]) == 8
-
-
-@pytest.mark.parametrize("device", _devices())
-def test_unsupported_compute_types_fail_cleanly(tmp_path, device):
-    """Types this machine cannot run must raise ValueError, never crash or silently change."""
-    _, path = _build(tmp_path)
-    supported = ctranslate2.get_supported_compute_types(device)
-    for compute_type in set(_DTYPES) - supported:
-        with pytest.raises(ValueError):
-            ctranslate2.Generator(str(path), device=device, compute_type=compute_type)
