@@ -1,9 +1,5 @@
 ## Unreleased
 
-### New features
-
-* Add dense Qwen 3.5/3.8 (`qwen3_5`) text models: gated DeltaNet linear-attention layers interleaved with gated full-attention layers. The recurrent state and convolution history are kept in the decoder state, so beam search, batching and the static prompt cache work unchanged. Linear attention runs in FP32 on CPU and CUDA; the CUDA gate kernel is not yet validated on hardware, and prompts are processed token by token in the delta rule (no chunked prefill yet)
-
 ## [v4.9.4](https://github.com/OpenNMT/CTranslate2/releases/tag/v4.9.4) (2026-12-17)
 
 ### New features
