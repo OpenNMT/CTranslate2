@@ -212,7 +212,7 @@ class TransformersConverter(Converter):
                     if self._load_as_float16
                     else getattr(config, "dtype", None)
                     or getattr(config, "torch_dtype", None)
-                ),
+                )
             }
 
             if self._revision:
