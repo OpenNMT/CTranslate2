@@ -737,54 +737,53 @@ def test_transformers_forward_batch_invalid_inputs(tmp_dir, device, architecture
     tokenizer = transformers.BertTokenizer(
         str(vocabulary), bos_token="[CLS]", eos_token="[SEP]"
     )
-    if architecture == "gpt2":
-        model = transformers.GPT2LMHeadModel(
-            transformers.GPT2Config(
-                vocab_size=len(words), n_embd=16, n_layer=1, n_head=2
-            )
-        )
-        runtime = ctranslate2.Generator
-    else:
-        model = transformers.BertModel(
-            transformers.BertConfig(
-                vocab_size=len(words),
-                hidden_size=16,
-                num_hidden_layers=1,
-                num_attention_heads=2,
-                intermediate_size=32,
-            )
-        )
-        runtime = ctranslate2.Encoder
+    config_class, model_class, runtime = {
+        "gpt2": (
+            transformers.GPT2Config,
+            transformers.GPT2LMHeadModel,
+            ctranslate2.Generator,
+        ),
+        "bert": (
+            transformers.BertConfig,
+            transformers.BertModel,
+            ctranslate2.Encoder,
+        ),
+    }[architecture]
+    config = config_class(
+        vocab_size=len(words),
+        hidden_size=16,
+        num_hidden_layers=1,
+        num_attention_heads=2,
+        intermediate_size=32,
+    )
 
     model_dir = str(tmp_dir.join(architecture))
-    model.save_pretrained(model_dir)
+    model_class(config).save_pretrained(model_dir)
     tokenizer.save_pretrained(model_dir)
     converter = ctranslate2.converters.TransformersConverter(model_dir)
     output_dir = converter.convert(str(tmp_dir.join("ctranslate2_model")))
-
     forward = runtime(output_dir, device=device).forward_batch
-    for bad_id in (len(words), 10**9):
-        with pytest.raises(ValueError, match="outside the vocabulary"):
-            forward([[5, bad_id]])
 
-    with pytest.raises(ValueError, match="does not fit in int32"):
-        forward([[5, 2**32 + 1]])
+    def array(values):
+        return ctranslate2.StorageView.from_array(np.array(values, np.int32))
+
+    ids = array([[5, 6], [5, 6]])
+    invalid_inputs = [
+        (([[5, len(words)]],), "outside the vocabulary"),
+        (([[5, 10**9]],), "outside the vocabulary"),
+        (([[5, 2**32 + 1]],), "does not fit in int32"),
+        (([[], []],), "non-empty"),
+        ((ids, array([0, 0])), "non-empty"),
+        ((ids, array([-1, 2])), "lengths"),
+        ((ids, array([3, 2])), "lengths"),
+    ]
+    for args, message in invalid_inputs:
+        with pytest.raises(ValueError, match=message):
+            forward(*args)
+
     if architecture == "bert":
         with pytest.raises(ValueError, match="does not fit in int32"):
             forward([[5, 6]], token_type_ids=[[0, 2**32 + 1]])
-
-    with pytest.raises(ValueError, match="non-empty"):
-        forward([[], []])
-    ids = ctranslate2.StorageView.from_array(np.ones((2, 2), dtype=np.int32))
-    for lengths, message in [
-        ([0, 0], "non-empty"),
-        ([-1, 2], "lengths"),
-        ([3, 2], "lengths"),
-    ]:
-        with pytest.raises(ValueError, match=message):
-            forward(
-                ids, ctranslate2.StorageView.from_array(np.array(lengths, np.int32))
-            )
 
     forward([[], [5, 6]])
 
@@ -995,34 +994,6 @@ class TestWhisper:
     @test_utils.only_on_linux
     @test_utils.on_available_devices
     def test_transformers_whisper_invalid_inputs(self, tmp_dir, device):
-        model_name = "openai/whisper-tiny"
-        converter = ctranslate2.converters.TransformersConverter(model_name)
-        output_dir = str(tmp_dir.join("ctranslate2_model"))
-        output_dir = converter.convert(output_dir)
-
-        model = ctranslate2.models.Whisper(output_dir, device=device)
-        features = ctranslate2.StorageView.from_array(
-            np.zeros((1, 80, 3000), np.float32)
-        )
-        start = [50258, 50259, 50359]  # <|startoftranscript|><|en|><|transcribe|>
-
-        for width in (0, 2):
-            with pytest.raises(ValueError, match="median filter width"):
-                model.align(features, start, [[220]], 3000, median_filter_width=width)
-
-        # The vocabulary size, then a value that does not fit in 32 bits.
-        for bad_id in (51865, 2**32 + 1):
-            match = "outside the vocabulary"
-            with pytest.raises(ValueError, match=match):
-                model.generate(features, [[50361, bad_id] + start])
-            with pytest.raises(ValueError, match=match):
-                model.align(features, start, [[bad_id]], 3000)
-            with pytest.raises(ValueError, match=match):
-                model.align(features, [bad_id], [[220]], 3000)
-
-    @test_utils.only_on_linux
-    @test_utils.on_available_devices
-    def test_transformers_whisper_align_invalid_num_frames(self, tmp_dir, device):
         model_name = "openai/whisper-tiny.en"
         converter = ctranslate2.converters.TransformersConverter(model_name)
         output_dir = str(tmp_dir.join("ctranslate2_model"))
@@ -1045,6 +1016,27 @@ class TestWhisper:
         )
         with pytest.raises(ValueError, match="Invalid num_frames value"):
             model.align(mel_features, [50257], [[220], [220]], [2200, 3001])
+
+        for width in (0, 2):
+            with pytest.raises(ValueError, match="median filter width"):
+                model.align(
+                    mel_features,
+                    [50257],
+                    [[220], [220]],
+                    3000,
+                    median_filter_width=width,
+                )
+
+        # The vocabulary size, then a value that does not fit in 32 bits.
+        for bad_id in (51864, 2**32 + 1):
+            prompt = [50360, bad_id, 50257, 50362]
+            for call in (
+                lambda: model.generate(mel_features, [prompt] * 2),
+                lambda: model.align(mel_features, [50257], [[bad_id]] * 2, 3000),
+                lambda: model.align(mel_features, [bad_id], [[220]] * 2, 3000),
+            ):
+                with pytest.raises(ValueError, match="outside the vocabulary"):
+                    call()
 
     @test_utils.only_on_linux
     @test_utils.on_available_devices
