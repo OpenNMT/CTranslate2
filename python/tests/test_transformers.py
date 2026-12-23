@@ -3,6 +3,8 @@ import json
 import os
 import shutil
 
+from unittest import mock
+
 import numpy as np
 import pytest
 import test_utils
@@ -269,6 +271,28 @@ def test_transformers_generation(
 
     with pytest.raises(ValueError, match="start token"):
         generator.generate_batch([[]])
+
+
+def test_revision_is_used_for_every_hub_load(monkeypatch, tmp_path):
+    transformers = pytest.importorskip("transformers")
+    converter = ctranslate2.converters.TransformersConverter(
+        "org/model", revision="abc"
+    )
+    config = mock.Mock(return_value=transformers.GPT2Config())
+    model = mock.Mock()
+    tokenizer = mock.Mock(side_effect=RuntimeError("stop"))
+    download = mock.Mock(return_value=__file__)
+    monkeypatch.setattr(transformers.AutoConfig, "from_pretrained", config)
+    monkeypatch.setattr(converter, "load_model", model)
+    monkeypatch.setattr(converter, "load_tokenizer", tokenizer)
+    monkeypatch.setattr("huggingface_hub.hf_hub_download", download)
+
+    with pytest.raises(RuntimeError, match="stop"):
+        converter.convert(str(tmp_path / "out"))
+    converter.get_model_file("file")
+
+    for load in (config, model, tokenizer, download):
+        assert load.call_args.kwargs["revision"] == "abc"
 
 
 @test_utils.only_on_linux
