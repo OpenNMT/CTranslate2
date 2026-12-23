@@ -245,6 +245,48 @@ def test_fuse_linear_no_bias():
     assert test_utils.array_equal(spec.bias[128:], np.zeros([64], dtype=np.float32))
 
 
+def _make_prequant_layers(axis, num_layers=3):
+    layers = []
+    for _ in range(num_layers):
+        spec = common_spec.LinearSpec()
+        # AWQ GEMV stores the output features on axis 0 and GEMM on axis 1.
+        spec.weight = np.zeros([64, 8], dtype=np.int32)
+        if axis == 0:
+            spec.weight_scale = np.zeros([64, 2], dtype=np.float16)
+            spec.weight_zero = np.zeros([64, 2], dtype=np.int32)
+        else:
+            spec.weight_scale = np.zeros([2, 64], dtype=np.float16)
+            spec.weight_zero = np.zeros([2, 8], dtype=np.int32)
+        layers.append(spec)
+    return layers
+
+
+def test_fuse_linear_prequant_no_bias():
+    for axis in (0, 1):
+        spec = common_spec.LinearSpec()
+        conversion_utils.fuse_linear_prequant(spec, _make_prequant_layers(axis), axis)
+        assert spec.bias == OPTIONAL
+
+
+def test_fuse_linear_prequant_fuses_bias():
+    for axis in (0, 1):
+        layers = _make_prequant_layers(axis)
+        layers[0].bias = np.ones([64], dtype=np.float16)
+        layers[2].bias = np.full([64], 2, dtype=np.float16)
+        spec = common_spec.LinearSpec()
+        conversion_utils.fuse_linear_prequant(spec, layers, axis)
+        assert spec.bias.shape == (64 * 3,)
+        assert spec.bias.dtype == np.float16
+        assert test_utils.array_equal(spec.bias[:64], np.ones([64], dtype=np.float16))
+        # A layer without bias gets zeros so the other biases stay aligned.
+        assert test_utils.array_equal(
+            spec.bias[64:128], np.zeros([64], dtype=np.float16)
+        )
+        assert test_utils.array_equal(
+            spec.bias[128:], np.full([64], 2, dtype=np.float16)
+        )
+
+
 @test_utils.skip_on_windows
 def test_fuse_linear_torch():
     import torch

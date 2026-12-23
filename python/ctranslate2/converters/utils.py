@@ -41,16 +41,38 @@ def fuse_linear_prequant(spec, layers, axis):
     params = ["weight", "weight_scale", "weight_zero"]
     if isinstance(layers[0].weight, np.ndarray):
         concatenate = np.concatenate
+        zeros = np.zeros
     else:
         import torch
 
         concatenate = torch.cat
+        zeros = torch.zeros
 
     for param in params:
         setattr(
             spec,
             param,
             concatenate([getattr(layer, param) for layer in layers], axis=axis),
+        )
+
+    bias_dtype = None
+    for layer in layers:
+        if layer.has_bias():
+            bias_dtype = layer.bias.dtype
+            break
+
+    if bias_dtype is not None:
+        # Pre-quantized AWQ layers store the output features on the fused axis
+        # (weight_scale has shape [in // group, out] for GEMM and [out, ...] for GEMV).
+        spec.bias = concatenate(
+            [
+                (
+                    layer.bias
+                    if layer.has_bias()
+                    else zeros([layer.weight_scale.shape[axis]], dtype=bias_dtype)
+                )
+                for layer in layers
+            ]
         )
 
 
