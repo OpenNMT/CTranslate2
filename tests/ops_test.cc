@@ -83,6 +83,14 @@ TEST(GPUPrimitiveTest, HalfWeightGemmFloatBiasResidualActivationAndInPlace) {
 }
 #endif
 
+TEST(OpTest, TopKEmptyAxis) {
+  const StorageView x({1, 0}, DataType::FLOAT32);
+  StorageView values;
+  StorageView indices(DataType::INT32);
+  for (const dim_t k : {0, 1})
+    EXPECT_THROW(ops::TopK{k}(x, values, indices), std::invalid_argument);
+}
+
 TEST(OpTest, TopKGreaterThanAxisSize) {
   const StorageView x({1, 2}, std::vector<float>{1, 2});
   StorageView values;

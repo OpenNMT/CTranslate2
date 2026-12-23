@@ -725,6 +725,70 @@ class TestGeneration:
         results.close()
 
 
+@test_utils.only_on_linux
+@test_utils.on_available_devices
+@pytest.mark.parametrize("architecture", ["gpt2", "bert"])
+def test_transformers_forward_batch_invalid_inputs(tmp_dir, device, architecture):
+    import transformers
+
+    words = ["[PAD]", "[UNK]", "[CLS]", "[SEP]", "[MASK]", "a", "b", "c"]
+    vocabulary = tmp_dir.join("vocab.txt")
+    vocabulary.write("\n".join(words))
+    tokenizer = transformers.BertTokenizer(
+        str(vocabulary), bos_token="[CLS]", eos_token="[SEP]"
+    )
+    if architecture == "gpt2":
+        model = transformers.GPT2LMHeadModel(
+            transformers.GPT2Config(
+                vocab_size=len(words), n_embd=16, n_layer=1, n_head=2
+            )
+        )
+        runtime = ctranslate2.Generator
+    else:
+        model = transformers.BertModel(
+            transformers.BertConfig(
+                vocab_size=len(words),
+                hidden_size=16,
+                num_hidden_layers=1,
+                num_attention_heads=2,
+                intermediate_size=32,
+            )
+        )
+        runtime = ctranslate2.Encoder
+
+    model_dir = str(tmp_dir.join(architecture))
+    model.save_pretrained(model_dir)
+    tokenizer.save_pretrained(model_dir)
+    converter = ctranslate2.converters.TransformersConverter(model_dir)
+    output_dir = converter.convert(str(tmp_dir.join("ctranslate2_model")))
+
+    forward = runtime(output_dir, device=device).forward_batch
+    for bad_id in (len(words), 10**9):
+        with pytest.raises(ValueError, match="outside the vocabulary"):
+            forward([[5, bad_id]])
+
+    with pytest.raises(ValueError, match="does not fit in int32"):
+        forward([[5, 2**32 + 1]])
+    if architecture == "bert":
+        with pytest.raises(ValueError, match="does not fit in int32"):
+            forward([[5, 6]], token_type_ids=[[0, 2**32 + 1]])
+
+    with pytest.raises(ValueError, match="non-empty"):
+        forward([[], []])
+    ids = ctranslate2.StorageView.from_array(np.ones((2, 2), dtype=np.int32))
+    for lengths, message in [
+        ([0, 0], "non-empty"),
+        ([-1, 2], "lengths"),
+        ([3, 2], "lengths"),
+    ]:
+        with pytest.raises(ValueError, match=message):
+            forward(
+                ids, ctranslate2.StorageView.from_array(np.array(lengths, np.int32))
+            )
+
+    forward([[], [5, 6]])
+
+
 class TestWhisper:
     @classmethod
     def teardown_class(cls):
@@ -955,33 +1019,6 @@ class TestWhisper:
                 model.align(features, start, [[bad_id]], 3000)
             with pytest.raises(ValueError, match=match):
                 model.align(features, [bad_id], [[220]], 3000)
-
-    @test_utils.only_on_linux
-    @test_utils.on_available_devices
-    def test_transformers_forward_batch_invalid_ids(self, tmp_dir, device):
-        import transformers
-
-        words = ["[PAD]", "[UNK]", "[CLS]", "[SEP]", "[MASK]", "a", "b", "c"]
-        vocabulary = tmp_dir.join("vocab.txt")
-        vocabulary.write("\n".join(words))
-        tokenizer = transformers.BertTokenizer(
-            str(vocabulary), bos_token="[CLS]", eos_token="[SEP]"
-        )
-        model = transformers.GPT2LMHeadModel(
-            transformers.GPT2Config(
-                vocab_size=len(words), n_embd=16, n_layer=1, n_head=2
-            )
-        )
-        model_dir = str(tmp_dir.join("gpt2"))
-        model.save_pretrained(model_dir)
-        tokenizer.save_pretrained(model_dir)
-        converter = ctranslate2.converters.TransformersConverter(model_dir)
-        output_dir = converter.convert(str(tmp_dir.join("ctranslate2_model")))
-
-        generator = ctranslate2.Generator(output_dir, device=device)
-        for bad_id in (len(words), 10**9):
-            with pytest.raises(ValueError, match="outside the vocabulary"):
-                generator.forward_batch([[5, bad_id]])
 
     @test_utils.only_on_linux
     @test_utils.on_available_devices
