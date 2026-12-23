@@ -1,6 +1,6 @@
 #include "ops/drama/drama_gpu.h"
-#include "ctranslate2/ops/gated_delta_net.h"
 #include "cuda/helpers.h"
+#include "ops/gated_delta_net_gpu.h"
 
 namespace ctranslate2 {
   namespace ops {
