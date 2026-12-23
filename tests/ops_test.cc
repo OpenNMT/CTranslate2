@@ -103,6 +103,16 @@ TEST(OpTest, MedianFilterInvalidWidth) {
     EXPECT_THROW(ops::MedianFilter{width}, std::invalid_argument);
 }
 
+TEST(OpTest, GatherIndexOutOfRange) {
+  for (const int32_t index : {-1, 2, 100000000}) {
+    StorageView data({2, 2}, std::vector<float>{1, 2, 3, 4});
+    const StorageView indices({1}, std::vector<int32_t>{index});
+    StorageView output;
+    EXPECT_THROW(ops::Gather()(data, indices, output), std::invalid_argument);
+    EXPECT_THROW(ops::Gather()(data, indices), std::invalid_argument);  // In place.
+  }
+}
+
 TEST(OpTest, Transpose1D) {
   StorageView x({4}, std::vector<float>{1, 2, 3, 4});
   StorageView y;
