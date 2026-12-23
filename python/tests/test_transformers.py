@@ -271,6 +271,42 @@ def test_transformers_generation(
         generator.generate_batch([[]])
 
 
+def test_revision_is_used_for_every_hub_load(monkeypatch, tmp_path):
+    transformers = pytest.importorskip("transformers")
+    seen = {}
+
+    def load_config(name, **kwargs):
+        seen["config"] = kwargs.get("revision")
+        return transformers.GPT2Config()
+
+    def download(**kwargs):
+        seen["file"] = kwargs.get("revision")
+        path = tmp_path / kwargs["filename"]
+        path.write_text("")
+        return str(path)
+
+    class Stop(Exception):
+        pass
+
+    class Converter(ctranslate2.converters.TransformersConverter):
+        def load_model(self, model_class, name, **kwargs):
+            seen["model"] = kwargs.get("revision")
+
+        def load_tokenizer(self, tokenizer_class, name, **kwargs):
+            seen["tokenizer"] = kwargs.get("revision")
+            raise Stop  # The loads are recorded; skip the actual conversion.
+
+    monkeypatch.setattr(transformers.AutoConfig, "from_pretrained", load_config)
+    monkeypatch.setattr("huggingface_hub.hf_hub_download", download)
+    converter = Converter("org/model", revision="abc123")
+
+    with pytest.raises(Stop):
+        converter.convert(str(tmp_path / "out"))
+    converter.get_model_file("tokenizer.json")
+
+    assert seen == dict.fromkeys(["config", "model", "tokenizer", "file"], "abc123")
+
+
 @test_utils.only_on_linux
 def test_transformers_dtype(clear_transformers_cache, tmp_dir):
     converter = ctranslate2.converters.TransformersConverter("facebook/opt-350m")
