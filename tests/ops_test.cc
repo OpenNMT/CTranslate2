@@ -1814,6 +1814,57 @@ TEST_P(OpDeviceFPTest, Conv1DLongOutput) {
   }
 }
 
+#ifdef CT2_WITH_CUDA
+TEST(GPUPrimitiveTest, Conv1DWideOffsets) {
+  SKIP_IF_NO_DEVICE(Device::CUDA);
+  // Only the center tap is in range. Truncating dilation to 32 bits would
+  // make the neighboring taps visible without requiring a huge allocation.
+  const dim_t dilation = (dim_t(1) << 32) + 1;
+  const StorageView input({1, 1, 3}, std::vector<float>{1, 2, 3});
+  const StorageView weight({1, 1, 3}, 1.f);
+  StorageView output(DataType::FLOAT32, Device::CUDA);
+  ops::Conv1D(1, dilation, dilation)(input.to(Device::CUDA), weight.to(Device::CUDA), output);
+  expect_storage_eq(output, input);
+}
+
+TEST(GPUPrimitiveTest, Conv1DLargeBatch) {
+  SKIP_IF_NO_DEVICE(Device::CUDA);
+  // One more batch item than the CUDA grid Z limit.
+  StorageView input({65536, 1, 1}, 1.f);
+  input.data<float>()[65535] = 2.f;
+  const StorageView weight({1, 1, 1}, 1.f);
+  StorageView output(DataType::FLOAT32, Device::CUDA);
+  ops::Conv1D()(input.to(Device::CUDA), weight.to(Device::CUDA), output);
+  expect_storage_eq(output, input);
+}
+
+TEST(GPUPrimitiveTest, Conv1DTiledWorkspace) {
+  SKIP_IF_NO_DEVICE(Device::CUDA);
+  // At 256 MiB the first case fits two of three items. The second
+  // splits one item across time, including a partial final tile.
+  constexpr dim_t length = 65537;
+  for (const dim_t taps : {173, 1025}) {
+    SCOPED_TRACE(taps);
+    const dim_t batch = taps == 173 ? 3 : 1;
+    const dim_t groups = taps == 173 ? 2 : 1;
+    StorageView input({batch, groups, 2 * length - 1});
+    StorageView weight({groups, 1, taps}, 0.f);
+    StorageView expected({batch, groups, length});
+    for (dim_t i = 0; i < input.size(); ++i)
+      input.data<float>()[i] = float(i % 17 - 8);
+    for (dim_t g = 0; g < groups; ++g)
+      weight.data<float>()[g * taps + taps / 2] = float(g + 1);
+    for (dim_t i = 0; i < batch * groups; ++i)
+      for (dim_t t = 0; t < length; ++t)
+        expected.data<float>()[i * length + t] =
+          input.data<float>()[i * input.dim(2) + 2 * t] * (i % groups + 1);
+    StorageView output(DataType::FLOAT32, Device::CUDA);
+    ops::Conv1D(2, taps / 2, 1, groups)(input.to(Device::CUDA), weight.to(Device::CUDA), output);
+    expect_storage_eq(output, expected);
+  }
+}
+#endif
+
 TEST_P(OpDeviceFPTest, Conv1DNoBias) {
   const Device device = GetParam().device;
   const DataType dtype = GetParam().dtype;
