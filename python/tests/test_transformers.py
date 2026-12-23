@@ -930,6 +930,61 @@ class TestWhisper:
 
     @test_utils.only_on_linux
     @test_utils.on_available_devices
+    def test_transformers_whisper_invalid_inputs(self, tmp_dir, device):
+        model_name = "openai/whisper-tiny"
+        converter = ctranslate2.converters.TransformersConverter(model_name)
+        output_dir = str(tmp_dir.join("ctranslate2_model"))
+        output_dir = converter.convert(output_dir)
+
+        model = ctranslate2.models.Whisper(output_dir, device=device)
+        features = ctranslate2.StorageView.from_array(
+            np.zeros((1, 80, 3000), np.float32)
+        )
+        start = [50258, 50259, 50359]  # <|startoftranscript|><|en|><|transcribe|>
+
+        for width in (0, 2):
+            with pytest.raises(ValueError, match="median filter width"):
+                model.align(features, start, [[220]], 3000, median_filter_width=width)
+
+        # The vocabulary size, then a value that does not fit in 32 bits.
+        for bad_id in (51865, 2**32 + 1):
+            match = "outside the vocabulary"
+            with pytest.raises(ValueError, match=match):
+                model.generate(features, [[50361, bad_id] + start])
+            with pytest.raises(ValueError, match=match):
+                model.align(features, start, [[bad_id]], 3000)
+            with pytest.raises(ValueError, match=match):
+                model.align(features, [bad_id], [[220]], 3000)
+
+    @test_utils.only_on_linux
+    @test_utils.on_available_devices
+    def test_transformers_forward_batch_invalid_ids(self, tmp_dir, device):
+        import transformers
+
+        words = ["[PAD]", "[UNK]", "[CLS]", "[SEP]", "[MASK]", "a", "b", "c"]
+        vocabulary = tmp_dir.join("vocab.txt")
+        vocabulary.write("\n".join(words))
+        tokenizer = transformers.BertTokenizer(
+            str(vocabulary), bos_token="[CLS]", eos_token="[SEP]"
+        )
+        model = transformers.GPT2LMHeadModel(
+            transformers.GPT2Config(
+                vocab_size=len(words), n_embd=16, n_layer=1, n_head=2
+            )
+        )
+        model_dir = str(tmp_dir.join("gpt2"))
+        model.save_pretrained(model_dir)
+        tokenizer.save_pretrained(model_dir)
+        converter = ctranslate2.converters.TransformersConverter(model_dir)
+        output_dir = converter.convert(str(tmp_dir.join("ctranslate2_model")))
+
+        generator = ctranslate2.Generator(output_dir, device=device)
+        for bad_id in (len(words), 10**9):
+            with pytest.raises(ValueError, match="outside the vocabulary"):
+                generator.forward_batch([[5, bad_id]])
+
+    @test_utils.only_on_linux
+    @test_utils.on_available_devices
     def test_transformers_whisper_align_invalid_num_frames(self, tmp_dir, device):
         model_name = "openai/whisper-tiny.en"
         converter = ctranslate2.converters.TransformersConverter(model_name)

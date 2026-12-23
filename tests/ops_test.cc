@@ -83,6 +83,18 @@ TEST(GPUPrimitiveTest, HalfWeightGemmFloatBiasResidualActivationAndInPlace) {
 }
 #endif
 
+TEST(OpTest, TopKGreaterThanAxisSize) {
+  const StorageView x({1, 2}, std::vector<float>{1, 2});
+  StorageView values;
+  StorageView indices(DataType::INT32);
+  EXPECT_THROW(ops::TopK(3)(x, values, indices), std::invalid_argument);
+}
+
+TEST(OpTest, MedianFilterInvalidWidth) {
+  for (const dim_t width : {-1, 0, 2, 4})
+    EXPECT_THROW(ops::MedianFilter{width}, std::invalid_argument);
+}
+
 TEST(OpTest, Transpose1D) {
   StorageView x({4}, std::vector<float>{1, 2, 3, 4});
   StorageView y;

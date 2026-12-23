@@ -294,6 +294,7 @@ namespace ctranslate2 {
                                     + " instead");
 
       auto& decoder = *_decoder;
+      decoder.check_input_ids(ids);
 
       decoder.update_output_layer(_model->preferred_size_multiple());
       auto state = decoder.initial_state(/*iterative_decoding=*/false);
@@ -383,6 +384,8 @@ namespace ctranslate2 {
           inputs.emplace_back(token_type_ids);
         }
       }
+
+      _encoder->check_input_ids(inputs);
 
       StorageView last_hidden_state(dtype, device);
       (*_encoder)(inputs, lengths, last_hidden_state);

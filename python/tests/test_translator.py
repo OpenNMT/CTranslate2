@@ -329,6 +329,22 @@ def test_callback_hypothesis_id():
     assert len(hypotheses) == 3
 
 
+@pytest.mark.parametrize("return_alternatives", [False, True])
+def test_sampling_topk_smaller_than_beam_candidates(return_alternatives):
+    source = ["آ", "ت", "ز", "م", "و", "ن"]
+    translator = _get_transliterator()
+    options = dict(beam_size=5, return_alternatives=return_alternatives)
+
+    for sampling_topk in (2, 9):
+        with pytest.raises(ValueError, match="at least 10"):
+            translator.translate_batch([source], sampling_topk=sampling_topk, **options)
+
+    for sampling_topk in (0, 1, 10):
+        assert translator.translate_batch(
+            [source], sampling_topk=sampling_topk, **options
+        )
+
+
 def test_callback_batch_id():
     # The method will internally sort the input from longest to shortest,
     # but we check that the returned batch ids match the user input.

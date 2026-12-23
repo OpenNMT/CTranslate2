@@ -63,6 +63,15 @@ namespace ctranslate2 {
       return _embeddings.dim(1);
     }
 
+    dim_t Embeddings::vocabulary_size() const {
+      return _embeddings.dim(0);
+    }
+
+    void Embeddings::check_ids(const StorageView& ids) const {
+      const StorageView cpu_ids = ids.device() == Device::CPU ? ids : ids.to(Device::CPU);
+      check_token_ids(cpu_ids.data<int32_t>(), cpu_ids.size(), vocabulary_size());
+    }
+
     void Embeddings::operator()(const StorageView& ids,
                                 StorageView& output) const {
       PROFILE("Embeddings");
@@ -117,6 +126,11 @@ namespace ctranslate2 {
       };
 
       return size;
+    }
+
+    void ParallelEmbeddings::check_ids(const std::vector<StorageView>& ids) const {
+      for (size_t i = 0; i < std::min(ids.size(), _layers.size()); ++i)
+        _layers[i]->check_ids(ids[i]);
     }
 
     void ParallelEmbeddings::operator()(const std::vector<StorageView>& ids,

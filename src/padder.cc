@@ -37,11 +37,15 @@ namespace ctranslate2 {
         flat_to_padded.push_back(flat_offset + t);
       }
       for (dim_t t = length; t < _max_time; ++t) {
-        flat_to_padded.push_back(flat_offset + length - 1);
+        // An empty first sequence has no previous token to repeat.
+        flat_to_padded.push_back(std::max(flat_offset + length - 1, dim_t(0)));
       }
       padded_offset += _max_time;
       flat_offset += length;
     }
+
+    if (flat_offset == 0)
+      throw std::invalid_argument("At least one sequence in the batch must be non-empty");
 
     while (padded_to_flat.size() % pad_batch_to_multiple != 0) {
       padded_to_flat.push_back(padded_to_flat.back());

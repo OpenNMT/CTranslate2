@@ -14,6 +14,10 @@ namespace ctranslate2 {
     void TopK::operator()(const StorageView& x, StorageView& values, StorageView& indices) const {
       PROFILE("TopK");
       const dim_t batch_size = x.size() / x.dim(-1);
+      if (_k < 0 || _k > x.dim(-1))
+        throw std::invalid_argument("TopK: k (" + std::to_string(_k)
+                                    + ") must be between 0 and the size of the last dimension ("
+                                    + std::to_string(x.dim(-1)) + ")");
       values.resize({batch_size, _k});
       indices.resize({batch_size, _k});
 

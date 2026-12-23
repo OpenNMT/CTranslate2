@@ -150,6 +150,10 @@ namespace ctranslate2 {
         return _embeddings.num_inputs();
       }
 
+      void check_input_ids(const std::vector<StorageView>& ids) const override {
+        _embeddings.check_ids(ids);
+      }
+
       DataType output_type() const override {
         return _layers.back()->output_type();
       }
@@ -180,6 +184,14 @@ namespace ctranslate2 {
       TransformerDecoder(const models::Model& model, const std::string& scope);
 
       DecoderState initial_state(bool iterative_decoding = true) const override;
+
+      void check_input_ids(const StorageView& ids) const override {
+        _embeddings.check_ids(ids);
+      }
+
+      dim_t input_vocabulary_size() const {
+        return _embeddings.vocabulary_size();
+      }
       bool replicate_state(const std::string& name) const override;
 
       void operator()(dim_t step,
