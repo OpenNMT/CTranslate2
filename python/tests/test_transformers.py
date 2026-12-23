@@ -1879,3 +1879,70 @@ def test_transformers_llama3_rope_scaling(clear_transformers_cache, tmp_dir):
 
     assert logits.shape == ref_logits.shape
     np.testing.assert_array_almost_equal(logits, ref_logits)
+
+
+@test_utils.only_on_linux
+@pytest.mark.parametrize("version", ["gemm", "gemv"])
+def test_phi3_awq_splits_gate_up_proj_on_the_output_axis(version):
+    import torch
+    import transformers
+
+    from ctranslate2.converters.transformers import Phi3Loader
+
+    class FakeAwqLinear(torch.nn.Module):
+        """AWQ layout: GEMM stores the output features on axis 1, GEMV on axis 0."""
+
+        def __init__(self, in_features, out_features, group_size=32, bits=4):
+            super().__init__()
+            pack = 32 // bits
+            if version == "gemm":
+                shapes = {
+                    "qweight": (in_features, out_features // pack),
+                    "qzeros": (in_features // group_size, out_features // pack),
+                    "scales": (in_features // group_size, out_features),
+                }
+            else:
+                shapes = {
+                    "qweight": (out_features, in_features // pack),
+                    "qzeros": (out_features, in_features // group_size // pack),
+                    "scales": (out_features, in_features // group_size),
+                }
+            for name, shape in shapes.items():
+                dtype = torch.float16 if name == "scales" else torch.int32
+                self.__dict__[name] = torch.zeros(shape, dtype=dtype)
+
+    config = transformers.Phi3Config(
+        vocab_size=128,
+        hidden_size=64,
+        intermediate_size=128,
+        num_hidden_layers=2,
+        num_attention_heads=4,
+        num_key_value_heads=2,
+        head_dim=16,
+        max_position_embeddings=64,
+        original_max_position_embeddings=32,
+        pad_token_id=0,
+        bos_token_id=1,
+        eos_token_id=2,
+    )
+    model = transformers.Phi3ForCausalLM(config).eval()
+    model.config.quantization_config = mock.Mock(
+        quant_method="awq", version=version, group_size=32, bits=4
+    )
+    qkv_out = config.num_attention_heads * config.head_dim + 2 * (
+        config.num_key_value_heads * config.head_dim
+    )
+    for layer in model.model.layers:
+        layer.self_attn.qkv_proj = FakeAwqLinear(64, qkv_out)
+        layer.self_attn.o_proj = FakeAwqLinear(64, 64)
+        layer.mlp.gate_up_proj = FakeAwqLinear(64, 2 * 128)
+        layer.mlp.down_proj = FakeAwqLinear(128, 64)
+
+    spec = Phi3Loader().get_model_spec(model)
+    ffn = spec.decoder.layer[0].ffn
+    if version == "gemm":
+        expected_shape = (64, 16)
+    else:
+        expected_shape = (128, 8)
+    assert ffn.linear_0.weight.shape == expected_shape
+    assert ffn.linear_0_noact.weight.shape == expected_shape

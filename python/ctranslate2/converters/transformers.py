@@ -3796,12 +3796,18 @@ class Phi3Loader(ModelLoader):
                 layer_spec.ffn.linear_0.weight = gate_proj
                 layer_spec.ffn.linear_0_noact.weight = up_proj
             else:
-                # AWQ: chunk qweight, scales, and qzeros
+                # AWQ: chunk qweight, scales, and qzeros. GEMM stores the output
+                # features on axis 1; GEMV stores them on axis 0.
+                chunk_dim = 1 if quant_type == common_spec.Quantization.AWQ_GEMM else 0
                 gate_qweight, up_qweight = layer.mlp.gate_up_proj.qweight.chunk(
-                    2, dim=1
+                    2, dim=chunk_dim
                 )
-                gate_scales, up_scales = layer.mlp.gate_up_proj.scales.chunk(2, dim=1)
-                gate_qzeros, up_qzeros = layer.mlp.gate_up_proj.qzeros.chunk(2, dim=1)
+                gate_scales, up_scales = layer.mlp.gate_up_proj.scales.chunk(
+                    2, dim=chunk_dim
+                )
+                gate_qzeros, up_qzeros = layer.mlp.gate_up_proj.qzeros.chunk(
+                    2, dim=chunk_dim
+                )
 
                 layer_spec.ffn.linear_0.weight = gate_qweight
                 layer_spec.ffn.linear_0.weight_scale = gate_scales
