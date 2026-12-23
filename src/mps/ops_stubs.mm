@@ -3,11 +3,9 @@
 #include "ctranslate2/ops/awq/dequantize_awq.h"
 #include "ctranslate2/ops/awq/gemm.h"
 #include "ctranslate2/ops/awq/gemv.h"
-#include "ctranslate2/ops/causal_depthwise_conv1d.h"
 #include "ctranslate2/ops/conv_transpose1d.h"
 #include "ctranslate2/ops/dequantize_fp8.h"
 #include "ctranslate2/ops/flash_attention.h"
-#include "ctranslate2/ops/gated_delta_net.h"
 #include "ctranslate2/ops/moe_topk.h"
 #include "ctranslate2/ops/lstm_cell.h"
 #include "ctranslate2/ops/nccl_ops.h"
@@ -98,26 +96,6 @@ namespace ctranslate2 {
                                              const StorageView&,
                                              StorageView&) const {
       THROW_MPS(DequantizeFP8)
-    }
-
-    template<>
-    void GatedDeltaNet::compute<Device::MPS, float>(const StorageView&,
-                                                    const StorageView&,
-                                                    const StorageView&,
-                                                    const StorageView&,
-                                                    const StorageView&,
-                                                    StorageView&,
-                                                    StorageView&) const {
-      THROW_MPS(GatedDeltaNet)
-    }
-
-    template<>
-    void CausalDepthwiseConv1D::compute<Device::MPS, float>(const StorageView&,
-                                                            const StorageView&,
-                                                            const StorageView*,
-                                                            StorageView&,
-                                                            StorageView&) const {
-      THROW_MPS(CausalDepthwiseConv1D)
     }
 
     template<>

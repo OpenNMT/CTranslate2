@@ -445,6 +445,7 @@ namespace ctranslate2 {
       , _attn_logit_softcapping(model.get_attribute_with_default<float>(
                                  scope + "/attn_logit_softcapping", 0.f))
       , _prefer_tiled_attention(prefer_tiled_attention(model, _linear[0].output_type(), _d_head))
+      , _output_gate(model.get_flag_with_default(scope + "/output_gate", false))
       , _merge_time_and_head_dims(_multi_query
                                   && !_prefer_tiled_attention
                                   && !_absolute_window
@@ -469,6 +470,8 @@ namespace ctranslate2 {
       if (!std::isfinite(_attn_logit_softcapping) || _attn_logit_softcapping < 0
           || (_absolute_window && _sliding_window < 0))
         throw std::invalid_argument("Invalid attention softcap or sliding window");
+      if (_output_gate && (!_self_attention || _num_heads_kv >= _num_heads))
+        throw std::invalid_argument("Attention output gate requires grouped-query self-attention");
       if (_relative_position_keys)
         _maximum_relative_position = (_relative_position_keys->dim(0) - 1) / 2;
       else if (_relative_asymmetric_position_keys) {
@@ -622,6 +625,7 @@ namespace ctranslate2 {
       StorageView queries_proj(dtype, device);
       StorageView keys_proj(dtype, device);
       StorageView values_proj(dtype, device);
+      StorageView gate(dtype, device);
 
       const StorageView* q = &queries;
       if (_layer_norm && _pre_norm) {
@@ -659,8 +663,14 @@ namespace ctranslate2 {
           if (queries_padder)
             queries_padder->add_padding(fused_proj);
 
-          const ops::Split split_op(2, {_num_heads * _d_head, _num_heads_kv * _d_head, _num_heads_kv * _d_head});
-          split_op(fused_proj, queries_proj, keys_proj, values_proj);
+          if (_output_gate) {
+            std::vector<StorageView*> outputs{&queries_proj, &keys_proj, &values_proj, &gate};
+            ops::Split(2, {_num_heads * _d_head, _num_heads_kv * _d_head,
+                           _num_heads_kv * _d_head, _num_heads * _d_head})(fused_proj, outputs);
+          } else {
+            const ops::Split split_op(2, {_num_heads * _d_head, _num_heads_kv * _d_head, _num_heads_kv * _d_head});
+            split_op(fused_proj, queries_proj, keys_proj, values_proj);
+          }
 
           if (_merge_time_and_head_dims) {
             queries_proj.reshape({queries_proj.dim(0), -1, _d_head});
@@ -783,6 +793,12 @@ namespace ctranslate2 {
         context.reshape(queries.shape());
       } else {
         combine_heads(context, _num_heads, queries_padder, beam_size);
+      }
+      if (_output_gate) {
+        if (queries_padder)
+          queries_padder->remove_padding(gate);
+        ops::Sigmoid()(gate, gate);
+        ops::Mul()(context, gate, context);
       }
       const bool fuse_post_norm = _layer_norm && !_pre_norm && !_tensor_parallel;
       if (fuse_post_norm)

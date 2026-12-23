@@ -8,6 +8,7 @@ from ctranslate2.specs.model_spec import (
     SequenceToSequenceModelSpec,
 )
 from ctranslate2.specs.omnivoice_spec import OmniVoiceSpec
+from ctranslate2.specs.silero_vad_spec import SileroVADSpec
 from ctranslate2.specs.transformer_spec import (
     TransformerDecoderModelSpec,
     TransformerDecoderSpec,

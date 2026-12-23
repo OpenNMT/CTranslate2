@@ -107,6 +107,8 @@ namespace ctranslate2 {
       const bool _absolute_window;
       const float _attn_logit_softcapping;
       const bool _prefer_tiled_attention;
+      // The fused projection has a trailing per-head gate: out = sigmoid(gate) * attention.
+      const bool _output_gate;
       const bool _merge_time_and_head_dims;
       const dim_t _cache_time_dim;
       std::unique_ptr<const LayerNorm> _q_norm;  // Query normalization

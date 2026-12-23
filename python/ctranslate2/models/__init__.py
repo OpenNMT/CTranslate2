@@ -9,6 +9,7 @@ try:
         Drama3ResultAsync,
         Drama3Timings,
         OmniVoice,
+        SileroVAD,
         Wav2Vec2,
         Wav2Vec2Bert,
         Whisper,
