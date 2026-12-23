@@ -48,7 +48,7 @@ pip install "cmake==3.24.*"
 # oneDNN is installed in a directory that the CI workflow mounts from the host and caches.
 ONEDNN_PREFIX=/onednn
 if [ ! -f "$ONEDNN_PREFIX/lib64/libdnnl.a" ]; then
-    "$(dirname "$0")/build_onednn.sh" 3.10.2 uxlfoundation/oneDNN "$ONEDNN_PREFIX"
+    "$(dirname "$0")/build_onednn.sh" 3.5.3 uxlfoundation/oneDNN "$ONEDNN_PREFIX"
 fi
 export LD_LIBRARY_PATH="/usr/local/lib/:$LD_LIBRARY_PATH"
 
