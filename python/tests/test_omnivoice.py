@@ -548,6 +548,23 @@ def test_omnivoice_generation_rejects_nonfinite_logits(
         )
 
 
+@pytest.mark.parametrize("reference_text", [None, "", "   ", "\t\n", 17, 0, False])
+def test_omnivoice_frontend_rejects_invalid_reference_text(reference_text):
+    from ctranslate2.models import OmniVoiceTTS
+
+    # Input validation should fail before tokenization or native model execution.
+    tts = OmniVoiceTTS.__new__(OmniVoiceTTS)
+    tts._config = {"num_audio_codebook": 3, "audio_mask_id": 12}
+    tts.frame_rate = 25
+    with pytest.raises(ValueError, match="reference"):
+        tts.prepare_inputs(
+            "Hello",
+            0.1,
+            reference_text=reference_text,
+            reference_codes=np.zeros((3, 2), dtype=np.int32),
+        )
+
+
 def test_omnivoice_text_to_waveform_frontend(audio_decoder_case):
     from tokenizers import Tokenizer, models, pre_tokenizers
 
@@ -579,6 +596,16 @@ def test_omnivoice_text_to_waveform_frontend(audio_decoder_case):
     waveform = tts.generate("Hello", 0.0005, language="en", num_steps=4, seed=17)
     assert waveform.shape == (12,) and waveform.dtype == np.float32
     assert np.isfinite(waveform).all()
+    reference_codes = np.zeros((3, 2), dtype=np.int32)
+    cloned = tts.prepare_inputs(
+        "Hello", 0.0005, reference_text="  Hello  ", reference_codes=reference_codes
+    )
+    trimmed = tts.prepare_inputs(
+        "Hello", 0.0005, reference_text="Hello", reference_codes=reference_codes
+    )
+    for actual, expected in zip(cloned, trimmed):
+        np.testing.assert_array_equal(actual, expected)
+    np.testing.assert_array_equal(cloned[0][:, -4:-2], reference_codes)
     with pytest.raises(ValueError, match="both reference"):
         tts.prepare_inputs("Hello", 0.0005, reference_text="Hello")
     with pytest.raises(ValueError, match="duration"):

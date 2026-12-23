@@ -8,6 +8,9 @@ namespace ctranslate2 {
     // One non-autoregressive generation step. Metadata rows contain the
     // conditional target start, target length, number of positions to fill, and request seed (uint32 bits).
     // Conditional and unconditional sequences occupy the first/second batch halves.
+    // Metadata may be on the host or the input device. Host metadata avoids a
+    // readback for validation. Requires start >= 0, length > 0,
+    // start + length <= time, and 0 <= k <= books * length.
     class OmniVoiceUnmask : public Op {
     public:
       OmniVoiceUnmask(int32_t mask_id, float guidance, float layer_penalty,

@@ -3611,6 +3611,49 @@ TEST_P(OpDeviceTest, OmniVoiceUnmaskMatchesCpuAcrossSortSizesAndTies) {
     }
 }
 
+TEST_P(OpDeviceTest, OmniVoiceUnmaskRejectsInvalidMetadataBeforeUpdatingTokens) {
+  const auto device = GetParam();
+  const StorageView logits({4, 2, 3, 5}, 0.f, device);
+  const StorageView expected({4, 2, 3}, int32_t(4));
+  StorageView ids = expected.to(device), status({1}, int32_t(0), device);
+  const ops::OmniVoiceUnmask op(4, 0.f, 0.f, 0.f, 0);
+  const std::vector<std::vector<int32_t>> invalid_rows{
+    {-1, 1, 0}, {0, 0, 0}, {0, -1, 0}, {4, 1, 0}, {2, 2, 0},
+    {0, 1, -1}, {0, 1, 3}, {std::numeric_limits<int32_t>::max(), 1, 0},
+    {1, std::numeric_limits<int32_t>::max(), 0},
+    {0, 1, std::numeric_limits<int32_t>::max()}
+  };
+  const auto metadata_devices = device == Device::CPU
+    ? std::vector<Device>{Device::CPU} : std::vector<Device>{Device::CPU, device};
+  for (const auto metadata_device : metadata_devices)
+    for (const auto& row : invalid_rows) {
+      // A valid first row must remain untouched when a later row is invalid.
+      const StorageView metadata({2, 4}, std::vector<int32_t>{0, 3, 6, 17,
+                                                            row[0], row[1], row[2], -1});
+      EXPECT_THROW(op(logits, metadata.to(metadata_device), ids, status), std::invalid_argument);
+      expect_storage_eq(ids, expected);
+      expect_storage_eq(status, StorageView({1}, int32_t(0)));
+    }
+}
+
+TEST_P(OpDeviceTest, OmniVoiceUnmaskAcceptsBoundaryMetadataOnHostOrDevice) {
+  const auto device = GetParam();
+  const StorageView logits({4, 2, 3, 5}, 0.f, device);
+  const StorageView host_metadata({2, 4}, std::vector<int32_t>{0, 3, 0, -1, 2, 1, 2, 17});
+  StorageView expected({4, 2, 3}, int32_t(4));
+  for (dim_t c = 0; c < 2; ++c) {
+    expected.at<int32_t>({1, c, 2}) = 0;
+    expected.at<int32_t>({3, c, 0}) = 0;
+  }
+  const ops::OmniVoiceUnmask op(4, 0.f, 0.f, 0.f, 0);
+  for (const auto metadata_device : {Device::CPU, device}) {
+    StorageView ids({4, 2, 3}, int32_t(4), device), status({1}, int32_t(0), device);
+    op(logits, host_metadata.to(metadata_device), ids, status);
+    expect_storage_eq(ids, expected);
+    expect_storage_eq(status, StorageView({1}, int32_t(0)));
+  }
+}
+
 TEST_P(OpDeviceTest, OmniVoiceUnmaskReportsNonFiniteLogits) {
   const auto device = GetParam();
   for (float invalid : {std::numeric_limits<float>::quiet_NaN(),

@@ -262,7 +262,7 @@ namespace ctranslate2 {
           logits = forward_device(device_ids, device_mask, device_lengths).to_float32();
         ops::OmniVoiceUnmask(mask_id, options.guidance_scale, options.layer_penalty,
                             options.position_temperature, uint32_t(step))(
-                              logits, metadata.to(device), device_ids, invalid_logits);
+                              logits, metadata, device_ids, invalid_logits);
       }
       const auto host_status = invalid_logits.to(Device::CPU);
       ids = device_ids.to(Device::CPU);

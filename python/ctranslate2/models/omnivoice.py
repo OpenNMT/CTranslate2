@@ -55,6 +55,10 @@ class OmniVoiceTTS:
         books = self._config.get("num_audio_codebook", 8)
         mask_id = self._config.get("audio_mask_id", 1024)
         target = max(1, int(duration * self.frame_rate))
+        if reference_codes is not None and (
+            not isinstance(reference_text, str) or not reference_text.strip()
+        ):
+            raise ValueError("OmniVoice reference text must be a non-empty string")
         if bool(reference_text) != (reference_codes is not None):
             raise ValueError(
                 "Voice cloning requires both reference text and reference codes"
