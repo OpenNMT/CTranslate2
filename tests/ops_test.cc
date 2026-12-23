@@ -142,6 +142,15 @@ TEST(OpTest, DequantizeShortScale) {
   expect_storage_eq(y, StorageView({2, 4}, std::vector<float>(8, 1)));
 }
 
+TEST(OpTest, Conv1DShortScale) {
+  const StorageView input({4, 2, 4}, std::vector<float>(32, 1));  // Batch of 4: runs in parallel.
+  const StorageView weight({4, 2, 1}, std::vector<int8_t>(8, 1));
+  const StorageView scale({2}, std::vector<float>(2, 1));
+  StorageView output;
+  // Must be catchable: the scales are used inside a parallel loop.
+  EXPECT_ANY_THROW(ops::Conv1D(1, 0)(input, weight, output, &scale));
+}
+
 TEST(OpTest, Squeeze) {
   StorageView x({2, 1, 3}, DataType::FLOAT32);
   StorageView y;
