@@ -120,6 +120,16 @@ TEST(OpTest, Transpose1D) {
   expect_storage_eq(y, x);
 }
 
+TEST(OpTest, NormParameterSizeMismatch) {
+  const StorageView x({2, 4}, std::vector<float>(8, 1));
+  const StorageView full({4}, std::vector<float>(4, 1));
+  const StorageView small({2}, std::vector<float>(2, 1));
+  StorageView y;
+  EXPECT_THROW(ops::LayerNorm()(small, full, x, y), std::invalid_argument);
+  EXPECT_THROW(ops::LayerNorm()(full, small, x, y), std::invalid_argument);
+  EXPECT_THROW(ops::RMSNorm()(small, x, y), std::invalid_argument);
+}
+
 TEST(OpTest, Squeeze) {
   StorageView x({2, 1, 3}, DataType::FLOAT32);
   StorageView y;
