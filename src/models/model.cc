@@ -407,8 +407,10 @@ namespace ctranslate2 {
           if (is_float_type(weight_type) || !is_float_type(variable.dtype()))
             weight_type = variable.dtype();
         } else if (is_convertible(variable, name)) {
-          has_float16 |= variable.dtype() == DataType::FLOAT16;
-          has_bfloat16 |= variable.dtype() == DataType::BFLOAT16;
+          if (variable.dtype() == DataType::FLOAT16)
+            has_float16 = true;
+          if (variable.dtype() == DataType::BFLOAT16)
+            has_bfloat16 = true;
         }
       }
 
