@@ -51,6 +51,13 @@ namespace ctranslate2 {
       return alibi;
     }
 
+    static dim_t check_num_heads(const dim_t num_heads) {
+      if (num_heads <= 0)
+        throw std::invalid_argument("Invalid number of attention heads "
+                                    + std::to_string(num_heads));
+      return num_heads;
+    }
+
     static std::vector<Dense> make_linear_layers(const models::Model& model,
                                                  const std::string& scope,
                                                  bool self_attention) {
@@ -83,6 +90,9 @@ namespace ctranslate2 {
                                                                         "/rotary_scaling_long_factor");
       const auto rotary_short_factor = model.get_variable_if_exists(scope +
                                                                    "/rotary_scaling_short_factor");
+      if (scaling_type == RotaryScalingType::Su && (!rotary_long_factor || !rotary_short_factor))
+        throw std::invalid_argument("The rotary scaling factors are missing in " + scope);
+
       const auto original_max_position_embeddings   = model.get_attribute_with_default<int32_t>(
         scope + "/original_max_position_embeddings", 0);
 
@@ -120,7 +130,8 @@ namespace ctranslate2 {
                                            Alibi* alibi,
                                            bool is_flash_attn)
       : _tensor_parallel(model.tensor_parallel())
-      , _num_heads(_tensor_parallel ? SAFE_DIVIDE(num_heads, ScopedMPISetter::getNRanks()) : num_heads)
+      , _num_heads(check_num_heads(
+                     _tensor_parallel ? SAFE_DIVIDE(num_heads, ScopedMPISetter::getNRanks()) : num_heads))
       , _self_attention(self_attention)
       , _is_decoder(is_decoder)
       , _linear(make_linear_layers(model, scope, self_attention))
@@ -134,11 +145,11 @@ namespace ctranslate2 {
                          scope + "/queries_scale",
                          1.f / std::sqrt(static_cast<float>(_d_head))))
       , _multi_query(model.get_flag_with_default(scope + "/multi_query", false))
-      , _num_heads_kv(_multi_query
+      , _num_heads_kv(check_num_heads(_multi_query
                       ? 1
                       : (_tensor_parallel ? model.get_attribute_with_default<int32_t>(scope + "/num_heads_kv",
                                             _num_heads * ScopedMPISetter::getNRanks()) / ScopedMPISetter::getNRanks()
-                      : model.get_attribute_with_default<int32_t>(scope + "/num_heads_kv", _num_heads)))
+                      : model.get_attribute_with_default<int32_t>(scope + "/num_heads_kv", _num_heads))))
       , _sliding_window(model.get_attribute_with_default<int32_t>(scope + "/sliding_window", 0))
     {
     }
@@ -219,8 +230,12 @@ namespace ctranslate2 {
       const dim_t max_time = _transpose ? x.dim(-2) : x.dim(-3);
       const dim_t dim = _dim == 0 ? x.dim(-1) : _dim;
 
+      if (dim > x.dim(-1) || dim % 2 != 0)
+        throw std::invalid_argument("Invalid rotary dimension " + std::to_string(dim)
+                                    + ": it should be even and at most " + std::to_string(x.dim(-1)));
+
       if (!_sin || _sin.device() != device || _sin.device_index() != x.device_index()
-          || _sin.dtype() != dtype || offset + max_time > _sin.dim(0)) {
+          || _sin.dtype() != dtype || offset + max_time > _sin.dim(0) || _sin.dim(1) != dim) {
         _sin_half.reset();
         _cos_half.reset();
         const dim_t cur_num_positions = _sin ? _sin.dim(0) : 0;
