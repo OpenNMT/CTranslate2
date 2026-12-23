@@ -183,16 +183,9 @@ class TransformersConverter(Converter):
             self.conversion_report = loader.conversion_report
             return spec
         with torch.no_grad():
-            pretrained_kwargs = {}
-            if self._revision:
-                pretrained_kwargs["revision"] = self._revision
             config = transformers.AutoConfig.from_pretrained(
-                self._model_name_or_path,
-                trust_remote_code=self._trust_remote_code,
-                **pretrained_kwargs,
+                self._model_name_or_path, trust_remote_code=self._trust_remote_code
             )
-            if self._trust_remote_code:
-                pretrained_kwargs["trust_remote_code"] = True
 
             config_name = config.__class__.__name__
             loader = _MODEL_LOADERS.get(config_name)
@@ -214,7 +207,6 @@ class TransformersConverter(Converter):
                 extra_kwargs.update(loader.get_model_kwargs(config))
 
             kwargs = {
-                **pretrained_kwargs,
                 "dtype": (
                     torch.float16
                     if self._load_as_float16
@@ -223,15 +215,23 @@ class TransformersConverter(Converter):
                 ),
             }
 
+            if self._revision:
+                kwargs["revision"] = self._revision
             if self._low_cpu_mem_usage:
                 kwargs["low_cpu_mem_usage"] = self._low_cpu_mem_usage
+            if self._trust_remote_code:
+                kwargs["trust_remote_code"] = self._trust_remote_code
 
             model = self.load_model(
                 model_class, self._model_name_or_path, **kwargs, **extra_kwargs
             )
 
+            tokenizer_kwargs = {}
+            if self._trust_remote_code:
+                tokenizer_kwargs["trust_remote_code"] = self._trust_remote_code
+
             tokenizer = self.load_tokenizer(
-                tokenizer_class, self._model_name_or_path, **pretrained_kwargs
+                tokenizer_class, self._model_name_or_path, **tokenizer_kwargs
             )
 
             spec = loader(model, tokenizer)
@@ -260,9 +260,7 @@ class TransformersConverter(Converter):
         else:
             try:
                 path = huggingface_hub.hf_hub_download(
-                    repo_id=self._model_name_or_path,
-                    filename=filename,
-                    revision=self._revision or None,
+                    repo_id=self._model_name_or_path, filename=filename
                 )
             except huggingface_hub.utils.EntryNotFoundError:
                 path = None
