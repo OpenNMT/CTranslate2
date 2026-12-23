@@ -123,6 +123,32 @@ def test_compute_type():
     assert translator.compute_type == "int8_float32"
 
 
+@pytest.mark.parametrize(
+    "device",
+    ["cpu"]
+    + (["cuda"] if ctranslate2.get_cuda_device_count() else [])
+    + (["mps"] if test_utils.has_mps() else []),
+)
+def test_unsupported_compute_types_fail_cleanly(device):
+    # Types this machine cannot run must raise, never crash or silently change.
+    supported = ctranslate2.get_supported_compute_types(device)
+    compute_types = {
+        "float32",
+        "float16",
+        "bfloat16",
+        "int8",
+        "int8_float32",
+        "int8_float16",
+        "int8_bfloat16",
+        "int16",
+    }
+    for compute_type in compute_types - supported:
+        with pytest.raises(ValueError, match="compute type"):
+            ctranslate2.Translator(
+                _get_model_path(), device=device, compute_type=compute_type
+            )
+
+
 @pytest.mark.parametrize("max_batch_size", [0, 1])
 @pytest.mark.parametrize(
     "device,compute_type",

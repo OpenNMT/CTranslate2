@@ -1,6 +1,10 @@
 #include "benchmark_utils.h"
 
+#include <cmath>
+#include <iomanip>
 #include <numeric>
+
+#include "ctranslate2/ops/fused_attention.h"
 
 #include "ctranslate2/ops/ops.h"
 
@@ -13,14 +17,14 @@ void benchmark_gather(Device device) {
   StorageView input({static_cast<dim_t>(input_v.size())}, input_v, device);
   StorageView output(device);
   const ops::Gather gather_op;
-  BENCHMARK(gather_op(data, input, output), 100000);
+  BENCHMARK(gather_op(data, input, output), 100000, device);
 }
 
 void benchmark_transpose(Device device) {
   StorageView x({64, 48, 8, 64}, DataType::FLOAT32, device);
   StorageView y(device);
   const ops::Transpose transpose_op({0, 2, 1, 3});
-  BENCHMARK(transpose_op(x, y), 1000);
+  BENCHMARK(transpose_op(x, y), 1000, device);
 }
 
 void benchmark_split(Device device) {
@@ -29,7 +33,7 @@ void benchmark_split(Device device) {
   StorageView b(device);
   StorageView c(device);
   const ops::Split split_op(-1);
-  BENCHMARK(split_op(x, a, b, c), 10000);
+  BENCHMARK(split_op(x, a, b, c), 10000, device);
 }
 
 void benchmark_layer_norm(Device device) {
@@ -42,7 +46,7 @@ void benchmark_layer_norm(Device device) {
   StorageView x({100, 512}, x_, device);
   StorageView y(x.device());
   const ops::LayerNorm layer_norm_op{};
-  BENCHMARK(layer_norm_op(beta, gamma, x, y), 10000);
+  BENCHMARK(layer_norm_op(beta, gamma, x, y), 10000, device);
 }
 
 void benchmark_softmax(Device device) {
@@ -50,7 +54,7 @@ void benchmark_softmax(Device device) {
   StorageView x({100, 512}, x_, device);
   StorageView y(x.device());
   const ops::SoftMax softmax_op{};
-  BENCHMARK(softmax_op(x, y), 10000);
+  BENCHMARK(softmax_op(x, y), 10000, device);
 }
 
 void benchmark_rms_norm(Device device, DataType dtype) {
@@ -61,7 +65,7 @@ void benchmark_rms_norm(Device device, DataType dtype) {
       StorageView y(dtype, device);
       const ops::RMSNorm op;
       std::cerr << "shape rows=" << rows << " depth=" << depth << std::endl;
-      BENCHMARK(op(gamma, x, y), 10000);
+      BENCHMARK(op(gamma, x, y), 10000, device);
     }
   }
 }
@@ -81,7 +85,7 @@ void benchmark_masked_softmax(Device device) {
       device);
   StorageView y(x.device());
   const ops::SoftMax softmax_op{};
-  BENCHMARK(softmax_op(x, lengths, y), 10000);
+  BENCHMARK(softmax_op(x, lengths, y), 10000, device);
 }
 
 void benchmark_topk(Device device) {
@@ -93,7 +97,7 @@ void benchmark_topk(Device device) {
   StorageView values(input.dtype(), device);
   StorageView indices(DataType::INT32,  device);
   const ops::TopK op(k);
-  BENCHMARK(op(input, values, indices), 2000);
+  BENCHMARK(op(input, values, indices), 2000, device);
 }
 
 void benchmark_gemm(Device device, DataType dtype) {
@@ -102,7 +106,7 @@ void benchmark_gemm(Device device, DataType dtype) {
   StorageView b({2048, 512}, dtype, device);
   StorageView c(output_dtype, device);
   const ops::Gemm gemm_op(1, 0, false, true);
-  BENCHMARK(gemm_op(a, b, c), 1000);
+  BENCHMARK(gemm_op(a, b, c), 1000, device);
 }
 
 void benchmark_quantize(Device device, DataType dtype) {
@@ -110,7 +114,7 @@ void benchmark_quantize(Device device, DataType dtype) {
   StorageView y(dtype, device);
   StorageView scale(DataType::FLOAT32, device);
   const ops::Quantize quantize_op;
-  BENCHMARK(quantize_op(x, y, scale), 10000);
+  BENCHMARK(quantize_op(x, y, scale), 10000, device);
 }
 
 void benchmark_dequantize(Device device) {
@@ -121,7 +125,7 @@ void benchmark_dequantize(Device device) {
   StorageView y(device);
   const ops::ActivationType activation_type = ops::ActivationType::ReLU;
   const ops::Dequantize dequantize_op(&activation_type);
-  BENCHMARK(dequantize_op(x, input_scale, weight_scale, false, true, y, &bias), 10000);
+  BENCHMARK(dequantize_op(x, input_scale, weight_scale, false, true, y, &bias), 10000, device);
 }
 
 void benchmark_conv1d(Device device) {
@@ -130,7 +134,7 @@ void benchmark_conv1d(Device device) {
   StorageView bias({768}, DataType::FLOAT32, device);
   StorageView y(device);
   const ops::Conv1D conv_op{2, 1};
-  BENCHMARK(conv_op(x, weight, bias, y), 100);
+  BENCHMARK(conv_op(x, weight, bias, y), 100, device);
 }
 
 void benchmark_median_filter(Device device) {
@@ -139,7 +143,7 @@ void benchmark_median_filter(Device device) {
   StorageView x({100, 512}, x_, device);
   StorageView y(device);
   const ops::MedianFilter median_filter_op(width);
-  BENCHMARK(median_filter_op(x, y), 10000);
+  BENCHMARK(median_filter_op(x, y), 10000, device);
 }
 
 void benchmark_snake(Device device) {
@@ -147,7 +151,7 @@ void benchmark_snake(Device device) {
   StorageView alpha({128}, 1.f, device);
   StorageView y(device);
   const ops::Snake snake_op;
-  BENCHMARK(snake_op(x, alpha, y), 1000);
+  BENCHMARK(snake_op(x, alpha, y), 1000, device);
 }
 
 void benchmark_moe_topk(Device device) {
@@ -155,7 +159,7 @@ void benchmark_moe_topk(Device device) {
   StorageView indices(DataType::INT32, device);
   StorageView weights(device);
   const ops::MoeTopK moe_topk_op(8);
-  BENCHMARK(moe_topk_op(logits, indices, weights), 1000);
+  BENCHMARK(moe_topk_op(logits, indices, weights), 1000, device);
 }
 
 void benchmark_dequantize_fp8(Device device) {
@@ -163,7 +167,7 @@ void benchmark_dequantize_fp8(Device device) {
   StorageView scale({8, 8}, 1.f, device);
   StorageView y(device);
   const ops::DequantizeFP8 dequantize_op;
-  BENCHMARK(dequantize_op(x, scale, y), 100);
+  BENCHMARK(dequantize_op(x, scale, y), 100, device);
 }
 
 void benchmark_causal_depthwise_conv1d(Device device) {
@@ -173,7 +177,7 @@ void benchmark_causal_depthwise_conv1d(Device device) {
   StorageView history({1, 2048, 3}, 0.f, device);
   StorageView y(device);
   const ops::CausalDepthwiseConv1D conv_op;
-  BENCHMARK(conv_op(x, weight, &bias, history, y), 1000);
+  BENCHMARK(conv_op(x, weight, &bias, history, y), 1000, device);
 }
 
 void benchmark_conv_transpose1d(Device device) {
@@ -182,7 +186,7 @@ void benchmark_conv_transpose1d(Device device) {
   StorageView bias({64}, 0.f, device);
   StorageView y(device);
   const ops::ConvTranspose1D conv_op(2);
-  BENCHMARK(conv_op(x, weight, bias, y), 100);
+  BENCHMARK(conv_op(x, weight, bias, y), 100, device);
 }
 
 void benchmark_gated_delta_net(Device device) {
@@ -194,7 +198,7 @@ void benchmark_gated_delta_net(Device device) {
   StorageView state({1, 8, 128, 128}, 0.f, device);
   StorageView y(device);
   const ops::GatedDeltaNet gated_delta_net_op;
-  BENCHMARK(gated_delta_net_op(query, key, value, log_decay, beta, state, y), 1000);
+  BENCHMARK(gated_delta_net_op(query, key, value, log_decay, beta, state, y), 1000, device);
 }
 
 // Silero VAD v5/v6 (16 kHz): 512-sample chunk + 64-sample context, reflect-padded
@@ -203,7 +207,7 @@ void benchmark_pad1d(Device device) {
   StorageView x({1, 1, 576}, rand_vector(576), device);
   StorageView y(device);
   const ops::Pad1D pad_op(0, 64);
-  BENCHMARK(pad_op(x, y), 100000);
+  BENCHMARK(pad_op(x, y), 100000, device);
 }
 
 void benchmark_lstm_cell(Device device) {
@@ -223,19 +227,80 @@ void benchmark_lstm_cell(Device device) {
       StorageView c(device);
       const ops::LSTMCell lstm_op;
       std::cerr << "shape batch=" << batch << " hidden=" << hidden << std::endl;
-      BENCHMARK(lstm_op(x, h_prev, c_prev, w_ih, w_hh, b_ih, b_hh, h, c), 2000);
+      BENCHMARK(lstm_op(x, h_prev, c_prev, w_ih, w_hh, b_ih, b_hh, h, c), 2000, device);
+    }
+  }
+}
+
+// Compare the opt-in dispatch (including generic fallback) with the same
+// materialized baseline on every backend. Numerical parity belongs in tests.
+void benchmark_attention(Device device, DataType dtype, size_t samples = 100, size_t rounds = 3) {
+  if (!samples || !rounds)
+    throw std::invalid_argument("Attention samples and rounds must be positive");
+  if ((dtype != DataType::FLOAT32 && dtype != DataType::FLOAT16 && dtype != DataType::BFLOAT16)
+      || (dtype == DataType::FLOAT16 && !mayiuse_float16(device))
+      || (dtype == DataType::BFLOAT16 && !mayiuse_bfloat16(device)))
+    throw std::invalid_argument("Unsupported attention benchmark dtype on this device");
+  // B, H, Q, K, D: short tiles, prefill, Whisper and odd-depth cross attention.
+  const std::vector<Shape> shapes{{1, 4, 16, 16, 32}, {1, 4, 32, 32, 64},
+    {1, 4, 128, 128, 64}, {1, 4, 512, 512, 64}, {2, 4, 512, 512, 64},
+    {1, 12, 1500, 1500, 64}, {1, 4, 2048, 2048, 64},
+    {1, 16, 1024, 1024, 128}, {1, 4, 33, 512, 65}};
+  for (const auto& s : shapes) {
+    StorageView q({s[0], s[1], s[2], s[4]}), k({s[0], s[1], s[3], s[4]}), v(k.shape());
+    for (dim_t i = 0; i < q.size(); ++i) q.at<float>(i) = std::sin(float(i) * .017f) * .5f;
+    for (dim_t i = 0; i < k.size(); ++i) k.at<float>(i) = std::cos(float(i) * .024f);
+    for (dim_t i = 0; i < v.size(); ++i) v.at<float>(i) = std::sin(float(i) * .009f) * .2f;
+    q = q.to(dtype).to(device); k = k.to(dtype).to(device); v = v.to(dtype).to(device);
+    StorageView lengths({s[0], s[1], s[2]}, DataType::INT32);
+    for (dim_t row = 0; row < lengths.size(); ++row)
+      lengths.at<int32_t>(row) = row % 17 == 0 ? 0 : 1 + (row * 13) % s[3];
+    lengths = lengths.to(device);
+    StorageView scores(dtype, device), generic(dtype, device), selected(dtype, device);
+    const float scale = 1.f / std::sqrt(float(s[4]));
+    for (bool masked : {false, true}) {
+      const auto* mask = masked ? &lengths : nullptr;
+      const auto run_generic = [&](StorageView& output) {
+        ops::MatMul(false, true, scale)(q, k, scores);
+        ops::SoftMax()(scores, mask, scores);
+        ops::MatMul()(scores, v, output);
+      };
+      bool fused = false;
+      const auto run_selected = [&] {
+        fused = ops::FusedAttention(true)(q, k, v, mask, scale, false, selected);
+        if (!fused)
+          run_generic(selected);
+      };
+      for (bool sync_each : {false, true})
+        for (size_t round = 0; round < rounds; ++round) {
+          double generic_ms, selected_ms;
+          if (round % 2 == 0) {
+            generic_ms = BENCHMARK(run_generic(generic), samples, device, sync_each);
+            selected_ms = BENCHMARK(run_selected(), samples, device, sync_each);
+          } else {
+            selected_ms = BENCHMARK(run_selected(), samples, device, sync_each);
+            generic_ms = BENCHMARK(run_generic(generic), samples, device, sync_each);
+          }
+          std::cout << "attention device=" << device_to_str(device) << " dtype=" << dtype_name(dtype)
+            << " batch=" << s[0] << " heads=" << s[1] << " queries=" << s[2]
+            << " keys=" << s[3] << " depth=" << s[4] << " masked=" << masked
+            << " round=" << round << " mode=" << (sync_each ? "synchronized" : "queued")
+            << std::fixed << std::setprecision(6) << " generic_ms=" << generic_ms
+            << " selected_ms=" << selected_ms << " speedup=" << generic_ms / selected_ms
+            << " selected_path=" << (fused ? "fused" : "generic") << " samples=" << samples << '\n';
+        }
     }
   }
 }
 
 int main(int argc, char* argv[]) {
   if (argc < 3) {
-    std::cerr << "usage: " << argv[0] << " op device [dtype]" << std::endl;
+    std::cerr << "usage: " << argv[0] << " op device [dtype] [attention_samples] [attention_rounds]" << std::endl;
     return 1;
   }
 
   std::string op = argv[1];
-  Device device = std::string(argv[2]) == "cuda" ? Device::CUDA : Device::CPU;
+  const Device device = str_to_device(argv[2]);
   std::string dtype_str = argc > 3 ? argv[3] : "float32";
   DataType dtype = DataType::FLOAT32;
   if (dtype_str == "int16")
@@ -247,7 +312,10 @@ int main(int argc, char* argv[]) {
   else if (dtype_str == "bfloat16")
     dtype = DataType::BFLOAT16;
 
-  if (op == "gather")
+  if (op == "attention")
+    benchmark_attention(device, dtype, argc > 4 ? std::stoul(argv[4]) : 100,
+                         argc > 5 ? std::stoul(argv[5]) : 3);
+  else if (op == "gather")
     benchmark_gather(device);
   else if (op == "transpose")
     benchmark_transpose(device);

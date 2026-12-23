@@ -24,7 +24,7 @@ concurrency:
 
 env:
   MKL_VERSION: 2025.3
-  DNNL_VERSION: 3.1.1
+  DNNL_VERSION: 3.5.3
 
 jobs:
   build-and-test-cpp-x86_64:

@@ -155,6 +155,7 @@ set(SOURCES
   src/layers/drama/fish_dac_transformer.cc
   src/layers/drama/fish_dac_upsample.cc
   src/layers/decoder.cc
+  src/layers/gated_delta_net_attention.cc
   src/layers/transformer.cc
   src/layers/wav2vec2.cc
   src/layers/wav2vec2bert.cc
@@ -171,6 +172,7 @@ set(SOURCES
   src/models/transformer.cc
   src/models/wav2vec2.cc
   src/models/wav2vec2bert.cc
+  src/models/silero_vad.cc
   src/models/whisper.cc
   src/ops/activation.cc
   src/ops/add.cc
@@ -677,6 +679,7 @@ if (WITH_CUDA)
   if (WITH_FLASH_ATTN)
     add_definitions(-DCT2_WITH_FLASH_ATTN)
     list(APPEND SOURCES
+      src/ops/fused_attention_gpu.cu
       src/ops/flash-attention/flash_fwd_hdim32_bf16_sm80.cu
       src/ops/flash-attention/flash_fwd_hdim32_fp16_sm80.cu
       src/ops/flash-attention/flash_fwd_hdim64_bf16_sm80.cu
@@ -871,12 +874,14 @@ if(WITH_MPS)
     src/ops/alibi_add_mps.mm
     src/ops/beam_search_topk_mps.mm
     src/ops/bias_add_mps.mm
+    src/ops/causal_depthwise_conv1d_mps.mm
     src/ops/concat_mps.mm
     src/ops/conv1d_mps.mm
     src/ops/dequantize_mps.mm
     src/ops/gather_mps.mm
     src/ops/gemm_mps.mm
     src/ops/fused_attention_mps.mm
+    src/ops/gated_delta_net_mps.mm
     src/ops/gumbel_max_mps.mm
     src/ops/layer_norm_mps.mm
     src/ops/mean_mps.mm

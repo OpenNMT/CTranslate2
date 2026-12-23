@@ -211,7 +211,10 @@ namespace at {
       if (lengths)
       {
         // Directly set 0 in output for out of range positions.
-        size = lengths[row];
+        // Prefix counts use the same clamped contract as tiled attention.
+        // In particular, a negative count must not index before the row.
+        const int32_t length = lengths[row];
+        size = length <= 0 ? index_t(0) : (length < classes ? index_t(length) : classes);
         for (index_t i = size + threadIdx.x; i < classes; i += blockDim.x)
           output[i] = 0.f;
       }

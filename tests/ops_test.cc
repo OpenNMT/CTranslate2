@@ -505,6 +505,18 @@ TEST_P(OpDeviceTest, ConcatSplitDepth3) {
   expect_storage_eq(z, c);
 }
 
+TEST_P(OpDeviceTest, SplitFourUnequalBlocks) {
+  const Device device = GetParam();
+  StorageView input({2, 7}, std::vector<float>{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14}, device);
+  StorageView a(device), b(device), c(device), d(device);
+  std::vector<StorageView*> out{&a, &b, &c, &d};
+  ops::Split(-1, {3, 2, 1, 1})(input, out);
+  expect_storage_eq(a, StorageView({2, 3}, std::vector<float>{1, 2, 3, 8, 9, 10}));
+  expect_storage_eq(b, StorageView({2, 2}, std::vector<float>{4, 5, 11, 12}));
+  expect_storage_eq(c, StorageView({2, 1}, std::vector<float>{6, 13}));
+  expect_storage_eq(d, StorageView({2, 1}, std::vector<float>{7, 14}));
+}
+
 TEST_P(OpDeviceTest, ConcatSplitDepthEqualParts) {
   Device device = GetParam();
   StorageView a({2, 2}, std::vector<float>{1, 2, 5, 6}, device);
@@ -1886,6 +1898,57 @@ TEST_P(OpDeviceFPTest, Conv1DLongOutput) {
     }
   }
 }
+
+#ifdef CT2_WITH_CUDA
+TEST(GPUPrimitiveTest, Conv1DWideOffsets) {
+  SKIP_IF_NO_DEVICE(Device::CUDA);
+  // Only the center tap is in range. Truncating dilation to 32 bits would
+  // make the neighboring taps visible without requiring a huge allocation.
+  const dim_t dilation = (dim_t(1) << 32) + 1;
+  const StorageView input({1, 1, 3}, std::vector<float>{1, 2, 3});
+  const StorageView weight({1, 1, 3}, 1.f);
+  StorageView output(DataType::FLOAT32, Device::CUDA);
+  ops::Conv1D(1, dilation, dilation)(input.to(Device::CUDA), weight.to(Device::CUDA), output);
+  expect_storage_eq(output, input);
+}
+
+TEST(GPUPrimitiveTest, Conv1DLargeBatch) {
+  SKIP_IF_NO_DEVICE(Device::CUDA);
+  // One more batch item than the CUDA grid Z limit.
+  StorageView input({65536, 1, 1}, 1.f);
+  input.data<float>()[65535] = 2.f;
+  const StorageView weight({1, 1, 1}, 1.f);
+  StorageView output(DataType::FLOAT32, Device::CUDA);
+  ops::Conv1D()(input.to(Device::CUDA), weight.to(Device::CUDA), output);
+  expect_storage_eq(output, input);
+}
+
+TEST(GPUPrimitiveTest, Conv1DTiledWorkspace) {
+  SKIP_IF_NO_DEVICE(Device::CUDA);
+  // At 256 MiB the first case fits two of three items. The second
+  // splits one item across time, including a partial final tile.
+  constexpr dim_t length = 65537;
+  for (const dim_t taps : {173, 1025}) {
+    SCOPED_TRACE(taps);
+    const dim_t batch = taps == 173 ? 3 : 1;
+    const dim_t groups = taps == 173 ? 2 : 1;
+    StorageView input({batch, groups, 2 * length - 1});
+    StorageView weight({groups, 1, taps}, 0.f);
+    StorageView expected({batch, groups, length});
+    for (dim_t i = 0; i < input.size(); ++i)
+      input.data<float>()[i] = float(i % 17 - 8);
+    for (dim_t g = 0; g < groups; ++g)
+      weight.data<float>()[g * taps + taps / 2] = float(g + 1);
+    for (dim_t i = 0; i < batch * groups; ++i)
+      for (dim_t t = 0; t < length; ++t)
+        expected.data<float>()[i * length + t] =
+          input.data<float>()[i * input.dim(2) + 2 * t] * (i % groups + 1);
+    StorageView output(DataType::FLOAT32, Device::CUDA);
+    ops::Conv1D(2, taps / 2, 1, groups)(input.to(Device::CUDA), weight.to(Device::CUDA), output);
+    expect_storage_eq(output, expected);
+  }
+}
+#endif
 
 TEST_P(OpDeviceFPTest, Conv1DNoBias) {
   const Device device = GetParam().device;
@@ -4155,6 +4218,39 @@ TEST(OpTest, GatedDeltaNetPrefillMatchesSingleStepsWithNonzeroState) {
   expect_storage_eq(step_state, prefill_state, 1e-6f);
 }
 
+TEST_P(OpDeviceTest, GatedDeltaGatesMatchesReferenceAndStaysFiniteForExtremeInputs) {
+  const Device device = GetParam();
+  const std::vector<float> a_values{-100.f, -3.f, 0.f, 0.5f, 19.f, 25.f, 200.f, 1e4f};
+  const std::vector<float> b_values{-100.f, -3.f, 0.f, 0.5f, 3.f, 25.f, 100.f, -1e4f};
+  const std::vector<float> neg_exp{-1.f, -2.5f};
+  const std::vector<float> dt{0.25f, -0.5f};
+  StorageView a({2, 2, 2}, a_values, device);
+  StorageView b({2, 2, 2}, b_values, device);
+  ops::GatedDeltaGates()(a, b, StorageView({2}, neg_exp, device), StorageView({2}, dt, device));
+  a = a.to(Device::CPU);
+  b = b.to(Device::CPU);
+  for (dim_t i = 0; i < a.size(); ++i) {
+    const dim_t h = i % 2;
+    const double x = double(a_values[i]) + dt[h];
+    const double softplus = x > 30 ? x : std::log1p(std::exp(x));
+    ASSERT_TRUE(std::isfinite(a.data<float>()[i])) << i;
+    EXPECT_NEAR(a.data<float>()[i], neg_exp[h] * softplus, 1e-5 * std::max(1.0, std::abs(softplus))) << i;
+    EXPECT_NEAR(b.data<float>()[i], 1.0 / (1.0 + std::exp(-double(b_values[i]))), 1e-6) << i;
+  }
+}
+
+TEST(OpTest, GatedDeltaGatesRejectsInvalidInputs) {
+  const ops::GatedDeltaGates op;
+  StorageView params({2}, 0.f), a({1, 3}, 0.f), b({1, 3}, 0.f);
+  EXPECT_THROW(op(a, b, params, params), std::invalid_argument);  // 3 values, 2 heads.
+  StorageView a2({1, 4}, 0.f), b2({2, 2}, 0.f);
+  EXPECT_THROW(op(a2, b2, params, params), std::invalid_argument);  // Shape mismatch.
+  StorageView half_b({1, 4}, DataType::FLOAT16);
+  EXPECT_THROW(op(a2, half_b, params, params), std::invalid_argument);  // Not float32.
+  StorageView bad_params({3}, 0.f);
+  EXPECT_THROW(op(a2, b2 = StorageView({1, 4}, 0.f), bad_params, params), std::invalid_argument);
+}
+
 TEST(OpTest, GatedDeltaNetRejectsInvalidShapesAndTypes) {
   StorageView q({1, 1, 2, 2}, 1.f), k(q);
   StorageView v({1, 1, 4, 3}, 1.f);
@@ -4322,8 +4418,6 @@ TEST(OpTest, CausalDepthwiseConv1DTiledMatchesScalar) {
 
 TEST_P(OpDeviceTest, CausalDepthwiseConv1DMatchesCpuAndPreservesHistory) {
   const Device device = GetParam();
-  if (device == Device::MPS)
-    GTEST_SKIP() << "CausalDepthwiseConv1D is not implemented for MPS.";
   for (dim_t channels : {5, 1100}) {
     for (dim_t kernel : {1, 4, 7}) {
       for (dim_t steps : {0, 1, 9, 65}) {
@@ -4352,8 +4446,6 @@ TEST_P(OpDeviceTest, CausalDepthwiseConv1DMatchesCpuAndPreservesHistory) {
 
 TEST_P(OpDeviceTest, CausalDepthwiseConv1DArbitraryChunksMatchPrefill) {
   const Device device = GetParam();
-  if (device == Device::MPS)
-    GTEST_SKIP() << "CausalDepthwiseConv1D is not implemented for MPS.";
   for (dim_t channels : {3, 1100}) {
     SCOPED_TRACE(channels);
     StorageView input({2, 129, channels}), weight({channels, 4}), initial({2, channels, 3});
@@ -4410,8 +4502,6 @@ TEST_P(OpDeviceTest, CausalDepthwiseConv1DValidationDoesNotMutateHistoryOrOutput
 
 TEST_P(OpDeviceTest, GatedDeltaNetMatchesCpuAcrossBatchesHeadsAndKeySpecializations) {
   const Device device = GetParam();
-  if (device == Device::MPS)
-    GTEST_SKIP() << "GatedDeltaNet is not implemented for MPS.";
   for (dim_t kd : {3, 64, 128}) {
     for (dim_t vd : {2, 257, 1025}) {
       for (dim_t steps : {0, 1, 5}) {
@@ -4437,8 +4527,6 @@ TEST_P(OpDeviceTest, GatedDeltaNetMatchesCpuAcrossBatchesHeadsAndKeySpecializati
 
 TEST_P(OpDeviceTest, GatedDeltaNetSingleStepsMatchPrefill) {
   const Device device = GetParam();
-  if (device == Device::MPS)
-    GTEST_SKIP() << "GatedDeltaNet is not implemented for MPS.";
   const dim_t steps = 5, kd = 64, vd = 3;
   StorageView q({2, steps, 2, kd}), k(q.shape()), v({2, steps, 4, vd});
   StorageView g({2, steps, 4}, -.3f), beta({2, steps, 4}, .25f), initial({2, 4, kd, vd});
