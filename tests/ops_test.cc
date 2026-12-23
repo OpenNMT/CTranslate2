@@ -130,6 +130,18 @@ TEST(OpTest, NormParameterSizeMismatch) {
   EXPECT_THROW(ops::RMSNorm()(small, x, y), std::invalid_argument);
 }
 
+TEST(OpTest, DequantizeShortScale) {
+  const StorageView c({2, 4}, std::vector<int32_t>(8, 1));
+  const StorageView rows({2}, std::vector<float>(2, 1));
+  const StorageView depth({4}, std::vector<float>(4, 1));
+  StorageView y;
+  EXPECT_THROW(ops::Dequantize()(c, rows, rows, false, true, y), std::invalid_argument);
+  EXPECT_THROW(ops::Dequantize()(c, rows, rows, true, false, y), std::invalid_argument);
+  ops::Dequantize()(c, rows, depth, false, true, y);
+  ops::Dequantize()(c, depth, rows, true, false, y);
+  expect_storage_eq(y, StorageView({2, 4}, std::vector<float>(8, 1)));
+}
+
 TEST(OpTest, Squeeze) {
   StorageView x({2, 1, 3}, DataType::FLOAT32);
   StorageView y;
