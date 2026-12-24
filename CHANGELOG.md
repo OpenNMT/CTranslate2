@@ -1,5 +1,23 @@
 ## Unreleased
 
+## [v4.9.5](https://github.com/OpenNMT/CTranslate2/releases/tag/v4.9.5) (2026-12-24)
+
+### New features
+
+* Add experimental native OmniVoice text-to-speech on CPU, CUDA/HIP and Metal, with a converter and `ctranslate2.models.OmniVoice`, plus opt-in bidirectional attention for CUDA and Metal (#2225, #2255) by [@TBO22](https://github.com/TBO22) and [@jordimas](https://github.com/jordimas). On CUDA, set `CT2_OMNIVOICE_CUDA_GRAPH=0` to disable graph replay or `CT2_OMNIVOICE_FUSED_ATTENTION=0` to use generic attention. Set `CT2_MPS_DISABLE_TILED_ATTENTION=1` to disable the tiled Metal attention kernels
+* Add dense Qwen 3.5 and Qwen 3.8 (`qwen3_5`) support (#2286) by [@jordimas](https://github.com/jordimas)
+* Add the Silero VAD v6 model on CPU (`ctranslate2.models.SileroVAD`) with the `ct2-silero-vad-converter` converter, and speed up the CPU `LSTMCell` operator (#2243) by [@jordimas](https://github.com/jordimas)
+* Add `ctranslate2.clear_cpu_allocator_cache()` to release idle CPU allocator buffers (#2253) by [@ANSHUL-REAL](https://github.com/ANSHUL-REAL) and [@jordimas](https://github.com/jordimas)
+
+### Fixes and improvements
+
+* Validate inputs that caused segfaults or out-of-bounds accesses, which now raise `ValueError` (#2288) by [@jordimas](https://github.com/jordimas), reported by [@YZS17](https://github.com/YZS17). With `beam_size > 1` and random sampling, `sampling_topk` must now be 0, 1 or at least `2 * beam_size`, and `forward_batch` rejects a batch where all sequences are empty
+* Bound the GPU Conv1D workspace and use 64-bit offsets (#2257) by [@jordimas](https://github.com/jordimas)
+* Make INT8 compute type inference independent of tensor order (#2259) by [@jordimas](https://github.com/jordimas)
+* Fix Gemma 4 conversion of heterogeneous configurations with Transformers 5.15 or later (#2252) by [@jordimas](https://github.com/jordimas)
+* Honor `--revision` for every Hugging Face Hub load in the Transformers converter (#2287) by [@jordimas](https://github.com/jordimas)
+* Update oneDNN to 3.5.3 on all platforms, and OpenBLAS to 0.3.34 in Arm wheels (#2256, #2254) by [@jordimas](https://github.com/jordimas)
+x
 ## [v4.9.4](https://github.com/OpenNMT/CTranslate2/releases/tag/v4.9.4) (2026-12-17)
 
 ### New features
