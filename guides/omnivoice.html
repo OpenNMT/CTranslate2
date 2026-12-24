@@ -1,0 +1,210 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OmniVoice &mdash; CTranslate2 4.9.5 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+      <link rel="stylesheet" type="text/css" href="../_static/custom.css?v=4786ee45" />
+
+  
+    <link rel="shortcut icon" href="../_static/favicon.png"/>
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=22907349"></script>
+      <script src="../_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="OpenNMT-py" href="opennmt_py.html" />
+    <link rel="prev" title="Marian" href="marian.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            CTranslate2
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <p class="caption" role="heading"><span class="caption-text">Get started</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../quickstart.html">Quickstart</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../installation.html">Installation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../building_rocm_windows.html">Building with ROCm on Windows</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Tasks</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../translation.html">Text translation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../generation.html">Text generation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../encoding.html">Text encoding</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../speech_recognition.html">Speech recognition</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../speech_synthesis.html">Speech synthesis</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Developer guides</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../conversion.html">Model conversion</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../quantization.html">Quantization</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../decoding.html">Decoding features</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../parallel.html">Multithreading and parallelism</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../memory.html">Memory management</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../performance.html">Performance tips</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../environment_variables.html">Environment variables</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Framework guides</span></p>
+<ul class="current">
+<li class="toctree-l1"><a class="reference internal" href="drama3.html">Drama 3</a></li>
+<li class="toctree-l1"><a class="reference internal" href="fairseq.html">Fairseq</a></li>
+<li class="toctree-l1"><a class="reference internal" href="marian.html">Marian</a></li>
+<li class="toctree-l1 current"><a class="current reference internal" href="#">OmniVoice</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="#convert-and-synthesize">Convert and synthesize</a></li>
+<li class="toctree-l2"><a class="reference internal" href="#generation-and-precision">Generation and precision</a></li>
+<li class="toctree-l2"><a class="reference internal" href="#low-level-api">Low-level API</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="opennmt_py.html">OpenNMT-py</a></li>
+<li class="toctree-l1"><a class="reference internal" href="opennmt_tf.html">OpenNMT-tf</a></li>
+<li class="toctree-l1"><a class="reference internal" href="opus_mt.html">OPUS-MT</a></li>
+<li class="toctree-l1"><a class="reference internal" href="silero_vad.html">Silero VAD</a></li>
+<li class="toctree-l1"><a class="reference internal" href="transformers.html">Transformers</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">API</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../python/overview.html">Python</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Other information</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../hardware_support.html">Hardware support</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../faq.html">Frequently asked questions</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../versioning.html">Versioning</a></li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../index.html">CTranslate2</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+      <li class="breadcrumb-item active">OmniVoice</li>
+      <li class="wy-breadcrumbs-aside">
+      </li>
+  </ul>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section id="omnivoice">
+<h1>OmniVoice<a class="headerlink" href="#omnivoice" title="Link to this heading"></a></h1>
+<p>CTranslate2 provides experimental <a class="reference external" href="https://github.com/k2-fsa/OmniVoice">OmniVoice</a> text-to-speech inference, including
+its bidirectional Qwen3 backbone and the decode half of the HiggsAudio V2 codec.
+PyTorch is required for conversion; synthesis uses the native runtime.</p>
+<section id="convert-and-synthesize">
+<h2>Convert and synthesize<a class="headerlink" href="#convert-and-synthesize" title="Link to this heading"></a></h2>
+<p>Start with FP32 when qualifying a checkpoint:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>ct2-omnivoice-converter<span class="w"> </span>--model<span class="w"> </span>k2-fsa/OmniVoice<span class="w"> </span>--output_dir<span class="w"> </span>omnivoice-ct2<span class="w"> </span>--quantization<span class="w"> </span>float32
+</pre></div>
+</div>
+<p>The converter accepts a Hugging Face model ID or local snapshot and loads the
+bundled audio tokenizer. Use <code class="docutils literal notranslate"><span class="pre">--without_audio_decoder</span></code> for audio-code generation
+alone. It does not execute checkpoint Python code.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">soundfile</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">sf</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">ctranslate2.models</span><span class="w"> </span><span class="kn">import</span> <span class="n">OmniVoiceTTS</span>
+
+<span class="n">tts</span> <span class="o">=</span> <span class="n">OmniVoiceTTS</span><span class="p">(</span><span class="s2">"omnivoice-ct2"</span><span class="p">)</span>
+<span class="n">audio</span> <span class="o">=</span> <span class="n">tts</span><span class="o">.</span><span class="n">generate</span><span class="p">(</span><span class="s2">"Hello, how are you today?"</span><span class="p">,</span> <span class="n">duration</span><span class="o">=</span><span class="mf">2.0</span><span class="p">,</span> <span class="n">language</span><span class="o">=</span><span class="s2">"en"</span><span class="p">,</span> <span class="n">seed</span><span class="o">=</span><span class="mi">17</span><span class="p">)</span>
+<span class="n">sf</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="s2">"speech.wav"</span><span class="p">,</span> <span class="n">audio</span><span class="p">,</span> <span class="n">tts</span><span class="o">.</span><span class="n">sample_rate</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>Set <code class="docutils literal notranslate"><span class="pre">device=&quot;cuda&quot;</span></code> or <code class="docutils literal notranslate"><span class="pre">device=&quot;mps&quot;</span></code> in the constructor to use a supported GPU.
+The text API requires a duration of up to 30 seconds. Language conditioning
+accepts checkpoint codes such as <code class="docutils literal notranslate"><span class="pre">en</span></code> and <code class="docutils literal notranslate"><span class="pre">zh</span></code>. Voice cloning accepts
+<code class="docutils literal notranslate"><span class="pre">reference_text</span></code> and pre-encoded INT32 <code class="docutils literal notranslate"><span class="pre">reference_codes</span></code> shaped <code class="docutils literal notranslate"><span class="pre">[codebooks,</span> <span class="pre">frames]</span></code>.
+Native waveform-reference encoding, automatic duration estimation, streaming,
+long-form chunking and automatic text normalization are not implemented.</p>
+</section>
+<section id="generation-and-precision">
+<h2>Generation and precision<a class="headerlink" href="#generation-and-precision" title="Link to this heading"></a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">OmniVoiceTTS</span></code> defaults to FP32. FP16, BF16 and quantized backbone modes require
+broader numerical and speech-quality qualification. Codec computation remains
+FP32. FP16 projections on CUDA and HIP accumulate in FP32. The converter preserves
+OmniVoice’s RMSNorm and RoPE rounding boundaries without changing other models.</p>
+<p>Generation supports greedy audio classes, classifier-free guidance, shifted time
+schedules, codebook penalties and seeded Gumbel position selection. Pass
+<code class="docutils literal notranslate"><span class="pre">num_steps</span></code>, <code class="docutils literal notranslate"><span class="pre">guidance_scale</span></code>, <code class="docutils literal notranslate"><span class="pre">time_shift</span></code>, <code class="docutils literal notranslate"><span class="pre">layer_penalty</span></code>,
+<code class="docutils literal notranslate"><span class="pre">position_temperature</span></code> and <code class="docutils literal notranslate"><span class="pre">seed</span></code> to <code class="docutils literal notranslate"><span class="pre">generate</span></code>. Positive class sampling
+temperatures and other class filters are not supported. The RNG stream is specific
+to CTranslate2 and differs from PyTorch’s. Noise uses logical target positions;
+padding and batch position do not change the request’s noise stream.</p>
+<p>Each step recomputes bidirectional attention; autoregressive KV reuse would be
+incorrect. Kernel selection happens at runtime, with generic attention retained
+for unsupported or slower shapes. The <code class="docutils literal notranslate"><span class="pre">flash_attention</span></code> constructor option and
+tensor parallelism are not supported. On compatible CUDA builds and allocators,
+replicas cache a forward graph for the latest batch/sequence shape. Set
+<code class="docutils literal notranslate"><span class="pre">CT2_OMNIVOICE_CUDA_GRAPH=0</span></code> to disable graph replay or
+<code class="docutils literal notranslate"><span class="pre">CT2_OMNIVOICE_FUSED_ATTENTION=0</span></code> to compare generic CUDA attention.</p>
+</section>
+<section id="low-level-api">
+<h2>Low-level API<a class="headerlink" href="#low-level-api" title="Link to this heading"></a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">ctranslate2.models.OmniVoice</span></code> gives direct access to the model (<code class="docutils literal notranslate"><span class="pre">forward</span></code>,
+<code class="docutils literal notranslate"><span class="pre">generate_tokens</span></code>) and the audio decoder (<code class="docutils literal notranslate"><span class="pre">decode</span></code>) for callers who prepare their
+own token IDs. Padded batches are supported.</p>
+<p>Speech quality, long audio, additional languages and quantized modes have not
+been fully validated.</p>
+</section>
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="marian.html" class="btn btn-neutral float-left" title="Marian" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="opennmt_py.html" class="btn btn-neutral float-right" title="OpenNMT-py" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p></p>
+  </div>
+
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

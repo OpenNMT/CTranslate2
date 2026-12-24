@@ -1,24 +1,23 @@
+
+
 <!DOCTYPE html>
-<html class="writer-html5" lang="en" >
+<html class="writer-html5" lang="en" data-content_root="./">
 <head>
-  <meta charset="utf-8" /><meta name="generator" content="Docutils 0.17.1: http://docutils.sourceforge.net/" />
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Memory management &mdash; CTranslate2 4.9.4 documentation</title>
-      <link rel="stylesheet" href="_static/pygments.css" type="text/css" />
-      <link rel="stylesheet" href="_static/css/theme.css" type="text/css" />
-      <link rel="stylesheet" href="_static/custom.css" type="text/css" />
-    <link rel="shortcut icon" href="_static/favicon.png"/>
-  <!--[if lt IE 9]>
-    <script src="_static/js/html5shiv.min.js"></script>
-  <![endif]-->
+  <title>Memory management &mdash; CTranslate2 4.9.5 documentation</title>
+      <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="_static/css/theme.css?v=9edc463e" />
+      <link rel="stylesheet" type="text/css" href="_static/custom.css?v=4786ee45" />
+
   
-        <script data-url_root="./" id="documentation_options" src="_static/documentation_options.js"></script>
-        <script src="_static/jquery.js"></script>
-        <script src="_static/underscore.js"></script>
-        <script src="_static/_sphinx_javascript_frameworks_compat.js"></script>
-        <script src="_static/doctools.js"></script>
-        <script src="_static/sphinx_highlight.js"></script>
+    <link rel="shortcut icon" href="_static/favicon.png"/>
+      <script src="_static/jquery.js?v=5d32c60e"></script>
+      <script src="_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="_static/documentation_options.js?v=22907349"></script>
+      <script src="_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="_static/js/theme.js"></script>
     <link rel="index" title="Index" href="genindex.html" />
     <link rel="search" title="Search" href="search.html" />
@@ -31,14 +30,15 @@
     <nav data-toggle="wy-nav-shift" class="wy-nav-side">
       <div class="wy-side-scroll">
         <div class="wy-side-nav-search" >
-            <a href="index.html" class="icon icon-home"> CTranslate2
+
+          
+          
+          <a href="index.html" class="icon icon-home">
+            CTranslate2
           </a>
-              <div class="version">
-                4.9
-              </div>
 <div role="search">
   <form id="rtd-search-form" class="wy-form" action="search.html" method="get">
-    <input type="text" name="q" placeholder="Search docs" />
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
     <input type="hidden" name="check_keywords" value="yes" />
     <input type="hidden" name="area" value="default" />
   </form>
@@ -66,6 +66,7 @@
 <li class="toctree-l1"><a class="reference internal" href="parallel.html">Multithreading and parallelism</a></li>
 <li class="toctree-l1 current"><a class="current reference internal" href="#">Memory management</a><ul>
 <li class="toctree-l2"><a class="reference internal" href="#from-python">From Python</a></li>
+<li class="toctree-l2"><a class="reference internal" href="#clearing-cached-cpu-buffers">Clearing cached CPU buffers</a></li>
 <li class="toctree-l2"><a class="reference internal" href="#host-memory-after-gpu-model-loading-on-linux">Host memory after GPU model loading on Linux</a></li>
 </ul>
 </li>
@@ -77,9 +78,11 @@
 <li class="toctree-l1"><a class="reference internal" href="guides/drama3.html">Drama 3</a></li>
 <li class="toctree-l1"><a class="reference internal" href="guides/fairseq.html">Fairseq</a></li>
 <li class="toctree-l1"><a class="reference internal" href="guides/marian.html">Marian</a></li>
+<li class="toctree-l1"><a class="reference internal" href="guides/omnivoice.html">OmniVoice</a></li>
 <li class="toctree-l1"><a class="reference internal" href="guides/opennmt_py.html">OpenNMT-py</a></li>
 <li class="toctree-l1"><a class="reference internal" href="guides/opennmt_tf.html">OpenNMT-tf</a></li>
 <li class="toctree-l1"><a class="reference internal" href="guides/opus_mt.html">OPUS-MT</a></li>
+<li class="toctree-l1"><a class="reference internal" href="guides/silero_vad.html">Silero VAD</a></li>
 <li class="toctree-l1"><a class="reference internal" href="guides/transformers.html">Transformers</a></li>
 </ul>
 <p class="caption" role="heading"><span class="caption-text">API</span></p>
@@ -106,8 +109,8 @@
         <div class="rst-content">
           <div role="navigation" aria-label="Page navigation">
   <ul class="wy-breadcrumbs">
-      <li><a href="index.html" class="icon icon-home"></a> &raquo;</li>
-      <li>Memory management</li>
+      <li><a href="index.html" class="icon icon-home" aria-label="Home"></a></li>
+      <li class="breadcrumb-item active">Memory management</li>
       <li class="wy-breadcrumbs-aside">
       </li>
   </ul>
@@ -117,17 +120,32 @@
            <div itemprop="articleBody">
              
   <section id="memory-management">
-<h1>Memory management<a class="headerlink" href="#memory-management" title="Permalink to this heading"></a></h1>
+<h1>Memory management<a class="headerlink" href="#memory-management" title="Link to this heading"></a></h1>
 <section id="from-python">
-<h2>From Python<a class="headerlink" href="#from-python" title="Permalink to this heading"></a></h2>
+<h2>From Python<a class="headerlink" href="#from-python" title="Link to this heading"></a></h2>
 <p>To release the resources used by model instances, you can simply delete the object, e.g.:</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="k">del</span> <span class="n">translator</span>
 </pre></div>
 </div>
-<p>In some cases, you might want to temporarily unload the model and load it back later. The <a class="reference internal" href="python/ctranslate2.Translator.html"><span class="doc std std-doc"><code class="docutils literal notranslate"><span class="pre">Translator</span></code></span></a> object provides the methods <code class="docutils literal notranslate"><span class="pre">unload_model</span></code> and <code class="docutils literal notranslate"><span class="pre">load_model</span></code> for this purpose. The model can be either fully unloaded or moved to the CPU memory.</p>
+<p>In some cases, you might want to temporarily unload the model and load it back later. The <a class="reference internal" href="python/ctranslate2.Translator.html"><span class="std std-doc"><code class="docutils literal notranslate"><span class="pre">Translator</span></code></span></a> object provides the methods <code class="docutils literal notranslate"><span class="pre">unload_model</span></code> and <code class="docutils literal notranslate"><span class="pre">load_model</span></code> for this purpose. The model can be either fully unloaded or moved to the CPU memory.</p>
+</section>
+<section id="clearing-cached-cpu-buffers">
+<h2>Clearing cached CPU buffers<a class="headerlink" href="#clearing-cached-cpu-buffers" title="Link to this heading"></a></h2>
+<p>The CPU allocator cache is shared across all models in a process and is
+disabled by default. To enable it, set
+<code class="docutils literal notranslate"><span class="pre">CT2_CPU_ALLOCATOR_CACHE_MB</span></code> before the first use of the CPU allocator
+(including a call to clear its cache).</p>
+<p>Unloading a model does not clear this shared cache. To release unused buffers
+explicitly, call
+<a class="reference internal" href="python/ctranslate2.clear_cpu_allocator_cache.html"><span class="std std-doc"><code class="docutils literal notranslate"><span class="pre">ctranslate2.clear_cpu_allocator_cache()</span></code></span></a>
+from Python or <code class="docutils literal notranslate"><span class="pre">ctranslate2::clear_cpu_allocator_cache()</span></code> from C++
+(declared in <code class="docutils literal notranslate"><span class="pre">ctranslate2/allocator.h</span></code>). This does nothing if CPU caching
+is disabled, does not affect buffers still in use, and does not flush
+the backing allocator’s own cache. Other allocations can repopulate the cache,
+and releasing the buffers does not guarantee a matching drop in process RSS.</p>
 </section>
 <section id="host-memory-after-gpu-model-loading-on-linux">
-<h2>Host memory after GPU model loading on Linux<a class="headerlink" href="#host-memory-after-gpu-model-loading-on-linux" title="Permalink to this heading"></a></h2>
+<h2>Host memory after GPU model loading on Linux<a class="headerlink" href="#host-memory-after-gpu-model-loading-on-linux" title="Link to this heading"></a></h2>
 <p>GPU model loading stages and converts weights in CPU memory. On Linux with
 glibc, freed buffers can leave pages resident after a full unload. Host memory
 can grow across repeated loads, especially from different threads.</p>

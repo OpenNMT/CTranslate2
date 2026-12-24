@@ -11,8 +11,10 @@ ctranslate2.specs
    ctranslate2.specs.LanguageModelSpec
    ctranslate2.specs.LayerSpec
    ctranslate2.specs.ModelSpec
+   ctranslate2.specs.OmniVoiceSpec
    ctranslate2.specs.RotaryScalingType
    ctranslate2.specs.SequenceToSequenceModelSpec
+   ctranslate2.specs.SileroVADSpec
    ctranslate2.specs.TransformerDecoderModelSpec
    ctranslate2.specs.TransformerDecoderSpec
    ctranslate2.specs.TransformerEncoderModelSpec

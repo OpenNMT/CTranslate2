@@ -1,0 +1,15 @@
+OmniVoiceConverter
+==================
+
+.. autoclass:: ctranslate2.converters.OmniVoiceConverter
+    :members:
+    :undoc-members:
+    :inherited-members:
+
+    **Inherits from:** :class:`ctranslate2.converters.Converter`
+
+    **Methods:**
+
+    - :obj:`~ctranslate2.converters.OmniVoiceConverter.convert`
+    - :obj:`~ctranslate2.converters.OmniVoiceConverter.convert_from_args`
+    - :obj:`~ctranslate2.converters.OmniVoiceConverter.declare_arguments`

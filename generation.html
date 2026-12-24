@@ -1,24 +1,23 @@
+
+
 <!DOCTYPE html>
-<html class="writer-html5" lang="en" >
+<html class="writer-html5" lang="en" data-content_root="./">
 <head>
-  <meta charset="utf-8" /><meta name="generator" content="Docutils 0.17.1: http://docutils.sourceforge.net/" />
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Text generation &mdash; CTranslate2 4.9.4 documentation</title>
-      <link rel="stylesheet" href="_static/pygments.css" type="text/css" />
-      <link rel="stylesheet" href="_static/css/theme.css" type="text/css" />
-      <link rel="stylesheet" href="_static/custom.css" type="text/css" />
-    <link rel="shortcut icon" href="_static/favicon.png"/>
-  <!--[if lt IE 9]>
-    <script src="_static/js/html5shiv.min.js"></script>
-  <![endif]-->
+  <title>Text generation &mdash; CTranslate2 4.9.5 documentation</title>
+      <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="_static/css/theme.css?v=9edc463e" />
+      <link rel="stylesheet" type="text/css" href="_static/custom.css?v=4786ee45" />
+
   
-        <script data-url_root="./" id="documentation_options" src="_static/documentation_options.js"></script>
-        <script src="_static/jquery.js"></script>
-        <script src="_static/underscore.js"></script>
-        <script src="_static/_sphinx_javascript_frameworks_compat.js"></script>
-        <script src="_static/doctools.js"></script>
-        <script src="_static/sphinx_highlight.js"></script>
+    <link rel="shortcut icon" href="_static/favicon.png"/>
+      <script src="_static/jquery.js?v=5d32c60e"></script>
+      <script src="_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="_static/documentation_options.js?v=22907349"></script>
+      <script src="_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="_static/js/theme.js"></script>
     <link rel="index" title="Index" href="genindex.html" />
     <link rel="search" title="Search" href="search.html" />
@@ -31,14 +30,15 @@
     <nav data-toggle="wy-nav-shift" class="wy-nav-side">
       <div class="wy-side-scroll">
         <div class="wy-side-nav-search" >
-            <a href="index.html" class="icon icon-home"> CTranslate2
+
+          
+          
+          <a href="index.html" class="icon icon-home">
+            CTranslate2
           </a>
-              <div class="version">
-                4.9
-              </div>
 <div role="search">
   <form id="rtd-search-form" class="wy-form" action="search.html" method="get">
-    <input type="text" name="q" placeholder="Search docs" />
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
     <input type="hidden" name="check_keywords" value="yes" />
     <input type="hidden" name="area" value="default" />
   </form>
@@ -78,9 +78,11 @@
 <li class="toctree-l1"><a class="reference internal" href="guides/drama3.html">Drama 3</a></li>
 <li class="toctree-l1"><a class="reference internal" href="guides/fairseq.html">Fairseq</a></li>
 <li class="toctree-l1"><a class="reference internal" href="guides/marian.html">Marian</a></li>
+<li class="toctree-l1"><a class="reference internal" href="guides/omnivoice.html">OmniVoice</a></li>
 <li class="toctree-l1"><a class="reference internal" href="guides/opennmt_py.html">OpenNMT-py</a></li>
 <li class="toctree-l1"><a class="reference internal" href="guides/opennmt_tf.html">OpenNMT-tf</a></li>
 <li class="toctree-l1"><a class="reference internal" href="guides/opus_mt.html">OPUS-MT</a></li>
+<li class="toctree-l1"><a class="reference internal" href="guides/silero_vad.html">Silero VAD</a></li>
 <li class="toctree-l1"><a class="reference internal" href="guides/transformers.html">Transformers</a></li>
 </ul>
 <p class="caption" role="heading"><span class="caption-text">API</span></p>
@@ -107,8 +109,8 @@
         <div class="rst-content">
           <div role="navigation" aria-label="Page navigation">
   <ul class="wy-breadcrumbs">
-      <li><a href="index.html" class="icon icon-home"></a> &raquo;</li>
-      <li>Text generation</li>
+      <li><a href="index.html" class="icon icon-home" aria-label="Home"></a></li>
+      <li class="breadcrumb-item active">Text generation</li>
       <li class="wy-breadcrumbs-aside">
       </li>
   </ul>
@@ -118,9 +120,9 @@
            <div itemprop="articleBody">
              
   <section id="text-generation">
-<h1>Text generation<a class="headerlink" href="#text-generation" title="Permalink to this heading"></a></h1>
-<p>CTranslate2 exposes high-level classes to run generative language models such as <a class="reference external" href="https://github.com/openai/gpt-2">GPT-2</a>. The main entrypoint is the <a class="reference internal" href="python/ctranslate2.Generator.html"><span class="doc std std-doc"><code class="docutils literal notranslate"><span class="pre">Generator</span></code></span></a> class which provides several methods:</p>
-<table class="colwidths-auto docutils align-default">
+<h1>Text generation<a class="headerlink" href="#text-generation" title="Link to this heading"></a></h1>
+<p>CTranslate2 exposes high-level classes to run generative language models such as <a class="reference external" href="https://github.com/openai/gpt-2">GPT-2</a>. The main entrypoint is the <a class="reference internal" href="python/ctranslate2.Generator.html"><span class="std std-doc"><code class="docutils literal notranslate"><span class="pre">Generator</span></code></span></a> class which provides several methods:</p>
+<table class="docutils align-default">
 <thead>
 <tr class="row-odd"><th class="head"><p>Method name</p></th>
 <th class="head"><p>Description</p></th>
@@ -147,7 +149,7 @@
 </tbody>
 </table>
 <section id="token-streaming">
-<h2>Token streaming<a class="headerlink" href="#token-streaming" title="Permalink to this heading"></a></h2>
+<h2>Token streaming<a class="headerlink" href="#token-streaming" title="Link to this heading"></a></h2>
 <p><code class="docutils literal notranslate"><span class="pre">generate_tokens</span></code> is a convenience method to return tokens as they are generated by the model. This can be useful when running large models in an interactive environment.</p>
 <p>The example below shows how to use this method and progressively decode SentencePiece tokens. It should be adapted if the model uses a different tokenizer or the generated language does not use a space to separate words.</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">ctranslate2</span>
@@ -197,7 +199,7 @@
 </div>
 </section>
 <section id="prompt-caching">
-<h2>Prompt caching<a class="headerlink" href="#prompt-caching" title="Permalink to this heading"></a></h2>
+<h2>Prompt caching<a class="headerlink" href="#prompt-caching" title="Link to this heading"></a></h2>
 <p>The methods <code class="docutils literal notranslate"><span class="pre">generate_batch</span></code> and <code class="docutils literal notranslate"><span class="pre">generate_tokens</span></code> have an argument <code class="docutils literal notranslate"><span class="pre">static_prompt</span></code> that can be used for models that always start with the same prompt (also known as a system prompt). The model is run once on this static prompt and the model state is cached and reused for future calls with the same static prompt.</p>
 <p>For example <a class="reference external" href="https://github.com/Stability-AI/StableLM">StableLM</a> uses a system prompt which could be implemented like this:</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">ctranslate2</span>
@@ -233,7 +235,7 @@
 </div>
 </section>
 <section id="special-tokens">
-<h2>Special tokens<a class="headerlink" href="#special-tokens" title="Permalink to this heading"></a></h2>
+<h2>Special tokens<a class="headerlink" href="#special-tokens" title="Link to this heading"></a></h2>
 <p>Special tokens such as the decoder start token <code class="docutils literal notranslate"><span class="pre">&lt;s&gt;</span></code> should be explicitly included in the input if required by the model. No special tokens are added by the generator methods.</p>
 <div class="admonition note">
 <p class="admonition-title">Note</p>

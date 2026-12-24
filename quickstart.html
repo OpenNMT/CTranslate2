@@ -1,24 +1,23 @@
+
+
 <!DOCTYPE html>
-<html class="writer-html5" lang="en" >
+<html class="writer-html5" lang="en" data-content_root="./">
 <head>
-  <meta charset="utf-8" /><meta name="generator" content="Docutils 0.17.1: http://docutils.sourceforge.net/" />
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Quickstart &mdash; CTranslate2 4.9.4 documentation</title>
-      <link rel="stylesheet" href="_static/pygments.css" type="text/css" />
-      <link rel="stylesheet" href="_static/css/theme.css" type="text/css" />
-      <link rel="stylesheet" href="_static/custom.css" type="text/css" />
-    <link rel="shortcut icon" href="_static/favicon.png"/>
-  <!--[if lt IE 9]>
-    <script src="_static/js/html5shiv.min.js"></script>
-  <![endif]-->
+  <title>Quickstart &mdash; CTranslate2 4.9.5 documentation</title>
+      <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="_static/css/theme.css?v=9edc463e" />
+      <link rel="stylesheet" type="text/css" href="_static/custom.css?v=4786ee45" />
+
   
-        <script data-url_root="./" id="documentation_options" src="_static/documentation_options.js"></script>
-        <script src="_static/jquery.js"></script>
-        <script src="_static/underscore.js"></script>
-        <script src="_static/_sphinx_javascript_frameworks_compat.js"></script>
-        <script src="_static/doctools.js"></script>
-        <script src="_static/sphinx_highlight.js"></script>
+    <link rel="shortcut icon" href="_static/favicon.png"/>
+      <script src="_static/jquery.js?v=5d32c60e"></script>
+      <script src="_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="_static/documentation_options.js?v=22907349"></script>
+      <script src="_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="_static/js/theme.js"></script>
     <link rel="index" title="Index" href="genindex.html" />
     <link rel="search" title="Search" href="search.html" />
@@ -31,14 +30,15 @@
     <nav data-toggle="wy-nav-shift" class="wy-nav-side">
       <div class="wy-side-scroll">
         <div class="wy-side-nav-search" >
-            <a href="index.html" class="icon icon-home"> CTranslate2
+
+          
+          
+          <a href="index.html" class="icon icon-home">
+            CTranslate2
           </a>
-              <div class="version">
-                4.9
-              </div>
 <div role="search">
   <form id="rtd-search-form" class="wy-form" action="search.html" method="get">
-    <input type="text" name="q" placeholder="Search docs" />
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
     <input type="hidden" name="check_keywords" value="yes" />
     <input type="hidden" name="area" value="default" />
   </form>
@@ -77,9 +77,11 @@
 <li class="toctree-l1"><a class="reference internal" href="guides/drama3.html">Drama 3</a></li>
 <li class="toctree-l1"><a class="reference internal" href="guides/fairseq.html">Fairseq</a></li>
 <li class="toctree-l1"><a class="reference internal" href="guides/marian.html">Marian</a></li>
+<li class="toctree-l1"><a class="reference internal" href="guides/omnivoice.html">OmniVoice</a></li>
 <li class="toctree-l1"><a class="reference internal" href="guides/opennmt_py.html">OpenNMT-py</a></li>
 <li class="toctree-l1"><a class="reference internal" href="guides/opennmt_tf.html">OpenNMT-tf</a></li>
 <li class="toctree-l1"><a class="reference internal" href="guides/opus_mt.html">OPUS-MT</a></li>
+<li class="toctree-l1"><a class="reference internal" href="guides/silero_vad.html">Silero VAD</a></li>
 <li class="toctree-l1"><a class="reference internal" href="guides/transformers.html">Transformers</a></li>
 </ul>
 <p class="caption" role="heading"><span class="caption-text">API</span></p>
@@ -106,8 +108,8 @@
         <div class="rst-content">
           <div role="navigation" aria-label="Page navigation">
   <ul class="wy-breadcrumbs">
-      <li><a href="index.html" class="icon icon-home"></a> &raquo;</li>
-      <li>Quickstart</li>
+      <li><a href="index.html" class="icon icon-home" aria-label="Home"></a></li>
+      <li class="breadcrumb-item active">Quickstart</li>
       <li class="wy-breadcrumbs-aside">
       </li>
   </ul>
@@ -117,14 +119,14 @@
            <div itemprop="articleBody">
              
   <section id="quickstart">
-<h1>Quickstart<a class="headerlink" href="#quickstart" title="Permalink to this heading"></a></h1>
+<h1>Quickstart<a class="headerlink" href="#quickstart" title="Link to this heading"></a></h1>
 <p>Get started with CTranslate2 with end-to-end examples using machine translation models.</p>
 <div class="admonition seealso">
 <p class="admonition-title">See also</p>
-<p>The <a class="reference internal" href="guides/transformers.html"><span class="doc std std-doc">Transformers guide</span></a> which contains a bunch of examples for various models.</p>
+<p>The <a class="reference internal" href="guides/transformers.html"><span class="std std-doc">Transformers guide</span></a> which contains a bunch of examples for various models.</p>
 </div>
 <section id="python">
-<h2>Python<a class="headerlink" href="#python" title="Permalink to this heading"></a></h2>
+<h2>Python<a class="headerlink" href="#python" title="Link to this heading"></a></h2>
 <p>Start using CTranslate2 from Python by converting a pretrained model and running your first translation.</p>
 <p><strong>1. Install the Python packages</strong></p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>pip<span class="w"> </span>install<span class="w"> </span>ctranslate2<span class="w"> </span>OpenNMT-py<span class="o">==</span><span class="m">2</span>.*<span class="w"> </span>sentencepiece
@@ -164,7 +166,7 @@ tar<span class="w"> </span>xf<span class="w"> </span>transformer-ende-wmt-pyOnmt
 <p>If that’s the case, you successfully converted and executed a translation model with CTranslate2! Consider browsing the other sections for more information and examples.</p>
 </section>
 <section id="c">
-<h2>C++<a class="headerlink" href="#c" title="Permalink to this heading"></a></h2>
+<h2>C++<a class="headerlink" href="#c" title="Link to this heading"></a></h2>
 <p>Start using the CTranslate2 library in your own C++ project.</p>
 <p><strong>1. Compile and Install CTranslate2</strong></p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>mkdir<span class="w"> </span>build<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="nb">cd</span><span class="w"> </span>build
@@ -178,7 +180,7 @@ cmake<span class="w"> </span>..<span class="w"> </span>-DCMAKE_INSTALL_PREFIX<sp
 make<span class="w"> </span>-j4<span class="w"> </span>install
 </pre></div>
 </div>
-<p>See the <a class="reference internal" href="installation.html"><span class="doc std std-doc">installation guide</span></a> for more information.</p>
+<p>See the <a class="reference internal" href="installation.html"><span class="std std-doc">installation guide</span></a> for more information.</p>
 <p><strong>2. Add CTranslate2 to your CMakeLists.txt</strong></p>
 <div class="highlight-cmake notranslate"><div class="highlight"><pre><span></span><span class="nb">cmake_minimum_required</span><span class="w"> </span><span class="p">(</span><span class="s">VERSION</span><span class="w"> </span><span class="s">2.8.11</span><span class="p">)</span>
 <span class="nb">project</span><span class="w"> </span><span class="p">(</span><span class="s">CTRANSLATE2_DEMO</span><span class="p">)</span>

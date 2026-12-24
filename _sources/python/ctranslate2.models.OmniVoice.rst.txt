@@ -1,0 +1,21 @@
+OmniVoice
+=========
+
+.. autoclass:: ctranslate2.models.OmniVoice
+    :members:
+    :undoc-members:
+    :inherited-members:
+
+    **Inherits from:** :class:`pybind11_builtins.pybind11_object`
+
+    **Attributes:**
+
+    - :obj:`~ctranslate2.models.OmniVoice.compute_type`
+    - :obj:`~ctranslate2.models.OmniVoice.device`
+    - :obj:`~ctranslate2.models.OmniVoice.num_workers`
+
+    **Methods:**
+
+    - :obj:`~ctranslate2.models.OmniVoice.decode`
+    - :obj:`~ctranslate2.models.OmniVoice.forward`
+    - :obj:`~ctranslate2.models.OmniVoice.generate_tokens`

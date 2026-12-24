@@ -8,8 +8,10 @@ ctranslate2.converters
    ctranslate2.converters.Converter
    ctranslate2.converters.FairseqConverter
    ctranslate2.converters.MarianConverter
+   ctranslate2.converters.OmniVoiceConverter
    ctranslate2.converters.OpenAIGPT2Converter
    ctranslate2.converters.OpenNMTPyConverter
    ctranslate2.converters.OpenNMTTFConverter
    ctranslate2.converters.OpusMTConverter
+   ctranslate2.converters.SileroVADConverter
    ctranslate2.converters.TransformersConverter

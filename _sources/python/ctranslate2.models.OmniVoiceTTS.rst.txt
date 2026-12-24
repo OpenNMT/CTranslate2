@@ -1,0 +1,14 @@
+OmniVoiceTTS
+============
+
+.. autoclass:: ctranslate2.models.OmniVoiceTTS
+    :members:
+    :undoc-members:
+    :inherited-members:
+
+    **Inherits from:** :class:`builtins.object`
+
+    **Methods:**
+
+    - :obj:`~ctranslate2.models.OmniVoiceTTS.generate`
+    - :obj:`~ctranslate2.models.OmniVoiceTTS.prepare_inputs`

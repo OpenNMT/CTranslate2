@@ -1,24 +1,23 @@
+
+
 <!DOCTYPE html>
-<html class="writer-html5" lang="en" >
+<html class="writer-html5" lang="en" data-content_root="../">
 <head>
-  <meta charset="utf-8" /><meta name="generator" content="Docutils 0.17.1: http://docutils.sourceforge.net/" />
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Converter &mdash; CTranslate2 4.9.4 documentation</title>
-      <link rel="stylesheet" href="../_static/pygments.css" type="text/css" />
-      <link rel="stylesheet" href="../_static/css/theme.css" type="text/css" />
-      <link rel="stylesheet" href="../_static/custom.css" type="text/css" />
-    <link rel="shortcut icon" href="../_static/favicon.png"/>
-  <!--[if lt IE 9]>
-    <script src="../_static/js/html5shiv.min.js"></script>
-  <![endif]-->
+  <title>Converter &mdash; CTranslate2 4.9.5 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+      <link rel="stylesheet" type="text/css" href="../_static/custom.css?v=4786ee45" />
+
   
-        <script data-url_root="../" id="documentation_options" src="../_static/documentation_options.js"></script>
-        <script src="../_static/jquery.js"></script>
-        <script src="../_static/underscore.js"></script>
-        <script src="../_static/_sphinx_javascript_frameworks_compat.js"></script>
-        <script src="../_static/doctools.js"></script>
-        <script src="../_static/sphinx_highlight.js"></script>
+    <link rel="shortcut icon" href="../_static/favicon.png"/>
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=22907349"></script>
+      <script src="../_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../_static/js/theme.js"></script>
     <link rel="index" title="Index" href="../genindex.html" />
     <link rel="search" title="Search" href="../search.html" />
@@ -31,14 +30,15 @@
     <nav data-toggle="wy-nav-shift" class="wy-nav-side">
       <div class="wy-side-scroll">
         <div class="wy-side-nav-search" >
-            <a href="../index.html" class="icon icon-home"> CTranslate2
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            CTranslate2
           </a>
-              <div class="version">
-                4.9
-              </div>
 <div role="search">
   <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
-    <input type="text" name="q" placeholder="Search docs" />
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
     <input type="hidden" name="check_keywords" value="yes" />
     <input type="hidden" name="area" value="default" />
   </form>
@@ -73,9 +73,11 @@
 <li class="toctree-l1"><a class="reference internal" href="../guides/drama3.html">Drama 3</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../guides/fairseq.html">Fairseq</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../guides/marian.html">Marian</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/omnivoice.html">OmniVoice</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../guides/opennmt_py.html">OpenNMT-py</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../guides/opennmt_tf.html">OpenNMT-tf</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../guides/opus_mt.html">OPUS-MT</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/silero_vad.html">Silero VAD</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../guides/transformers.html">Transformers</a></li>
 </ul>
 <p class="caption" role="heading"><span class="caption-text">API</span></p>
@@ -89,10 +91,12 @@
 </li>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.converters.FairseqConverter.html">FairseqConverter</a></li>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.converters.MarianConverter.html">MarianConverter</a></li>
+<li class="toctree-l3"><a class="reference internal" href="ctranslate2.converters.OmniVoiceConverter.html">OmniVoiceConverter</a></li>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.converters.OpenAIGPT2Converter.html">OpenAIGPT2Converter</a></li>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.converters.OpenNMTPyConverter.html">OpenNMTPyConverter</a></li>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.converters.OpenNMTTFConverter.html">OpenNMTTFConverter</a></li>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.converters.OpusMTConverter.html">OpusMTConverter</a></li>
+<li class="toctree-l3"><a class="reference internal" href="ctranslate2.converters.SileroVADConverter.html">SileroVADConverter</a></li>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.converters.TransformersConverter.html">TransformersConverter</a></li>
 </ul>
 </li>
@@ -121,10 +125,10 @@
         <div class="rst-content">
           <div role="navigation" aria-label="Page navigation">
   <ul class="wy-breadcrumbs">
-      <li><a href="../index.html" class="icon icon-home"></a> &raquo;</li>
-          <li><a href="overview.html">Python</a> &raquo;</li>
-          <li><a href="ctranslate2.converters.html">ctranslate2.converters</a> &raquo;</li>
-      <li>Converter</li>
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="overview.html">Python</a></li>
+          <li class="breadcrumb-item"><a href="ctranslate2.converters.html">ctranslate2.converters</a></li>
+      <li class="breadcrumb-item active">Converter</li>
       <li class="wy-breadcrumbs-aside">
       </li>
   </ul>
@@ -134,19 +138,21 @@
            <div itemprop="articleBody">
              
   <section id="converter">
-<h1>Converter<a class="headerlink" href="#converter" title="Permalink to this heading"></a></h1>
+<h1>Converter<a class="headerlink" href="#converter" title="Link to this heading"></a></h1>
 <dl class="py class">
 <dt class="sig sig-object py" id="ctranslate2.converters.Converter">
-<em class="property"><span class="pre">class</span><span class="w"> </span></em><span class="sig-prename descclassname"><span class="pre">ctranslate2.converters.</span></span><span class="sig-name descname"><span class="pre">Converter</span></span><a class="headerlink" href="#ctranslate2.converters.Converter" title="Permalink to this definition"></a></dt>
+<span class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></span><span class="sig-prename descclassname"><span class="pre">ctranslate2.converters.</span></span><span class="sig-name descname"><span class="pre">Converter</span></span><a class="headerlink" href="#ctranslate2.converters.Converter" title="Link to this definition"></a></dt>
 <dd><p>Base class for model converters.</p>
 <p><strong>Inherits from:</strong> <code class="xref py py-class docutils literal notranslate"><span class="pre">abc.ABC</span></code></p>
 <p><strong>Extended by:</strong></p>
 <ul class="simple">
 <li><p><a class="reference internal" href="ctranslate2.converters.FairseqConverter.html#ctranslate2.converters.FairseqConverter" title="ctranslate2.converters.FairseqConverter"><code class="xref py py-class docutils literal notranslate"><span class="pre">ctranslate2.converters.FairseqConverter</span></code></a></p></li>
 <li><p><a class="reference internal" href="ctranslate2.converters.MarianConverter.html#ctranslate2.converters.MarianConverter" title="ctranslate2.converters.MarianConverter"><code class="xref py py-class docutils literal notranslate"><span class="pre">ctranslate2.converters.MarianConverter</span></code></a></p></li>
+<li><p><a class="reference internal" href="ctranslate2.converters.OmniVoiceConverter.html#ctranslate2.converters.OmniVoiceConverter" title="ctranslate2.converters.OmniVoiceConverter"><code class="xref py py-class docutils literal notranslate"><span class="pre">ctranslate2.converters.OmniVoiceConverter</span></code></a></p></li>
 <li><p><a class="reference internal" href="ctranslate2.converters.OpenAIGPT2Converter.html#ctranslate2.converters.OpenAIGPT2Converter" title="ctranslate2.converters.OpenAIGPT2Converter"><code class="xref py py-class docutils literal notranslate"><span class="pre">ctranslate2.converters.OpenAIGPT2Converter</span></code></a></p></li>
 <li><p><a class="reference internal" href="ctranslate2.converters.OpenNMTPyConverter.html#ctranslate2.converters.OpenNMTPyConverter" title="ctranslate2.converters.OpenNMTPyConverter"><code class="xref py py-class docutils literal notranslate"><span class="pre">ctranslate2.converters.OpenNMTPyConverter</span></code></a></p></li>
 <li><p><a class="reference internal" href="ctranslate2.converters.OpenNMTTFConverter.html#ctranslate2.converters.OpenNMTTFConverter" title="ctranslate2.converters.OpenNMTTFConverter"><code class="xref py py-class docutils literal notranslate"><span class="pre">ctranslate2.converters.OpenNMTTFConverter</span></code></a></p></li>
+<li><p><a class="reference internal" href="ctranslate2.converters.SileroVADConverter.html#ctranslate2.converters.SileroVADConverter" title="ctranslate2.converters.SileroVADConverter"><code class="xref py py-class docutils literal notranslate"><span class="pre">ctranslate2.converters.SileroVADConverter</span></code></a></p></li>
 <li><p><a class="reference internal" href="ctranslate2.converters.TransformersConverter.html#ctranslate2.converters.TransformersConverter" title="ctranslate2.converters.TransformersConverter"><code class="xref py py-class docutils literal notranslate"><span class="pre">ctranslate2.converters.TransformersConverter</span></code></a></p></li>
 </ul>
 <p><strong>Methods:</strong></p>
@@ -156,11 +162,25 @@
 <li><p><a class="reference internal" href="#ctranslate2.converters.Converter.declare_arguments" title="ctranslate2.converters.Converter.declare_arguments"><code class="xref py py-obj docutils literal notranslate"><span class="pre">declare_arguments</span></code></a></p></li>
 </ul>
 <dl class="py method">
+<dt class="sig sig-object py" id="ctranslate2.converters.Converter.declare_arguments">
+<span class="property"><span class="k"><span class="pre">static</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">declare_arguments</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">parser</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">ArgumentParser</span></span></em>, <em class="sig-param"><span class="keyword-only-separator o"><abbr title="Keyword-only parameters separator (PEP 3102)"><span class="pre">*</span></abbr></span></em>, <em class="sig-param"><span class="n"><span class="pre">quantization_choices</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">('int8',</span> <span class="pre">'int8_float32',</span> <span class="pre">'int8_float16',</span> <span class="pre">'int8_bfloat16',</span> <span class="pre">'int16',</span> <span class="pre">'float16',</span> <span class="pre">'bfloat16',</span> <span class="pre">'float32')</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">ArgumentParser</span></span></span><a class="headerlink" href="#ctranslate2.converters.Converter.declare_arguments" title="Link to this definition"></a></dt>
+<dd><p>Adds common conversion options to the command line parser.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>parser</strong> – Command line argument parser.</p></li>
+<li><p><strong>quantization_choices</strong> – Weight types supported by the converter.</p></li>
+</ul>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
 <dt class="sig sig-object py" id="ctranslate2.converters.Converter.convert">
-<span class="sig-name descname"><span class="pre">convert</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">output_dir</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">vmap</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Optional</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">]</span></span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">quantization</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Optional</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">]</span></span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">force</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">bool</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">False</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">str</span></span></span><a class="headerlink" href="#ctranslate2.converters.Converter.convert" title="Permalink to this definition"></a></dt>
+<span class="sig-name descname"><span class="pre">convert</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">output_dir</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">vmap</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">quantization</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">force</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">bool</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">False</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">str</span></span></span><a class="headerlink" href="#ctranslate2.converters.Converter.convert" title="Link to this definition"></a></dt>
 <dd><p>Converts the model to the CTranslate2 format.</p>
 <dl class="field-list simple">
-<dt class="field-odd">Parameters</dt>
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
 <li><p><strong>output_dir</strong> – Output directory where the CTranslate2 model is saved.</p></li>
 <li><p><strong>vmap</strong> – Optional path to a vocabulary mapping file that will be included
@@ -170,10 +190,10 @@ int8_float16, int8_bfloat16, int16, float16, bfloat16, float32).</p></li>
 <li><p><strong>force</strong> – Override the output directory if it already exists.</p></li>
 </ul>
 </dd>
-<dt class="field-even">Returns</dt>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
 <dd class="field-even"><p>Path to the output directory.</p>
 </dd>
-<dt class="field-odd">Raises</dt>
+<dt class="field-odd">Raises<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
 <li><p><strong>RuntimeError</strong> – If the output directory already exists and <code class="xref py py-obj docutils literal notranslate"><span class="pre">force</span></code>
     is not set.</p></li>
@@ -186,26 +206,15 @@ int8_float16, int8_bfloat16, int16, float16, bfloat16, float32).</p></li>
 
 <dl class="py method">
 <dt class="sig sig-object py" id="ctranslate2.converters.Converter.convert_from_args">
-<span class="sig-name descname"><span class="pre">convert_from_args</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">args</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Namespace</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">str</span></span></span><a class="headerlink" href="#ctranslate2.converters.Converter.convert_from_args" title="Permalink to this definition"></a></dt>
+<span class="sig-name descname"><span class="pre">convert_from_args</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">args</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Namespace</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">str</span></span></span><a class="headerlink" href="#ctranslate2.converters.Converter.convert_from_args" title="Link to this definition"></a></dt>
 <dd><p>Helper function to call <a class="reference internal" href="#ctranslate2.converters.Converter.convert" title="ctranslate2.converters.Converter.convert"><code class="xref py py-meth docutils literal notranslate"><span class="pre">ctranslate2.converters.Converter.convert()</span></code></a>
 with the parsed command line options.</p>
 <dl class="field-list simple">
-<dt class="field-odd">Parameters</dt>
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><p><strong>args</strong> – Namespace containing parsed arguments.</p>
 </dd>
-<dt class="field-even">Returns</dt>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
 <dd class="field-even"><p>Path to the output directory.</p>
-</dd>
-</dl>
-</dd></dl>
-
-<dl class="py method">
-<dt class="sig sig-object py" id="ctranslate2.converters.Converter.declare_arguments">
-<em class="property"><span class="pre">static</span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">declare_arguments</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">parser</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">ArgumentParser</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">ArgumentParser</span></span></span><a class="headerlink" href="#ctranslate2.converters.Converter.declare_arguments" title="Permalink to this definition"></a></dt>
-<dd><p>Adds common conversion options to the command line parser.</p>
-<dl class="field-list simple">
-<dt class="field-odd">Parameters</dt>
-<dd class="field-odd"><p><strong>parser</strong> – Command line argument parser.</p>
 </dd>
 </dl>
 </dd></dl>

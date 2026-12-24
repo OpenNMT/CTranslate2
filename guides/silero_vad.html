@@ -1,0 +1,228 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Silero VAD &mdash; CTranslate2 4.9.5 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+      <link rel="stylesheet" type="text/css" href="../_static/custom.css?v=4786ee45" />
+
+  
+    <link rel="shortcut icon" href="../_static/favicon.png"/>
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=22907349"></script>
+      <script src="../_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="Transformers" href="transformers.html" />
+    <link rel="prev" title="OPUS-MT" href="opus_mt.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            CTranslate2
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <p class="caption" role="heading"><span class="caption-text">Get started</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../quickstart.html">Quickstart</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../installation.html">Installation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../building_rocm_windows.html">Building with ROCm on Windows</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Tasks</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../translation.html">Text translation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../generation.html">Text generation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../encoding.html">Text encoding</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../speech_recognition.html">Speech recognition</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../speech_synthesis.html">Speech synthesis</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Developer guides</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../conversion.html">Model conversion</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../quantization.html">Quantization</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../decoding.html">Decoding features</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../parallel.html">Multithreading and parallelism</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../memory.html">Memory management</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../performance.html">Performance tips</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../environment_variables.html">Environment variables</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Framework guides</span></p>
+<ul class="current">
+<li class="toctree-l1"><a class="reference internal" href="drama3.html">Drama 3</a></li>
+<li class="toctree-l1"><a class="reference internal" href="fairseq.html">Fairseq</a></li>
+<li class="toctree-l1"><a class="reference internal" href="marian.html">Marian</a></li>
+<li class="toctree-l1"><a class="reference internal" href="omnivoice.html">OmniVoice</a></li>
+<li class="toctree-l1"><a class="reference internal" href="opennmt_py.html">OpenNMT-py</a></li>
+<li class="toctree-l1"><a class="reference internal" href="opennmt_tf.html">OpenNMT-tf</a></li>
+<li class="toctree-l1"><a class="reference internal" href="opus_mt.html">OPUS-MT</a></li>
+<li class="toctree-l1 current"><a class="current reference internal" href="#">Silero VAD</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="#conversion">Conversion</a></li>
+<li class="toctree-l2"><a class="reference internal" href="#usage">Usage</a></li>
+<li class="toctree-l2"><a class="reference internal" href="#use-with-faster-whisper">Use with faster-whisper</a></li>
+<li class="toctree-l2"><a class="reference internal" href="#limitations">Limitations</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="transformers.html">Transformers</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">API</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../python/overview.html">Python</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Other information</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../hardware_support.html">Hardware support</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../faq.html">Frequently asked questions</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../versioning.html">Versioning</a></li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../index.html">CTranslate2</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+      <li class="breadcrumb-item active">Silero VAD</li>
+      <li class="wy-breadcrumbs-aside">
+      </li>
+  </ul>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section id="silero-vad">
+<h1>Silero VAD<a class="headerlink" href="#silero-vad" title="Link to this heading"></a></h1>
+<p><a class="reference external" href="https://github.com/snakers4/silero-vad">Silero VAD</a> is a small voice activity detection (VAD) model (about 300k parameters). It estimates whether each 32 ms of audio contains speech, which is used to skip silence and noise before speech recognition, for example by <a class="reference external" href="https://github.com/SYSTRAN/faster-whisper">faster-whisper</a>. CTranslate2 supports the version 6 model (16 kHz).</p>
+<section id="conversion">
+<h2>Conversion<a class="headerlink" href="#conversion" title="Link to this heading"></a></h2>
+<p>The converter reads the 16 kHz model published in the <a class="reference external" href="https://github.com/snakers4/silero-vad">Silero VAD repository</a>, either as a <code class="docutils literal notranslate"><span class="pre">.safetensors</span></code> file (requires <code class="docutils literal notranslate"><span class="pre">safetensors</span></code>) or as an <code class="docutils literal notranslate"><span class="pre">.onnx</span></code> file (requires <code class="docutils literal notranslate"><span class="pre">onnx</span></code>). All Silero VAD 6.x releases (v6.0 to v6.3) are supported.</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>pip<span class="w"> </span>install<span class="w"> </span>onnx
+curl<span class="w"> </span>-fLO<span class="w"> </span>https://raw.githubusercontent.com/snakers4/silero-vad/v6.2/src/silero_vad/data/silero_vad_16k_op15.onnx
+ct2-silero-vad-converter<span class="w"> </span>--model<span class="w"> </span>silero_vad_16k_op15.onnx<span class="w"> </span>--output_dir<span class="w"> </span>silero_vad_ct2
+</pre></div>
+</div>
+<p>The converted model is a single 1.2 MB file. The Silero VAD weights are released under the MIT license.</p>
+</section>
+<section id="usage">
+<h2>Usage<a class="headerlink" href="#usage" title="Link to this heading"></a></h2>
+<p>The model takes a mono 16 kHz waveform and returns one speech probability for each chunk of 512 samples (32 ms). The last chunk is padded with zeros.</p>
+<p>The example below needs the <code class="docutils literal notranslate"><span class="pre">soundfile</span></code> library: <code class="docutils literal notranslate"><span class="pre">pip</span> <span class="pre">install</span> <span class="pre">soundfile</span></code>.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">ctranslate2</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">soundfile</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">sf</span>  <span class="c1"># Any loader returning mono 16 kHz float32 works.</span>
+
+<span class="n">vad</span> <span class="o">=</span> <span class="n">ctranslate2</span><span class="o">.</span><span class="n">models</span><span class="o">.</span><span class="n">SileroVAD</span><span class="p">(</span><span class="s2">"silero_vad_ct2"</span><span class="p">)</span>
+
+<span class="n">audio</span><span class="p">,</span> <span class="n">sampling_rate</span> <span class="o">=</span> <span class="n">sf</span><span class="o">.</span><span class="n">read</span><span class="p">(</span><span class="s2">"audio.wav"</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="s2">"float32"</span><span class="p">)</span>  <span class="c1"># Float32 array in [-1, 1].</span>
+<span class="k">assert</span> <span class="n">sampling_rate</span> <span class="o">==</span> <span class="mi">16000</span> <span class="ow">and</span> <span class="n">audio</span><span class="o">.</span><span class="n">ndim</span> <span class="o">==</span> <span class="mi">1</span><span class="p">,</span> <span class="s2">"Expected a mono 16 kHz file."</span>
+<span class="n">probabilities</span> <span class="o">=</span> <span class="n">vad</span><span class="o">.</span><span class="n">predict</span><span class="p">(</span><span class="n">audio</span><span class="p">)</span>  <span class="c1"># One value per 32 ms chunk.</span>
+
+<span class="c1"># Group consecutive chunks into runs of speech / silence.</span>
+<span class="n">chunk</span> <span class="o">=</span> <span class="mi">512</span> <span class="o">/</span> <span class="mi">16000</span>  <span class="c1"># 32 ms</span>
+<span class="n">is_speech</span> <span class="o">=</span> <span class="n">probabilities</span> <span class="o">&gt;</span> <span class="mf">0.5</span>
+<span class="n">edges</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">flatnonzero</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">diff</span><span class="p">(</span><span class="n">is_speech</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">int8</span><span class="p">)))</span> <span class="o">+</span> <span class="mi">1</span>
+<span class="n">starts</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">concatenate</span><span class="p">([[</span><span class="mi">0</span><span class="p">],</span> <span class="n">edges</span><span class="p">])</span>
+<span class="n">ends</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">concatenate</span><span class="p">([</span><span class="n">edges</span><span class="p">,</span> <span class="p">[</span><span class="nb">len</span><span class="p">(</span><span class="n">is_speech</span><span class="p">)]])</span>
+
+<span class="k">for</span> <span class="n">start</span><span class="p">,</span> <span class="n">end</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="n">starts</span><span class="p">,</span> <span class="n">ends</span><span class="p">):</span>
+    <span class="n">label</span> <span class="o">=</span> <span class="s2">"speech "</span> <span class="k">if</span> <span class="n">is_speech</span><span class="p">[</span><span class="n">start</span><span class="p">]</span> <span class="k">else</span> <span class="s2">"silence"</span>
+    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">label</span><span class="si">}</span><span class="s2"> </span><span class="si">{</span><span class="n">start</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">chunk</span><span class="si">:</span><span class="s2">7.2f</span><span class="si">}</span><span class="s2">s -&gt; </span><span class="si">{</span><span class="nb">min</span><span class="p">(</span><span class="n">end</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">chunk</span><span class="p">,</span><span class="w"> </span><span class="nb">len</span><span class="p">(</span><span class="n">audio</span><span class="p">)</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mi">16000</span><span class="p">)</span><span class="si">:</span><span class="s2">7.2f</span><span class="si">}</span><span class="s2">s"</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>Example output:</p>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>silence    0.00s -&gt;    1.34s
+speech     1.34s -&gt;    4.80s
+silence    4.80s -&gt;    5.76s
+speech     5.76s -&gt;    9.12s
+</pre></div>
+</div>
+<p>The probabilities are the raw model output. Turning them into speech segments (thresholds, minimum durations, padding) is left to the caller, for example with the post-processing code from faster-whisper.</p>
+</section>
+<section id="use-with-faster-whisper">
+<h2>Use with faster-whisper<a class="headerlink" href="#use-with-faster-whisper" title="Link to this heading"></a></h2>
+<p>The example below needs the <code class="docutils literal notranslate"><span class="pre">faster-whisper</span></code> library: <code class="docutils literal notranslate"><span class="pre">pip</span> <span class="pre">install</span> <span class="pre">faster-whisper</span></code>.</p>
+<p><code class="docutils literal notranslate"><span class="pre">ctranslate2.models.SileroVAD</span></code> has the same call signature as <code class="docutils literal notranslate"><span class="pre">faster_whisper.vad.SileroVADModel</span></code>. faster-whisper loads its VAD model with <code class="docutils literal notranslate"><span class="pre">faster_whisper.vad.get_vad_model()</span></code>, so replacing that function is enough to use CTranslate2 for the <code class="docutils literal notranslate"><span class="pre">vad_filter</span></code> option, without changing anything else:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">faster_whisper.vad</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">ctranslate2.models</span><span class="w"> </span><span class="kn">import</span> <span class="n">SileroVAD</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">faster_whisper</span><span class="w"> </span><span class="kn">import</span> <span class="n">WhisperModel</span>
+
+<span class="n">vad_model</span> <span class="o">=</span> <span class="n">SileroVAD</span><span class="p">(</span><span class="s2">"silero_vad_ct2"</span><span class="p">)</span>
+<span class="n">faster_whisper</span><span class="o">.</span><span class="n">vad</span><span class="o">.</span><span class="n">get_vad_model</span> <span class="o">=</span> <span class="k">lambda</span><span class="p">:</span> <span class="n">vad_model</span>
+
+<span class="n">model</span> <span class="o">=</span> <span class="n">WhisperModel</span><span class="p">(</span><span class="s2">"small"</span><span class="p">)</span>
+<span class="n">segments</span><span class="p">,</span> <span class="n">info</span> <span class="o">=</span> <span class="n">model</span><span class="o">.</span><span class="n">transcribe</span><span class="p">(</span><span class="s2">"audio.wav"</span><span class="p">,</span> <span class="n">vad_filter</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+
+<span class="k">for</span> <span class="n">segment</span> <span class="ow">in</span> <span class="n">segments</span><span class="p">:</span>
+    <span class="nb">print</span><span class="p">(</span><span class="s2">"[</span><span class="si">%.2f</span><span class="s2">s -&gt; </span><span class="si">%.2f</span><span class="s2">s] </span><span class="si">%s</span><span class="s2">"</span> <span class="o">%</span> <span class="p">(</span><span class="n">segment</span><span class="o">.</span><span class="n">start</span><span class="p">,</span> <span class="n">segment</span><span class="o">.</span><span class="n">end</span><span class="p">,</span> <span class="n">segment</span><span class="o">.</span><span class="n">text</span><span class="p">))</span>
+</pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">onnxruntime</span></code> is no longer used for the VAD. Converting the v6.2 file gives the same probabilities and speech segments as faster-whisper (on a 55 minute recording the probabilities agree within 1e-4 and the speech segments are identical), so the same <code class="docutils literal notranslate"><span class="pre">vad_parameters</span></code> such as <code class="docutils literal notranslate"><span class="pre">threshold</span></code> give the same result. Other weights, including the v6.0 file, can produce different segments.</p>
+</section>
+<section id="limitations">
+<h2>Limitations<a class="headerlink" href="#limitations" title="Link to this heading"></a></h2>
+<ul class="simple">
+<li><p>The whole waveform is processed in one call, starting from a zero state. There is no streaming API that keeps the state between calls.</p></li>
+<li><p>The input must be 16 kHz audio.</p></li>
+</ul>
+</section>
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="opus_mt.html" class="btn btn-neutral float-left" title="OPUS-MT" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="transformers.html" class="btn btn-neutral float-right" title="Transformers" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p></p>
+  </div>
+
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

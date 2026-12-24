@@ -1,24 +1,23 @@
+
+
 <!DOCTYPE html>
-<html class="writer-html5" lang="en" >
+<html class="writer-html5" lang="en" data-content_root="../">
 <head>
-  <meta charset="utf-8" /><meta name="generator" content="Docutils 0.17.1: http://docutils.sourceforge.net/" />
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Fairseq &mdash; CTranslate2 4.9.4 documentation</title>
-      <link rel="stylesheet" href="../_static/pygments.css" type="text/css" />
-      <link rel="stylesheet" href="../_static/css/theme.css" type="text/css" />
-      <link rel="stylesheet" href="../_static/custom.css" type="text/css" />
-    <link rel="shortcut icon" href="../_static/favicon.png"/>
-  <!--[if lt IE 9]>
-    <script src="../_static/js/html5shiv.min.js"></script>
-  <![endif]-->
+  <title>Fairseq &mdash; CTranslate2 4.9.5 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+      <link rel="stylesheet" type="text/css" href="../_static/custom.css?v=4786ee45" />
+
   
-        <script data-url_root="../" id="documentation_options" src="../_static/documentation_options.js"></script>
-        <script src="../_static/jquery.js"></script>
-        <script src="../_static/underscore.js"></script>
-        <script src="../_static/_sphinx_javascript_frameworks_compat.js"></script>
-        <script src="../_static/doctools.js"></script>
-        <script src="../_static/sphinx_highlight.js"></script>
+    <link rel="shortcut icon" href="../_static/favicon.png"/>
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=22907349"></script>
+      <script src="../_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../_static/js/theme.js"></script>
     <link rel="index" title="Index" href="../genindex.html" />
     <link rel="search" title="Search" href="../search.html" />
@@ -31,14 +30,15 @@
     <nav data-toggle="wy-nav-shift" class="wy-nav-side">
       <div class="wy-side-scroll">
         <div class="wy-side-nav-search" >
-            <a href="../index.html" class="icon icon-home"> CTranslate2
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            CTranslate2
           </a>
-              <div class="version">
-                4.9
-              </div>
 <div role="search">
   <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
-    <input type="text" name="q" placeholder="Search docs" />
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
     <input type="hidden" name="check_keywords" value="yes" />
     <input type="hidden" name="area" value="default" />
   </form>
@@ -80,9 +80,11 @@
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="marian.html">Marian</a></li>
+<li class="toctree-l1"><a class="reference internal" href="omnivoice.html">OmniVoice</a></li>
 <li class="toctree-l1"><a class="reference internal" href="opennmt_py.html">OpenNMT-py</a></li>
 <li class="toctree-l1"><a class="reference internal" href="opennmt_tf.html">OpenNMT-tf</a></li>
 <li class="toctree-l1"><a class="reference internal" href="opus_mt.html">OPUS-MT</a></li>
+<li class="toctree-l1"><a class="reference internal" href="silero_vad.html">Silero VAD</a></li>
 <li class="toctree-l1"><a class="reference internal" href="transformers.html">Transformers</a></li>
 </ul>
 <p class="caption" role="heading"><span class="caption-text">API</span></p>
@@ -109,8 +111,8 @@
         <div class="rst-content">
           <div role="navigation" aria-label="Page navigation">
   <ul class="wy-breadcrumbs">
-      <li><a href="../index.html" class="icon icon-home"></a> &raquo;</li>
-      <li>Fairseq</li>
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+      <li class="breadcrumb-item active">Fairseq</li>
       <li class="wy-breadcrumbs-aside">
       </li>
   </ul>
@@ -120,7 +122,7 @@
            <div itemprop="articleBody">
              
   <section id="fairseq">
-<h1>Fairseq<a class="headerlink" href="#fairseq" title="Permalink to this heading"></a></h1>
+<h1>Fairseq<a class="headerlink" href="#fairseq" title="Link to this heading"></a></h1>
 <p>CTranslate2 supports some Transformer models trained with <a class="reference external" href="https://github.com/pytorch/fairseq/">Fairseq</a>. The following model names are currently supported:</p>
 <ul class="simple">
 <li><p><code class="docutils literal notranslate"><span class="pre">bart</span></code></p></li>
@@ -135,14 +137,14 @@ ct2-fairseq-converter<span class="w"> </span>--model_path<span class="w"> </span
 </pre></div>
 </div>
 <section id="beam-search-equivalence">
-<h2>Beam search equivalence<a class="headerlink" href="#beam-search-equivalence" title="Permalink to this heading"></a></h2>
+<h2>Beam search equivalence<a class="headerlink" href="#beam-search-equivalence" title="Link to this heading"></a></h2>
 <p>The default beam search parameters in CTranslate2 are different than Fairseq. Set the following parameters to match the Fairseq behavior:</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">translator</span><span class="o">.</span><span class="n">translate_batch</span><span class="p">(</span><span class="n">tokens</span><span class="p">,</span> <span class="n">beam_size</span><span class="o">=</span><span class="mi">5</span><span class="p">)</span>
 </pre></div>
 </div>
 </section>
 <section id="wmt16-english-german">
-<h2>WMT16 English-German<a class="headerlink" href="#wmt16-english-german" title="Permalink to this heading"></a></h2>
+<h2>WMT16 English-German<a class="headerlink" href="#wmt16-english-german" title="Link to this heading"></a></h2>
 <p>Download and convert the pretrained <a class="reference external" href="https://github.com/pytorch/fairseq/tree/main/examples/translation">WMT16 English-German model</a>:</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>wget<span class="w"> </span>https://dl.fbaipublicfiles.com/fairseq/models/wmt16.en-de.joined-dict.transformer.tar.bz2
 tar<span class="w"> </span>xf<span class="w"> </span>wmt16.en-de.joined-dict.transformer.tar.bz2
@@ -167,7 +169,7 @@ ct2-fairseq-converter<span class="w"> </span>--model_path<span class="w"> </span
 </div>
 </section>
 <section id="wmt19-language-model">
-<h2>WMT19 language model<a class="headerlink" href="#wmt19-language-model" title="Permalink to this heading"></a></h2>
+<h2>WMT19 language model<a class="headerlink" href="#wmt19-language-model" title="Link to this heading"></a></h2>
 <p>The FAIR team published <a class="reference external" href="https://github.com/pytorch/fairseq/blob/main/examples/language_model/README.md">pretrained language models</a> as part of the WMT19 news translation task. They can be converted to the CTranslate2 format:</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>wget<span class="w"> </span>https://dl.fbaipublicfiles.com/fairseq/models/lm/wmt19.en.tar.gz
 tar<span class="w"> </span>xf<span class="w"> </span>wmt19.en.tar.gz
@@ -197,7 +199,7 @@ ct2-fairseq-converter<span class="w"> </span>--data_dir<span class="w"> </span>w
 </div>
 </section>
 <section id="m2m-100">
-<h2>M2M-100<a class="headerlink" href="#m2m-100" title="Permalink to this heading"></a></h2>
+<h2>M2M-100<a class="headerlink" href="#m2m-100" title="Link to this heading"></a></h2>
 <p>The pretrained multilingual model <a class="reference external" href="https://github.com/pytorch/fairseq/tree/main/examples/m2m_100">M2M-100</a> can also be used in CTranslate2. The conversion option <code class="docutils literal notranslate"><span class="pre">--fixed_dictionary</span></code> is required for this model that uses a single vocabulary file:</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="c1"># 418M parameters:</span>
 wget<span class="w"> </span>https://dl.fbaipublicfiles.com/m2m_100/418M_last_checkpoint.pt
@@ -232,7 +234,7 @@ ct2-fairseq-converter<span class="w"> </span>--data_dir<span class="w"> </span>.
 </div>
 </section>
 <section id="mbart-50">
-<h2>MBART-50<a class="headerlink" href="#mbart-50" title="Permalink to this heading"></a></h2>
+<h2>MBART-50<a class="headerlink" href="#mbart-50" title="Link to this heading"></a></h2>
 <p><a class="reference external" href="https://github.com/pytorch/fairseq/blob/main/examples/multilingual/README.md">MBART-50</a> is another pretrained multilingual translation model.</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>wget<span class="w"> </span>https://dl.fbaipublicfiles.com/fairseq/models/mbart50/mbart50.ft.nn.tar.gz
 tar<span class="w"> </span>xf<span class="w"> </span>mbart50.ft.nn.tar.gz

@@ -12,9 +12,11 @@ Converter
 
     - :class:`ctranslate2.converters.FairseqConverter`
     - :class:`ctranslate2.converters.MarianConverter`
+    - :class:`ctranslate2.converters.OmniVoiceConverter`
     - :class:`ctranslate2.converters.OpenAIGPT2Converter`
     - :class:`ctranslate2.converters.OpenNMTPyConverter`
     - :class:`ctranslate2.converters.OpenNMTTFConverter`
+    - :class:`ctranslate2.converters.SileroVADConverter`
     - :class:`ctranslate2.converters.TransformersConverter`
 
     **Methods:**

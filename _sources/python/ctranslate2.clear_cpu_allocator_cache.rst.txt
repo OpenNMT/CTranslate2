@@ -1,0 +1,4 @@
+clear_cpu_allocator_cache
+=========================
+
+.. autofunction:: ctranslate2.clear_cpu_allocator_cache

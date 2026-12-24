@@ -9,6 +9,9 @@ ctranslate2.models
    ctranslate2.models.Drama3Result
    ctranslate2.models.Drama3ResultAsync
    ctranslate2.models.Drama3Timings
+   ctranslate2.models.OmniVoice
+   ctranslate2.models.OmniVoiceTTS
+   ctranslate2.models.SileroVAD
    ctranslate2.models.Wav2Vec2
    ctranslate2.models.Wav2Vec2Bert
    ctranslate2.models.Whisper

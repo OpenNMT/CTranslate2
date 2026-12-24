@@ -1,24 +1,23 @@
+
+
 <!DOCTYPE html>
-<html class="writer-html5" lang="en" >
+<html class="writer-html5" lang="en" data-content_root="../">
 <head>
-  <meta charset="utf-8" /><meta name="generator" content="Docutils 0.17.1: http://docutils.sourceforge.net/" />
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Drama 3 &mdash; CTranslate2 4.9.4 documentation</title>
-      <link rel="stylesheet" href="../_static/pygments.css" type="text/css" />
-      <link rel="stylesheet" href="../_static/css/theme.css" type="text/css" />
-      <link rel="stylesheet" href="../_static/custom.css" type="text/css" />
-    <link rel="shortcut icon" href="../_static/favicon.png"/>
-  <!--[if lt IE 9]>
-    <script src="../_static/js/html5shiv.min.js"></script>
-  <![endif]-->
+  <title>Drama 3 &mdash; CTranslate2 4.9.5 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+      <link rel="stylesheet" type="text/css" href="../_static/custom.css?v=4786ee45" />
+
   
-        <script data-url_root="../" id="documentation_options" src="../_static/documentation_options.js"></script>
-        <script src="../_static/jquery.js"></script>
-        <script src="../_static/underscore.js"></script>
-        <script src="../_static/_sphinx_javascript_frameworks_compat.js"></script>
-        <script src="../_static/doctools.js"></script>
-        <script src="../_static/sphinx_highlight.js"></script>
+    <link rel="shortcut icon" href="../_static/favicon.png"/>
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=22907349"></script>
+      <script src="../_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../_static/js/theme.js"></script>
     <link rel="index" title="Index" href="../genindex.html" />
     <link rel="search" title="Search" href="../search.html" />
@@ -31,14 +30,15 @@
     <nav data-toggle="wy-nav-shift" class="wy-nav-side">
       <div class="wy-side-scroll">
         <div class="wy-side-nav-search" >
-            <a href="../index.html" class="icon icon-home"> CTranslate2
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            CTranslate2
           </a>
-              <div class="version">
-                4.9
-              </div>
 <div role="search">
   <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
-    <input type="text" name="q" placeholder="Search docs" />
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
     <input type="hidden" name="check_keywords" value="yes" />
     <input type="hidden" name="area" value="default" />
   </form>
@@ -85,9 +85,11 @@
 </li>
 <li class="toctree-l1"><a class="reference internal" href="fairseq.html">Fairseq</a></li>
 <li class="toctree-l1"><a class="reference internal" href="marian.html">Marian</a></li>
+<li class="toctree-l1"><a class="reference internal" href="omnivoice.html">OmniVoice</a></li>
 <li class="toctree-l1"><a class="reference internal" href="opennmt_py.html">OpenNMT-py</a></li>
 <li class="toctree-l1"><a class="reference internal" href="opennmt_tf.html">OpenNMT-tf</a></li>
 <li class="toctree-l1"><a class="reference internal" href="opus_mt.html">OPUS-MT</a></li>
+<li class="toctree-l1"><a class="reference internal" href="silero_vad.html">Silero VAD</a></li>
 <li class="toctree-l1"><a class="reference internal" href="transformers.html">Transformers</a></li>
 </ul>
 <p class="caption" role="heading"><span class="caption-text">API</span></p>
@@ -114,8 +116,8 @@
         <div class="rst-content">
           <div role="navigation" aria-label="Page navigation">
   <ul class="wy-breadcrumbs">
-      <li><a href="../index.html" class="icon icon-home"></a> &raquo;</li>
-      <li>Drama 3</li>
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+      <li class="breadcrumb-item active">Drama 3</li>
       <li class="wy-breadcrumbs-aside">
       </li>
   </ul>
@@ -125,32 +127,34 @@
            <div itemprop="articleBody">
              
   <section id="drama-3">
-<h1>Drama 3<a class="headerlink" href="#drama-3" title="Permalink to this heading"></a></h1>
-<p>Drama 3 provides experimental offline text-to-speech on CPU, with optional
+<h1>Drama 3<a class="headerlink" href="#drama-3" title="Link to this heading"></a></h1>
+<p><a class="reference external" href="https://huggingface.co/fishaudio/drama-3">Drama 3</a> provides experimental offline text-to-speech on CPU, with optional
 CUDA or ROCm acceleration for backbone and tower projections. The native runtime
 generates audio codes and decodes them to a mono waveform.</p>
 <section id="supported-scope">
-<h2>Supported scope<a class="headerlink" href="#supported-scope" title="Permalink to this heading"></a></h2>
+<h2>Supported scope<a class="headerlink" href="#supported-scope" title="Link to this heading"></a></h2>
 <p>Supported: offline synthesis, waveform decoding, and CPU reference-audio encoding
 for voice cloning. Unsupported: voice design, a dedicated multi-speaker API,
 speech editing or history, automatic long-text splitting, public streaming,
 and tensor batching. Independent requests can be submitted together and scheduled
-across execution replicas. Transcription is a separate speech-recognition task.</p>
-<p>Reference encoding requires a checkpoint converted with encoder weights. Existing
-decoder-only checkpoints still generate speech and accept precomputed reference codes.</p>
+across execution replicas.</p>
 </section>
 <section id="model-conversion">
-<h2>Model conversion<a class="headerlink" href="#model-conversion" title="Permalink to this heading"></a></h2>
-<p>Convert the official Drama 3 checkpoint with the Transformers converter:</p>
+<h2>Model conversion<a class="headerlink" href="#model-conversion" title="Link to this heading"></a></h2>
+<p>Unlike other Transformers models, the converter needs a local directory, not a
+model ID. Download the official checkpoint first:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>hf<span class="w"> </span>download<span class="w"> </span>fishaudio/drama-3<span class="w"> </span>--local-dir<span class="w"> </span>/path/to/drama-3-official
+</pre></div>
+</div>
+<p>Then convert it with the Transformers converter:</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>ct2-transformers-converter<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--model<span class="w"> </span>/path/to/drama-3-official<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--output_dir<span class="w"> </span>/path/to/drama-3-ct2<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>--quantization<span class="w"> </span>float32<span class="w"> </span>--dry-run
+<span class="w">  </span>--quantization<span class="w"> </span>float32
 </pre></div>
 </div>
-<p>Remove <code class="docutils literal notranslate"><span class="pre">--dry-run</span></code> to convert. A dry run audits mappings and shapes without
-loading weights or creating the output directory; <code class="docutils literal notranslate"><span class="pre">--report</span> <span class="pre">plan.json</span></code> saves
-the audit. No files are downloaded. Use <code class="docutils literal notranslate"><span class="pre">--force</span></code> to replace an existing directory.</p>
+<p>No files are downloaded. Use <code class="docutils literal notranslate"><span class="pre">--force</span></code> to replace an existing directory. To check
+mappings and shapes without converting, add <code class="docutils literal notranslate"><span class="pre">--dry-run</span></code>.</p>
 <p>The Python API uses the standard CTranslate2 <code class="docutils literal notranslate"><span class="pre">Converter</span></code> interface:</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">ctranslate2.converters</span><span class="w"> </span><span class="kn">import</span> <span class="n">TransformersConverter</span>
 
@@ -160,13 +164,12 @@ the audit. No files are downloaded. Use <code class="docutils literal notranslat
 </div>
 <p>Fish Speech is not required. Use <code class="docutils literal notranslate"><span class="pre">--quantization</span> <span class="pre">int8_float32</span></code> for INT8 weights
 with FLOAT32 activations; codec weights remain FLOAT32. See the
-<a class="reference internal" href="../quantization.html"><span class="doc std std-doc">quantization guide</span></a> for other options. Vocabulary mapping
+<a class="reference internal" href="../quantization.html"><span class="std std-doc">quantization guide</span></a> for other options. Vocabulary mapping
 is unsupported.</p>
-<p>Conversion holds model and codec weights in RAM before saving. A dry run does
-not verify speech quality.</p>
+<p>Conversion holds model and codec weights in RAM before saving.</p>
 </section>
 <section id="text-to-speech">
-<h2>Text-to-speech<a class="headerlink" href="#text-to-speech" title="Permalink to this heading"></a></h2>
+<h2>Text-to-speech<a class="headerlink" href="#text-to-speech" title="Link to this heading"></a></h2>
 <p>See the <a class="reference external" href="https://docs.fish.audio/features/text-to-speech/drama-3">official prompting guide</a>
 for speaker tags, bracketed performance directions, paired delivery tags, and
 phoneme markers. Bracketed directions are ordinary text, not a fixed token
@@ -210,7 +213,7 @@ tokenizer IDs in column 0 and zeros in the ten codec columns for text rows.
 The native generation API accepts prepared prompt rows, not plain text strings.</p>
 </section>
 <section id="voice-cloning">
-<h2>Voice cloning<a class="headerlink" href="#voice-cloning" title="Permalink to this heading"></a></h2>
+<h2>Voice cloning<a class="headerlink" href="#voice-cloning" title="Link to this heading"></a></h2>
 <p><code class="docutils literal notranslate"><span class="pre">encode_reference</span></code> runs on CPU and converts contiguous mono FLOAT32 samples at
 44100 Hz to raw INT32 codec indices <code class="docutils literal notranslate"><span class="pre">[frames,</span> <span class="pre">10]</span></code>. The client handles decoding,
 resampling, and transcription. Reconvert older decoder-only checkpoints to include
@@ -251,10 +254,10 @@ IDs in transcripts and target text. Cache codes only for the same codec weights.
 Generation returns only new audio; nearly tied codebook indices can vary by backend.</p>
 <p>Local paths trigger no downloads. Synthesis requires no PyTorch, Transformers,
 audio.cpp, or GGML.</p>
-<p>See the <a class="reference internal" href="../python/ctranslate2.models.Drama3.html"><span class="doc std std-doc">Python API reference</span></a> for
+<p>See the <a class="reference internal" href="../python/ctranslate2.models.Drama3.html"><span class="std std-doc">Python API reference</span></a> for
 constructor options, generation parameters and defaults, and result fields.</p>
 <section id="cpu-execution">
-<h3>CPU execution<a class="headerlink" href="#cpu-execution" title="Permalink to this heading"></a></h3>
+<h3>CPU execution<a class="headerlink" href="#cpu-execution" title="Link to this heading"></a></h3>
 <p>The synthesis graph and codec use FLOAT32 activations. For FP8 storage with
 FLOAT32 execution, selected experts are decoded on demand. INT8/INT16 execution
 decodes and quantizes matrices at load time, requiring temporary memory.
@@ -262,9 +265,9 @@ All experts remain resident in RAM; sparse selection reduces computation,
 not storage.</p>
 </section>
 <section id="cuda-and-rocm">
-<h3>CUDA and ROCm<a class="headerlink" href="#cuda-and-rocm" title="Permalink to this heading"></a></h3>
+<h3>CUDA and ROCm<a class="headerlink" href="#cuda-and-rocm" title="Link to this heading"></a></h3>
 <p>Build with <code class="docutils literal notranslate"><span class="pre">WITH_CUDA=ON</span></code> for NVIDIA or <code class="docutils literal notranslate"><span class="pre">WITH_HIP=ON</span></code> for AMD (see
-<a class="reference internal" href="../installation.html"><span class="doc std std-doc">installation</span></a>). Both use <code class="docutils literal notranslate"><span class="pre">device=&quot;cuda&quot;</span></code>:</p>
+<a class="reference internal" href="../installation.html"><span class="std std-doc">installation</span></a>). Both use <code class="docutils literal notranslate"><span class="pre">device=&quot;cuda&quot;</span></code>:</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">model</span> <span class="o">=</span> <span class="n">Drama3</span><span class="p">(</span>
     <span class="nb">str</span><span class="p">(</span><span class="n">model_path</span><span class="p">),</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">,</span> <span class="n">device_index</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">compute_type</span><span class="o">=</span><span class="s2">"float16"</span>
 <span class="p">)</span>
@@ -280,17 +283,17 @@ of the CPU checkpoint storage; some stages still use FLOAT32 activations.</p>
 operations and waveform decoder run on CPU. Tensor parallelism is unsupported.</p>
 <p>Expert weights upload on first use and remain cached, so GPU memory use grows
 as new experts are selected. Limit this cache with
-<a class="reference internal" href="../environment_variables.html"><span class="doc std std-doc"><code class="docutils literal notranslate"><span class="pre">CT2_DRAMA3_GPU_EXPERT_CACHE_GB</span></code></span></a>.
+<a class="reference internal" href="../environment_variables.html"><span class="std std-doc"><code class="docutils literal notranslate"><span class="pre">CT2_DRAMA3_GPU_EXPERT_CACHE_GB</span></code></span></a>.
 Existing converted checkpoints work unchanged; output audio and codes are CPU arrays.</p>
 </section>
 <section id="loading-options">
-<h3>Loading options<a class="headerlink" href="#loading-options" title="Permalink to this heading"></a></h3>
+<h3>Loading options<a class="headerlink" href="#loading-options" title="Link to this heading"></a></h3>
 <p>CPU inference loads weights into allocated RAM. On Linux, the optional GPU
 expert cache maps supported INT8 and FP8 expert weights from local checkpoints;
 see <code class="docutils literal notranslate"><span class="pre">CT2_DRAMA3_GPU_EXPERT_CACHE_GB</span></code> above.</p>
 </section>
 <section id="memory-configuration">
-<h3>Memory configuration<a class="headerlink" href="#memory-configuration" title="Permalink to this heading"></a></h3>
+<h3>Memory configuration<a class="headerlink" href="#memory-configuration" title="Link to this heading"></a></h3>
 <p>Memory use is controlled by checkpoint quantization and the sizes of individual
 allocations, without a guaranteed total RAM ceiling:</p>
 <ul class="simple">
@@ -303,7 +306,7 @@ and output allocations. The checkpoint’s maximum context remains the upper bou
 <li><p>Lower <code class="docutils literal notranslate"><span class="pre">prefill_chunk_size</span></code> to reduce prompt-processing intermediate allocations.
 It does not reduce retained history or enable streaming. Generation accepts one
 sequence per replica at a time; independent calls use the replica pool.</p></li>
-<li><p><a class="reference internal" href="../environment_variables.html"><span class="doc std std-doc"><code class="docutils literal notranslate"><span class="pre">CT2_DRAMA3_GPU_EXPERT_CACHE_GB</span></code></span></a>
+<li><p><a class="reference internal" href="../environment_variables.html"><span class="std std-doc"><code class="docutils literal notranslate"><span class="pre">CT2_DRAMA3_GPU_EXPERT_CACHE_GB</span></code></span></a>
 bounds cached GPU expert weights, rather than total VRAM, on CUDA and ROCm.
 Other allocations require additional memory.</p></li>
 </ul>

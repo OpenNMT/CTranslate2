@@ -1,24 +1,23 @@
+
+
 <!DOCTYPE html>
-<html class="writer-html5" lang="en" >
+<html class="writer-html5" lang="en" data-content_root="./">
 <head>
-  <meta charset="utf-8" /><meta name="generator" content="Docutils 0.17.1: http://docutils.sourceforge.net/" />
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Environment variables &mdash; CTranslate2 4.9.4 documentation</title>
-      <link rel="stylesheet" href="_static/pygments.css" type="text/css" />
-      <link rel="stylesheet" href="_static/css/theme.css" type="text/css" />
-      <link rel="stylesheet" href="_static/custom.css" type="text/css" />
-    <link rel="shortcut icon" href="_static/favicon.png"/>
-  <!--[if lt IE 9]>
-    <script src="_static/js/html5shiv.min.js"></script>
-  <![endif]-->
+  <title>Environment variables &mdash; CTranslate2 4.9.5 documentation</title>
+      <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="_static/css/theme.css?v=9edc463e" />
+      <link rel="stylesheet" type="text/css" href="_static/custom.css?v=4786ee45" />
+
   
-        <script data-url_root="./" id="documentation_options" src="_static/documentation_options.js"></script>
-        <script src="_static/jquery.js"></script>
-        <script src="_static/underscore.js"></script>
-        <script src="_static/_sphinx_javascript_frameworks_compat.js"></script>
-        <script src="_static/doctools.js"></script>
-        <script src="_static/sphinx_highlight.js"></script>
+    <link rel="shortcut icon" href="_static/favicon.png"/>
+      <script src="_static/jquery.js?v=5d32c60e"></script>
+      <script src="_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="_static/documentation_options.js?v=22907349"></script>
+      <script src="_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="_static/js/theme.js"></script>
     <link rel="index" title="Index" href="genindex.html" />
     <link rel="search" title="Search" href="search.html" />
@@ -31,14 +30,15 @@
     <nav data-toggle="wy-nav-shift" class="wy-nav-side">
       <div class="wy-side-scroll">
         <div class="wy-side-nav-search" >
-            <a href="index.html" class="icon icon-home"> CTranslate2
+
+          
+          
+          <a href="index.html" class="icon icon-home">
+            CTranslate2
           </a>
-              <div class="version">
-                4.9
-              </div>
 <div role="search">
   <form id="rtd-search-form" class="wy-form" action="search.html" method="get">
-    <input type="text" name="q" placeholder="Search docs" />
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
     <input type="hidden" name="check_keywords" value="yes" />
     <input type="hidden" name="area" value="default" />
   </form>
@@ -77,12 +77,15 @@
 <li class="toctree-l2"><a class="reference internal" href="#ct2-mps-max-compute-ops"><code class="docutils literal notranslate"><span class="pre">CT2_MPS_MAX_COMPUTE_OPS</span></code></a></li>
 <li class="toctree-l2"><a class="reference internal" href="#ct2-mps-max-blit-ops"><code class="docutils literal notranslate"><span class="pre">CT2_MPS_MAX_BLIT_OPS</span></code></a></li>
 <li class="toctree-l2"><a class="reference internal" href="#ct2-mps-max-inflight-command-buffers"><code class="docutils literal notranslate"><span class="pre">CT2_MPS_MAX_INFLIGHT_COMMAND_BUFFERS</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="#ct2-mps-disable-tiled-attention"><code class="docutils literal notranslate"><span class="pre">CT2_MPS_DISABLE_TILED_ATTENTION</span></code></a></li>
 <li class="toctree-l2"><a class="reference internal" href="#ct2-mps-profile"><code class="docutils literal notranslate"><span class="pre">CT2_MPS_PROFILE</span></code></a></li>
 <li class="toctree-l2"><a class="reference internal" href="#ct2-mps-log-gemm"><code class="docutils literal notranslate"><span class="pre">CT2_MPS_LOG_GEMM</span></code></a></li>
 <li class="toctree-l2"><a class="reference internal" href="#ct2-mps-log-sync"><code class="docutils literal notranslate"><span class="pre">CT2_MPS_LOG_SYNC</span></code></a></li>
 <li class="toctree-l2"><a class="reference internal" href="#ct2-force-cpu-isa"><code class="docutils literal notranslate"><span class="pre">CT2_FORCE_CPU_ISA</span></code></a></li>
 <li class="toctree-l2"><a class="reference internal" href="#ct2-drama3-cpu-mmap"><code class="docutils literal notranslate"><span class="pre">CT2_DRAMA3_CPU_MMAP</span></code></a></li>
 <li class="toctree-l2"><a class="reference internal" href="#ct2-drama3-gpu-expert-cache-gb"><code class="docutils literal notranslate"><span class="pre">CT2_DRAMA3_GPU_EXPERT_CACHE_GB</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="#ct2-omnivoice-cuda-graph"><code class="docutils literal notranslate"><span class="pre">CT2_OMNIVOICE_CUDA_GRAPH</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="#ct2-omnivoice-fused-attention"><code class="docutils literal notranslate"><span class="pre">CT2_OMNIVOICE_FUSED_ATTENTION</span></code></a></li>
 <li class="toctree-l2"><a class="reference internal" href="#ct2-packed-gemm"><code class="docutils literal notranslate"><span class="pre">CT2_PACKED_GEMM</span></code></a></li>
 <li class="toctree-l2"><a class="reference internal" href="#ct2-use-mkl"><code class="docutils literal notranslate"><span class="pre">CT2_USE_MKL</span></code></a></li>
 <li class="toctree-l2"><a class="reference internal" href="#ct2-verbose"><code class="docutils literal notranslate"><span class="pre">CT2_VERBOSE</span></code></a></li>
@@ -94,9 +97,11 @@
 <li class="toctree-l1"><a class="reference internal" href="guides/drama3.html">Drama 3</a></li>
 <li class="toctree-l1"><a class="reference internal" href="guides/fairseq.html">Fairseq</a></li>
 <li class="toctree-l1"><a class="reference internal" href="guides/marian.html">Marian</a></li>
+<li class="toctree-l1"><a class="reference internal" href="guides/omnivoice.html">OmniVoice</a></li>
 <li class="toctree-l1"><a class="reference internal" href="guides/opennmt_py.html">OpenNMT-py</a></li>
 <li class="toctree-l1"><a class="reference internal" href="guides/opennmt_tf.html">OpenNMT-tf</a></li>
 <li class="toctree-l1"><a class="reference internal" href="guides/opus_mt.html">OPUS-MT</a></li>
+<li class="toctree-l1"><a class="reference internal" href="guides/silero_vad.html">Silero VAD</a></li>
 <li class="toctree-l1"><a class="reference internal" href="guides/transformers.html">Transformers</a></li>
 </ul>
 <p class="caption" role="heading"><span class="caption-text">API</span></p>
@@ -123,8 +128,8 @@
         <div class="rst-content">
           <div role="navigation" aria-label="Page navigation">
   <ul class="wy-breadcrumbs">
-      <li><a href="index.html" class="icon icon-home"></a> &raquo;</li>
-      <li>Environment variables</li>
+      <li><a href="index.html" class="icon icon-home" aria-label="Home"></a></li>
+      <li class="breadcrumb-item active">Environment variables</li>
       <li class="wy-breadcrumbs-aside">
       </li>
   </ul>
@@ -134,7 +139,7 @@
            <div itemprop="articleBody">
              
   <section id="environment-variables">
-<h1>Environment variables<a class="headerlink" href="#environment-variables" title="Permalink to this heading"></a></h1>
+<h1>Environment variables<a class="headerlink" href="#environment-variables" title="Link to this heading"></a></h1>
 <p>Some environment variables can be configured to customize the execution. When using Python, these variables should be set before importing the <code class="docutils literal notranslate"><span class="pre">ctranslate2</span></code> module, e.g.:</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">os</span>
 <span class="n">os</span><span class="o">.</span><span class="n">environ</span><span class="p">[</span><span class="s2">"CT2_VERBOSE"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"1"</span>
@@ -147,7 +152,7 @@
 <p>Boolean environment variables can be enabled with <code class="docutils literal notranslate"><span class="pre">&quot;1&quot;</span></code> or <code class="docutils literal notranslate"><span class="pre">&quot;true&quot;</span></code>.</p>
 </div>
 <section id="ct2-cpu-allocator-cache-mb">
-<h2><code class="docutils literal notranslate"><span class="pre">CT2_CPU_ALLOCATOR_CACHE_MB</span></code><a class="headerlink" href="#ct2-cpu-allocator-cache-mb" title="Permalink to this heading"></a></h2>
+<h2><code class="docutils literal notranslate"><span class="pre">CT2_CPU_ALLOCATOR_CACHE_MB</span></code><a class="headerlink" href="#ct2-cpu-allocator-cache-mb" title="Link to this heading"></a></h2>
 <p>Set the maximum amount of freed CPU buffer memory to retain for reuse, in MiB.
 The cache is disabled by default (<code class="docutils literal notranslate"><span class="pre">0</span></code>). If enabling it, we recommend a value
 up to <code class="docutils literal notranslate"><span class="pre">1024</span></code>. This setting applies only to CPU allocations.</p>
@@ -155,7 +160,7 @@ up to <code class="docutils literal notranslate"><span class="pre">1024</span></
 cache is disabled. See <a class="reference internal" href="memory.html#host-memory-after-gpu-model-loading-on-linux"><span class="std std-ref">Host memory after GPU model loading on Linux</span></a>.</p>
 </section>
 <section id="ct2-cuda-allocator">
-<h2><code class="docutils literal notranslate"><span class="pre">CT2_CUDA_ALLOCATOR</span></code><a class="headerlink" href="#ct2-cuda-allocator" title="Permalink to this heading"></a></h2>
+<h2><code class="docutils literal notranslate"><span class="pre">CT2_CUDA_ALLOCATOR</span></code><a class="headerlink" href="#ct2-cuda-allocator" title="Link to this heading"></a></h2>
 <p>Allocating memory on the GPU with <code class="docutils literal notranslate"><span class="pre">cudaMalloc</span></code> is costly and is best avoided in high-performance code. For this reason CTranslate2 integrates caching allocators which enable a fast reuse of previously allocated buffers. The following allocators are integrated:</p>
 <ul class="simple">
 <li><p><code class="docutils literal notranslate"><span class="pre">cuda_malloc_async</span></code> (default for NVIDIA CUDA &gt;= 11.2)<br/>Uses the <a class="reference external" href="https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART__MEMORY__POOLS.html">asynchronous allocator with memory pools</a> introduced in CUDA 11.2.</p></li>
@@ -163,20 +168,20 @@ cache is disabled. See <a class="reference internal" href="memory.html#host-memo
 </ul>
 </section>
 <section id="ct2-cuda-allow-bf16">
-<h2><code class="docutils literal notranslate"><span class="pre">CT2_CUDA_ALLOW_BF16</span></code><a class="headerlink" href="#ct2-cuda-allow-bf16" title="Permalink to this heading"></a></h2>
+<h2><code class="docutils literal notranslate"><span class="pre">CT2_CUDA_ALLOW_BF16</span></code><a class="headerlink" href="#ct2-cuda-allow-bf16" title="Link to this heading"></a></h2>
 <p>Allow using BF16 computation on GPU even if the device does not have efficient BF16 support.</p>
 </section>
 <section id="ct2-cuda-allow-fp16">
-<h2><code class="docutils literal notranslate"><span class="pre">CT2_CUDA_ALLOW_FP16</span></code><a class="headerlink" href="#ct2-cuda-allow-fp16" title="Permalink to this heading"></a></h2>
+<h2><code class="docutils literal notranslate"><span class="pre">CT2_CUDA_ALLOW_FP16</span></code><a class="headerlink" href="#ct2-cuda-allow-fp16" title="Link to this heading"></a></h2>
 <p>Allow using FP16 computation on GPU even if the device does not have efficient FP16 support.</p>
 </section>
 <section id="ct2-cuda-true-fp16-gemm">
-<h2><code class="docutils literal notranslate"><span class="pre">CT2_CUDA_TRUE_FP16_GEMM</span></code><a class="headerlink" href="#ct2-cuda-true-fp16-gemm" title="Permalink to this heading"></a></h2>
+<h2><code class="docutils literal notranslate"><span class="pre">CT2_CUDA_TRUE_FP16_GEMM</span></code><a class="headerlink" href="#ct2-cuda-true-fp16-gemm" title="Link to this heading"></a></h2>
 <p>Allow using true FP16 computation in GEMM operations. When disabled, the computation or accumulation may use FP32 instead.</p>
 <p>This flag is enabled by default, but some models may automatically disable it when they are known to work better with the increased precision.</p>
 </section>
 <section id="ct2-cuda-caching-allocator-config">
-<h2><code class="docutils literal notranslate"><span class="pre">CT2_CUDA_CACHING_ALLOCATOR_CONFIG</span></code><a class="headerlink" href="#ct2-cuda-caching-allocator-config" title="Permalink to this heading"></a></h2>
+<h2><code class="docutils literal notranslate"><span class="pre">CT2_CUDA_CACHING_ALLOCATOR_CONFIG</span></code><a class="headerlink" href="#ct2-cuda-caching-allocator-config" title="Link to this heading"></a></h2>
 <p>The <code class="docutils literal notranslate"><span class="pre">cub_caching</span></code> allocator can be configured to tradeoff memory usage and speed. By default, CTranslate2 uses the following values which have been selected experimentally:</p>
 <ul class="simple">
 <li><p><code class="docutils literal notranslate"><span class="pre">bin_growth</span> <span class="pre">=</span> <span class="pre">4</span></code></p></li>
@@ -191,7 +196,7 @@ cache is disabled. See <a class="reference internal" href="memory.html#host-memo
 <p>See the description of each parameter in the <a class="reference external" href="https://github.com/NVIDIA/cub/blob/main/cub/util_allocator.cuh">allocator implementation</a>.</p>
 </section>
 <section id="ct2-use-fused-timestamp-rules">
-<h2><code class="docutils literal notranslate"><span class="pre">CT2_USE_FUSED_TIMESTAMP_RULES</span></code><a class="headerlink" href="#ct2-use-fused-timestamp-rules" title="Permalink to this heading"></a></h2>
+<h2><code class="docutils literal notranslate"><span class="pre">CT2_USE_FUSED_TIMESTAMP_RULES</span></code><a class="headerlink" href="#ct2-use-fused-timestamp-rules" title="Link to this heading"></a></h2>
 <p>Control the use of optimized Whisper timestamp rules on every backend. Enabled
 by default when unset. Only <code class="docutils literal notranslate"><span class="pre">1</span></code>, <code class="docutils literal notranslate"><span class="pre">true</span></code> and <code class="docutils literal notranslate"><span class="pre">TRUE</span></code> enable the optimized path.
 Any other value, including <code class="docutils literal notranslate"><span class="pre">0</span></code>, <code class="docutils literal notranslate"><span class="pre">false</span></code> or <code class="docutils literal notranslate"><span class="pre">yes</span></code>, selects the common
@@ -204,25 +209,33 @@ This setting is read once per timestamp-enabled generation request.</p>
 </div>
 </section>
 <section id="ct2-mps-max-compute-ops">
-<h2><code class="docutils literal notranslate"><span class="pre">CT2_MPS_MAX_COMPUTE_OPS</span></code><a class="headerlink" href="#ct2-mps-max-compute-ops" title="Permalink to this heading"></a></h2>
+<h2><code class="docutils literal notranslate"><span class="pre">CT2_MPS_MAX_COMPUTE_OPS</span></code><a class="headerlink" href="#ct2-mps-max-compute-ops" title="Link to this heading"></a></h2>
 <p>Set the maximum number of compute operations encoded before the current MPS
 command buffer is committed without waiting. The default is <code class="docutils literal notranslate"><span class="pre">16</span></code>.</p>
 </section>
 <section id="ct2-mps-max-blit-ops">
-<h2><code class="docutils literal notranslate"><span class="pre">CT2_MPS_MAX_BLIT_OPS</span></code><a class="headerlink" href="#ct2-mps-max-blit-ops" title="Permalink to this heading"></a></h2>
+<h2><code class="docutils literal notranslate"><span class="pre">CT2_MPS_MAX_BLIT_OPS</span></code><a class="headerlink" href="#ct2-mps-max-blit-ops" title="Link to this heading"></a></h2>
 <p>Set the maximum number of copy/blit operations encoded before the current MPS
 command buffer is committed without waiting. The default is <code class="docutils literal notranslate"><span class="pre">64</span></code>.</p>
 </section>
 <section id="ct2-mps-max-inflight-command-buffers">
-<h2><code class="docutils literal notranslate"><span class="pre">CT2_MPS_MAX_INFLIGHT_COMMAND_BUFFERS</span></code><a class="headerlink" href="#ct2-mps-max-inflight-command-buffers" title="Permalink to this heading"></a></h2>
+<h2><code class="docutils literal notranslate"><span class="pre">CT2_MPS_MAX_INFLIGHT_COMMAND_BUFFERS</span></code><a class="headerlink" href="#ct2-mps-max-inflight-command-buffers" title="Link to this heading"></a></h2>
 <p>Set the maximum number of unfinished MPS command buffers. The default is <code class="docutils literal notranslate"><span class="pre">8</span></code>,
 which keeps useful CPU/GPU overlap while bounding Metal temporary resources on
 unified-memory systems. Increasing this value can help large-memory devices,
 but should be validated with cold, end-to-end inference rather than GEMM-only
 benchmarks.</p>
 </section>
+<section id="ct2-mps-disable-tiled-attention">
+<h2><code class="docutils literal notranslate"><span class="pre">CT2_MPS_DISABLE_TILED_ATTENTION</span></code><a class="headerlink" href="#ct2-mps-disable-tiled-attention" title="Link to this heading"></a></h2>
+<p>Set to <code class="docutils literal notranslate"><span class="pre">1</span></code> to disable the opt-in tiled bidirectional attention kernels and use
+generic attention instead. The default is <code class="docutils literal notranslate"><span class="pre">0</span></code> (tiled attention is not disabled,
+but still requires an explicit opt-in and supported hardware, dtype and shape).
+Use this switch to compare attention performance or investigate numerical or
+driver issues. It does not enable tiled attention for any model.</p>
+</section>
 <section id="ct2-mps-profile">
-<h2><code class="docutils literal notranslate"><span class="pre">CT2_MPS_PROFILE</span></code><a class="headerlink" href="#ct2-mps-profile" title="Permalink to this heading"></a></h2>
+<h2><code class="docutils literal notranslate"><span class="pre">CT2_MPS_PROFILE</span></code><a class="headerlink" href="#ct2-mps-profile" title="Link to this heading"></a></h2>
 <p>Print aggregated MPS execution counters at process exit, including command
 buffers, dispatches, synchronization points, GEMM paths, TopK calls, copies,
 allocations, and buffer lookups. Profiling is disabled by default.</p>
@@ -230,21 +243,21 @@ allocations, and buffer lookups. Profiling is disabled by default.</p>
 notice.</p>
 </section>
 <section id="ct2-mps-log-gemm">
-<h2><code class="docutils literal notranslate"><span class="pre">CT2_MPS_LOG_GEMM</span></code><a class="headerlink" href="#ct2-mps-log-gemm" title="Permalink to this heading"></a></h2>
+<h2><code class="docutils literal notranslate"><span class="pre">CT2_MPS_LOG_GEMM</span></code><a class="headerlink" href="#ct2-mps-log-gemm" title="Link to this heading"></a></h2>
 <p>Log each MPS GEMM shape, transpose and stride configuration, and selected
 execution path. This option is intended for debugging and benchmarking.</p>
 <p>This is an unstable debugging interface and its output may change without
 notice.</p>
 </section>
 <section id="ct2-mps-log-sync">
-<h2><code class="docutils literal notranslate"><span class="pre">CT2_MPS_LOG_SYNC</span></code><a class="headerlink" href="#ct2-mps-log-sync" title="Permalink to this heading"></a></h2>
+<h2><code class="docutils literal notranslate"><span class="pre">CT2_MPS_LOG_SYNC</span></code><a class="headerlink" href="#ct2-mps-log-sync" title="Link to this heading"></a></h2>
 <p>Log each MPS synchronization together with its reason and host-visible byte
 count.</p>
 <p>This is an unstable debugging interface and its output may change without
 notice.</p>
 </section>
 <section id="ct2-force-cpu-isa">
-<h2><code class="docutils literal notranslate"><span class="pre">CT2_FORCE_CPU_ISA</span></code><a class="headerlink" href="#ct2-force-cpu-isa" title="Permalink to this heading"></a></h2>
+<h2><code class="docutils literal notranslate"><span class="pre">CT2_FORCE_CPU_ISA</span></code><a class="headerlink" href="#ct2-force-cpu-isa" title="Link to this heading"></a></h2>
 <p>Force CTranslate2 to select a specific instruction set architecture (ISA). Possible values are:</p>
 <ul class="simple">
 <li><p><code class="docutils literal notranslate"><span class="pre">GENERIC</span></code></p></li>
@@ -258,7 +271,7 @@ notice.</p>
 </div>
 </section>
 <section id="ct2-drama3-cpu-mmap">
-<h2><code class="docutils literal notranslate"><span class="pre">CT2_DRAMA3_CPU_MMAP</span></code><a class="headerlink" href="#ct2-drama3-cpu-mmap" title="Permalink to this heading"></a></h2>
+<h2><code class="docutils literal notranslate"><span class="pre">CT2_DRAMA3_CPU_MMAP</span></code><a class="headerlink" href="#ct2-drama3-cpu-mmap" title="Link to this heading"></a></h2>
 <p>Set to <code class="docutils literal notranslate"><span class="pre">1</span></code> to memory-map Drama3’s byte-encoded expert weights from a local
 checkpoint on Linux or macOS with <code class="docutils literal notranslate"><span class="pre">device=&quot;cpu&quot;</span></code>. Default: <code class="docutils literal notranslate"><span class="pre">0</span></code>.
 Requires <code class="docutils literal notranslate"><span class="pre">compute_type=&quot;default&quot;</span></code> or <code class="docutils literal notranslate"><span class="pre">&quot;float32&quot;</span></code>. FP8 projections decode on demand;
@@ -268,7 +281,7 @@ RAM. This does not set a memory limit. Performance depends on disk speed and
 filesystem cache. Keep the checkpoint unchanged while loaded.</p>
 </section>
 <section id="ct2-drama3-gpu-expert-cache-gb">
-<h2><code class="docutils literal notranslate"><span class="pre">CT2_DRAMA3_GPU_EXPERT_CACHE_GB</span></code><a class="headerlink" href="#ct2-drama3-gpu-expert-cache-gb" title="Permalink to this heading"></a></h2>
+<h2><code class="docutils literal notranslate"><span class="pre">CT2_DRAMA3_GPU_EXPERT_CACHE_GB</span></code><a class="headerlink" href="#ct2-drama3-gpu-expert-cache-gb" title="Link to this heading"></a></h2>
 <p>Limit Drama3’s GPU expert weights and quantization scales in decimal GB
 (e.g. <code class="docutils literal notranslate"><span class="pre">CT2_DRAMA3_GPU_EXPERT_CACHE_GB=8</span></code>). Unset, empty, or <code class="docutils literal notranslate"><span class="pre">0</span></code> means unlimited;
 invalid values raise an error. Requires Linux, a local checkpoint, and
@@ -280,16 +293,27 @@ memory-mapped; floating-point CPU weights remain resident.</p>
 <p>This limits the expert cache, not total VRAM or RAM. Other weights, inference
 state, temporary allocations, and allocator overhead require additional memory.</p>
 </section>
+<section id="ct2-omnivoice-cuda-graph">
+<h2><code class="docutils literal notranslate"><span class="pre">CT2_OMNIVOICE_CUDA_GRAPH</span></code><a class="headerlink" href="#ct2-omnivoice-cuda-graph" title="Link to this heading"></a></h2>
+<p>Control CUDA graph replay for OmniVoice on NVIDIA GPUs. Enabled by default, and
+only used with the <code class="docutils literal notranslate"><span class="pre">cuda_malloc_async</span></code> allocator. Set to <code class="docutils literal notranslate"><span class="pre">0</span></code> to disable it.</p>
+</section>
+<section id="ct2-omnivoice-fused-attention">
+<h2><code class="docutils literal notranslate"><span class="pre">CT2_OMNIVOICE_FUSED_ATTENTION</span></code><a class="headerlink" href="#ct2-omnivoice-fused-attention" title="Link to this heading"></a></h2>
+<p>Control fused attention for OmniVoice on NVIDIA GPUs. Enabled by default in
+builds with FlashAttention, for supported hardware and compute types. Set to <code class="docutils literal notranslate"><span class="pre">0</span></code>
+to use generic attention.</p>
+</section>
 <section id="ct2-packed-gemm">
-<h2><code class="docutils literal notranslate"><span class="pre">CT2_PACKED_GEMM</span></code><a class="headerlink" href="#ct2-packed-gemm" title="Permalink to this heading"></a></h2>
+<h2><code class="docutils literal notranslate"><span class="pre">CT2_PACKED_GEMM</span></code><a class="headerlink" href="#ct2-packed-gemm" title="Link to this heading"></a></h2>
 <p>Enable or disable the packed GEMM API for Intel MKL. Packed GEMM is enabled by default when using the MKL backend and improves decoding performance by pre-packing weight matrices at model load time. Set to <code class="docutils literal notranslate"><span class="pre">0</span></code> to disable it. See <a class="reference external" href="https://software.intel.com/content/www/us/en/develop/articles/introducing-the-new-packed-apis-for-gemm.html">Intel’s article</a> to learn more about packed GEMM.</p>
 </section>
 <section id="ct2-use-mkl">
-<h2><code class="docutils literal notranslate"><span class="pre">CT2_USE_MKL</span></code><a class="headerlink" href="#ct2-use-mkl" title="Permalink to this heading"></a></h2>
+<h2><code class="docutils literal notranslate"><span class="pre">CT2_USE_MKL</span></code><a class="headerlink" href="#ct2-use-mkl" title="Link to this heading"></a></h2>
 <p>Force CTranslate2 to use (or not) Intel MKL. By default, the runtime automatically decides whether to use Intel MKL or not based on the CPU vendor.</p>
 </section>
 <section id="ct2-verbose">
-<h2><code class="docutils literal notranslate"><span class="pre">CT2_VERBOSE</span></code><a class="headerlink" href="#ct2-verbose" title="Permalink to this heading"></a></h2>
+<h2><code class="docutils literal notranslate"><span class="pre">CT2_VERBOSE</span></code><a class="headerlink" href="#ct2-verbose" title="Link to this heading"></a></h2>
 <p>Configure the default logs verbosity:</p>
 <ul class="simple">
 <li><p>-3 = off</p></li>
@@ -302,7 +326,7 @@ state, temporary allocations, and allocator overhead require additional memory.<
 </ul>
 <div class="admonition tip">
 <p class="admonition-title">Tip</p>
-<p>The log level can also be controlled by API. See for example the Python function <a class="reference internal" href="python/ctranslate2.set_log_level.html"><span class="doc std std-doc"><code class="docutils literal notranslate"><span class="pre">ctranslate2.set_log_level</span></code></span></a>.</p>
+<p>The log level can also be controlled by API. See for example the Python function <a class="reference internal" href="python/ctranslate2.set_log_level.html"><span class="std std-doc"><code class="docutils literal notranslate"><span class="pre">ctranslate2.set_log_level</span></code></span></a>.</p>
 </div>
 </section>
 </section>

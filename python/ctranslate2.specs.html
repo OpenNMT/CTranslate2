@@ -1,24 +1,23 @@
+
+
 <!DOCTYPE html>
-<html class="writer-html5" lang="en" >
+<html class="writer-html5" lang="en" data-content_root="../">
 <head>
-  <meta charset="utf-8" /><meta name="generator" content="Docutils 0.17.1: http://docutils.sourceforge.net/" />
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ctranslate2.specs &mdash; CTranslate2 4.9.4 documentation</title>
-      <link rel="stylesheet" href="../_static/pygments.css" type="text/css" />
-      <link rel="stylesheet" href="../_static/css/theme.css" type="text/css" />
-      <link rel="stylesheet" href="../_static/custom.css" type="text/css" />
-    <link rel="shortcut icon" href="../_static/favicon.png"/>
-  <!--[if lt IE 9]>
-    <script src="../_static/js/html5shiv.min.js"></script>
-  <![endif]-->
+  <title>ctranslate2.specs &mdash; CTranslate2 4.9.5 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+      <link rel="stylesheet" type="text/css" href="../_static/custom.css?v=4786ee45" />
+
   
-        <script data-url_root="../" id="documentation_options" src="../_static/documentation_options.js"></script>
-        <script src="../_static/jquery.js"></script>
-        <script src="../_static/underscore.js"></script>
-        <script src="../_static/_sphinx_javascript_frameworks_compat.js"></script>
-        <script src="../_static/doctools.js"></script>
-        <script src="../_static/sphinx_highlight.js"></script>
+    <link rel="shortcut icon" href="../_static/favicon.png"/>
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=22907349"></script>
+      <script src="../_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../_static/js/theme.js"></script>
     <link rel="index" title="Index" href="../genindex.html" />
     <link rel="search" title="Search" href="../search.html" />
@@ -31,14 +30,15 @@
     <nav data-toggle="wy-nav-shift" class="wy-nav-side">
       <div class="wy-side-scroll">
         <div class="wy-side-nav-search" >
-            <a href="../index.html" class="icon icon-home"> CTranslate2
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            CTranslate2
           </a>
-              <div class="version">
-                4.9
-              </div>
 <div role="search">
   <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
-    <input type="text" name="q" placeholder="Search docs" />
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
     <input type="hidden" name="check_keywords" value="yes" />
     <input type="hidden" name="area" value="default" />
   </form>
@@ -73,9 +73,11 @@
 <li class="toctree-l1"><a class="reference internal" href="../guides/drama3.html">Drama 3</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../guides/fairseq.html">Fairseq</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../guides/marian.html">Marian</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/omnivoice.html">OmniVoice</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../guides/opennmt_py.html">OpenNMT-py</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../guides/opennmt_tf.html">OpenNMT-tf</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../guides/opus_mt.html">OPUS-MT</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/silero_vad.html">Silero VAD</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../guides/transformers.html">Transformers</a></li>
 </ul>
 <p class="caption" role="heading"><span class="caption-text">API</span></p>
@@ -91,8 +93,10 @@
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.LanguageModelSpec.html">LanguageModelSpec</a></li>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.LayerSpec.html">LayerSpec</a></li>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.ModelSpec.html">ModelSpec</a></li>
+<li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.OmniVoiceSpec.html">OmniVoiceSpec</a></li>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.RotaryScalingType.html">RotaryScalingType</a></li>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.SequenceToSequenceModelSpec.html">SequenceToSequenceModelSpec</a></li>
+<li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.SileroVADSpec.html">SileroVADSpec</a></li>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.TransformerDecoderModelSpec.html">TransformerDecoderModelSpec</a></li>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.TransformerDecoderSpec.html">TransformerDecoderSpec</a></li>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.TransformerEncoderModelSpec.html">TransformerEncoderModelSpec</a></li>
@@ -126,9 +130,9 @@
         <div class="rst-content">
           <div role="navigation" aria-label="Page navigation">
   <ul class="wy-breadcrumbs">
-      <li><a href="../index.html" class="icon icon-home"></a> &raquo;</li>
-          <li><a href="overview.html">Python</a> &raquo;</li>
-      <li>ctranslate2.specs</li>
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="overview.html">Python</a></li>
+      <li class="breadcrumb-item active">ctranslate2.specs</li>
       <li class="wy-breadcrumbs-aside">
       </li>
   </ul>
@@ -138,23 +142,23 @@
            <div itemprop="articleBody">
              
   <section id="module-ctranslate2.specs">
-<span id="ctranslate2-specs"></span><h1>ctranslate2.specs<a class="headerlink" href="#module-ctranslate2.specs" title="Permalink to this heading"></a></h1>
+<span id="ctranslate2-specs"></span><h1>ctranslate2.specs<a class="headerlink" href="#module-ctranslate2.specs" title="Link to this heading"></a></h1>
 <div class="toctree-wrapper compound">
 <ul>
 <li class="toctree-l1"><a class="reference internal" href="ctranslate2.specs.Activation.html">Activation</a><ul>
 <li class="toctree-l2"><a class="reference internal" href="ctranslate2.specs.Activation.html#ctranslate2.specs.Activation"><code class="docutils literal notranslate"><span class="pre">Activation</span></code></a><ul>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.Activation.html#ctranslate2.specs.Activation.__contains__"><code class="docutils literal notranslate"><span class="pre">Activation.__contains__()</span></code></a></li>
-<li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.Activation.html#ctranslate2.specs.Activation.__dir__"><code class="docutils literal notranslate"><span class="pre">Activation.__dir__()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.Activation.html#ctranslate2.specs.Activation.__getitem__"><code class="docutils literal notranslate"><span class="pre">Activation.__getitem__()</span></code></a></li>
-<li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.Activation.html#ctranslate2.specs.Activation.__init__"><code class="docutils literal notranslate"><span class="pre">Activation.__init__()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.Activation.html#ctranslate2.specs.Activation.__iter__"><code class="docutils literal notranslate"><span class="pre">Activation.__iter__()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.Activation.html#ctranslate2.specs.Activation.__len__"><code class="docutils literal notranslate"><span class="pre">Activation.__len__()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.Activation.html#ctranslate2.specs.Activation.from_bytes"><code class="docutils literal notranslate"><span class="pre">Activation.from_bytes()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.Activation.html#ctranslate2.specs.Activation.__dir__"><code class="docutils literal notranslate"><span class="pre">Activation.__dir__()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.Activation.html#ctranslate2.specs.Activation.__init__"><code class="docutils literal notranslate"><span class="pre">Activation.__init__()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.Activation.html#ctranslate2.specs.Activation.__new__"><code class="docutils literal notranslate"><span class="pre">Activation.__new__()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.Activation.html#ctranslate2.specs.Activation.as_integer_ratio"><code class="docutils literal notranslate"><span class="pre">Activation.as_integer_ratio()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.Activation.html#ctranslate2.specs.Activation.bit_count"><code class="docutils literal notranslate"><span class="pre">Activation.bit_count()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.Activation.html#ctranslate2.specs.Activation.bit_length"><code class="docutils literal notranslate"><span class="pre">Activation.bit_length()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.Activation.html#ctranslate2.specs.Activation.conjugate"><code class="docutils literal notranslate"><span class="pre">Activation.conjugate()</span></code></a></li>
-<li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.Activation.html#ctranslate2.specs.Activation.from_bytes"><code class="docutils literal notranslate"><span class="pre">Activation.from_bytes()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.Activation.html#ctranslate2.specs.Activation.is_integer"><code class="docutils literal notranslate"><span class="pre">Activation.is_integer()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.Activation.html#ctranslate2.specs.Activation.to_bytes"><code class="docutils literal notranslate"><span class="pre">Activation.to_bytes()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.Activation.html#ctranslate2.specs.Activation.GELU"><code class="docutils literal notranslate"><span class="pre">Activation.GELU</span></code></a></li>
@@ -191,17 +195,17 @@
 <li class="toctree-l1"><a class="reference internal" href="ctranslate2.specs.EmbeddingsMerge.html">EmbeddingsMerge</a><ul>
 <li class="toctree-l2"><a class="reference internal" href="ctranslate2.specs.EmbeddingsMerge.html#ctranslate2.specs.EmbeddingsMerge"><code class="docutils literal notranslate"><span class="pre">EmbeddingsMerge</span></code></a><ul>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.EmbeddingsMerge.html#ctranslate2.specs.EmbeddingsMerge.__contains__"><code class="docutils literal notranslate"><span class="pre">EmbeddingsMerge.__contains__()</span></code></a></li>
-<li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.EmbeddingsMerge.html#ctranslate2.specs.EmbeddingsMerge.__dir__"><code class="docutils literal notranslate"><span class="pre">EmbeddingsMerge.__dir__()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.EmbeddingsMerge.html#ctranslate2.specs.EmbeddingsMerge.__getitem__"><code class="docutils literal notranslate"><span class="pre">EmbeddingsMerge.__getitem__()</span></code></a></li>
-<li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.EmbeddingsMerge.html#ctranslate2.specs.EmbeddingsMerge.__init__"><code class="docutils literal notranslate"><span class="pre">EmbeddingsMerge.__init__()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.EmbeddingsMerge.html#ctranslate2.specs.EmbeddingsMerge.__iter__"><code class="docutils literal notranslate"><span class="pre">EmbeddingsMerge.__iter__()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.EmbeddingsMerge.html#ctranslate2.specs.EmbeddingsMerge.__len__"><code class="docutils literal notranslate"><span class="pre">EmbeddingsMerge.__len__()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.EmbeddingsMerge.html#ctranslate2.specs.EmbeddingsMerge.from_bytes"><code class="docutils literal notranslate"><span class="pre">EmbeddingsMerge.from_bytes()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.EmbeddingsMerge.html#ctranslate2.specs.EmbeddingsMerge.__dir__"><code class="docutils literal notranslate"><span class="pre">EmbeddingsMerge.__dir__()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.EmbeddingsMerge.html#ctranslate2.specs.EmbeddingsMerge.__init__"><code class="docutils literal notranslate"><span class="pre">EmbeddingsMerge.__init__()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.EmbeddingsMerge.html#ctranslate2.specs.EmbeddingsMerge.__new__"><code class="docutils literal notranslate"><span class="pre">EmbeddingsMerge.__new__()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.EmbeddingsMerge.html#ctranslate2.specs.EmbeddingsMerge.as_integer_ratio"><code class="docutils literal notranslate"><span class="pre">EmbeddingsMerge.as_integer_ratio()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.EmbeddingsMerge.html#ctranslate2.specs.EmbeddingsMerge.bit_count"><code class="docutils literal notranslate"><span class="pre">EmbeddingsMerge.bit_count()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.EmbeddingsMerge.html#ctranslate2.specs.EmbeddingsMerge.bit_length"><code class="docutils literal notranslate"><span class="pre">EmbeddingsMerge.bit_length()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.EmbeddingsMerge.html#ctranslate2.specs.EmbeddingsMerge.conjugate"><code class="docutils literal notranslate"><span class="pre">EmbeddingsMerge.conjugate()</span></code></a></li>
-<li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.EmbeddingsMerge.html#ctranslate2.specs.EmbeddingsMerge.from_bytes"><code class="docutils literal notranslate"><span class="pre">EmbeddingsMerge.from_bytes()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.EmbeddingsMerge.html#ctranslate2.specs.EmbeddingsMerge.is_integer"><code class="docutils literal notranslate"><span class="pre">EmbeddingsMerge.is_integer()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.EmbeddingsMerge.html#ctranslate2.specs.EmbeddingsMerge.to_bytes"><code class="docutils literal notranslate"><span class="pre">EmbeddingsMerge.to_bytes()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.EmbeddingsMerge.html#ctranslate2.specs.EmbeddingsMerge.ADD"><code class="docutils literal notranslate"><span class="pre">EmbeddingsMerge.ADD</span></code></a></li>
@@ -257,20 +261,36 @@
 </li>
 </ul>
 </li>
+<li class="toctree-l1"><a class="reference internal" href="ctranslate2.specs.OmniVoiceSpec.html">OmniVoiceSpec</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="ctranslate2.specs.OmniVoiceSpec.html#ctranslate2.specs.OmniVoiceSpec"><code class="docutils literal notranslate"><span class="pre">OmniVoiceSpec</span></code></a><ul>
+<li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.OmniVoiceSpec.html#ctranslate2.specs.OmniVoiceSpec.__init__"><code class="docutils literal notranslate"><span class="pre">OmniVoiceSpec.__init__()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.OmniVoiceSpec.html#ctranslate2.specs.OmniVoiceSpec.get_default_config"><code class="docutils literal notranslate"><span class="pre">OmniVoiceSpec.get_default_config()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.OmniVoiceSpec.html#ctranslate2.specs.OmniVoiceSpec.optimize"><code class="docutils literal notranslate"><span class="pre">OmniVoiceSpec.optimize()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.OmniVoiceSpec.html#ctranslate2.specs.OmniVoiceSpec.register_file"><code class="docutils literal notranslate"><span class="pre">OmniVoiceSpec.register_file()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.OmniVoiceSpec.html#ctranslate2.specs.OmniVoiceSpec.save"><code class="docutils literal notranslate"><span class="pre">OmniVoiceSpec.save()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.OmniVoiceSpec.html#ctranslate2.specs.OmniVoiceSpec.validate"><code class="docutils literal notranslate"><span class="pre">OmniVoiceSpec.validate()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.OmniVoiceSpec.html#ctranslate2.specs.OmniVoiceSpec.variables"><code class="docutils literal notranslate"><span class="pre">OmniVoiceSpec.variables()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.OmniVoiceSpec.html#ctranslate2.specs.OmniVoiceSpec.config"><code class="docutils literal notranslate"><span class="pre">OmniVoiceSpec.config</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.OmniVoiceSpec.html#ctranslate2.specs.OmniVoiceSpec.name"><code class="docutils literal notranslate"><span class="pre">OmniVoiceSpec.name</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.OmniVoiceSpec.html#ctranslate2.specs.OmniVoiceSpec.revision"><code class="docutils literal notranslate"><span class="pre">OmniVoiceSpec.revision</span></code></a></li>
+</ul>
+</li>
+</ul>
+</li>
 <li class="toctree-l1"><a class="reference internal" href="ctranslate2.specs.RotaryScalingType.html">RotaryScalingType</a><ul>
 <li class="toctree-l2"><a class="reference internal" href="ctranslate2.specs.RotaryScalingType.html#ctranslate2.specs.RotaryScalingType"><code class="docutils literal notranslate"><span class="pre">RotaryScalingType</span></code></a><ul>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.RotaryScalingType.html#ctranslate2.specs.RotaryScalingType.__contains__"><code class="docutils literal notranslate"><span class="pre">RotaryScalingType.__contains__()</span></code></a></li>
-<li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.RotaryScalingType.html#ctranslate2.specs.RotaryScalingType.__dir__"><code class="docutils literal notranslate"><span class="pre">RotaryScalingType.__dir__()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.RotaryScalingType.html#ctranslate2.specs.RotaryScalingType.__getitem__"><code class="docutils literal notranslate"><span class="pre">RotaryScalingType.__getitem__()</span></code></a></li>
-<li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.RotaryScalingType.html#ctranslate2.specs.RotaryScalingType.__init__"><code class="docutils literal notranslate"><span class="pre">RotaryScalingType.__init__()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.RotaryScalingType.html#ctranslate2.specs.RotaryScalingType.__iter__"><code class="docutils literal notranslate"><span class="pre">RotaryScalingType.__iter__()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.RotaryScalingType.html#ctranslate2.specs.RotaryScalingType.__len__"><code class="docutils literal notranslate"><span class="pre">RotaryScalingType.__len__()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.RotaryScalingType.html#ctranslate2.specs.RotaryScalingType.from_bytes"><code class="docutils literal notranslate"><span class="pre">RotaryScalingType.from_bytes()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.RotaryScalingType.html#ctranslate2.specs.RotaryScalingType.__dir__"><code class="docutils literal notranslate"><span class="pre">RotaryScalingType.__dir__()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.RotaryScalingType.html#ctranslate2.specs.RotaryScalingType.__init__"><code class="docutils literal notranslate"><span class="pre">RotaryScalingType.__init__()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.RotaryScalingType.html#ctranslate2.specs.RotaryScalingType.__new__"><code class="docutils literal notranslate"><span class="pre">RotaryScalingType.__new__()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.RotaryScalingType.html#ctranslate2.specs.RotaryScalingType.as_integer_ratio"><code class="docutils literal notranslate"><span class="pre">RotaryScalingType.as_integer_ratio()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.RotaryScalingType.html#ctranslate2.specs.RotaryScalingType.bit_count"><code class="docutils literal notranslate"><span class="pre">RotaryScalingType.bit_count()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.RotaryScalingType.html#ctranslate2.specs.RotaryScalingType.bit_length"><code class="docutils literal notranslate"><span class="pre">RotaryScalingType.bit_length()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.RotaryScalingType.html#ctranslate2.specs.RotaryScalingType.conjugate"><code class="docutils literal notranslate"><span class="pre">RotaryScalingType.conjugate()</span></code></a></li>
-<li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.RotaryScalingType.html#ctranslate2.specs.RotaryScalingType.from_bytes"><code class="docutils literal notranslate"><span class="pre">RotaryScalingType.from_bytes()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.RotaryScalingType.html#ctranslate2.specs.RotaryScalingType.is_integer"><code class="docutils literal notranslate"><span class="pre">RotaryScalingType.is_integer()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.RotaryScalingType.html#ctranslate2.specs.RotaryScalingType.to_bytes"><code class="docutils literal notranslate"><span class="pre">RotaryScalingType.to_bytes()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.RotaryScalingType.html#ctranslate2.specs.RotaryScalingType.Linear"><code class="docutils literal notranslate"><span class="pre">RotaryScalingType.Linear</span></code></a></li>
@@ -305,10 +325,26 @@
 </li>
 </ul>
 </li>
+<li class="toctree-l1"><a class="reference internal" href="ctranslate2.specs.SileroVADSpec.html">SileroVADSpec</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="ctranslate2.specs.SileroVADSpec.html#ctranslate2.specs.SileroVADSpec"><code class="docutils literal notranslate"><span class="pre">SileroVADSpec</span></code></a><ul>
+<li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.SileroVADSpec.html#ctranslate2.specs.SileroVADSpec.__init__"><code class="docutils literal notranslate"><span class="pre">SileroVADSpec.__init__()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.SileroVADSpec.html#ctranslate2.specs.SileroVADSpec.get_default_config"><code class="docutils literal notranslate"><span class="pre">SileroVADSpec.get_default_config()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.SileroVADSpec.html#ctranslate2.specs.SileroVADSpec.optimize"><code class="docutils literal notranslate"><span class="pre">SileroVADSpec.optimize()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.SileroVADSpec.html#ctranslate2.specs.SileroVADSpec.register_file"><code class="docutils literal notranslate"><span class="pre">SileroVADSpec.register_file()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.SileroVADSpec.html#ctranslate2.specs.SileroVADSpec.save"><code class="docutils literal notranslate"><span class="pre">SileroVADSpec.save()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.SileroVADSpec.html#ctranslate2.specs.SileroVADSpec.validate"><code class="docutils literal notranslate"><span class="pre">SileroVADSpec.validate()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.SileroVADSpec.html#ctranslate2.specs.SileroVADSpec.variables"><code class="docutils literal notranslate"><span class="pre">SileroVADSpec.variables()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.SileroVADSpec.html#ctranslate2.specs.SileroVADSpec.config"><code class="docutils literal notranslate"><span class="pre">SileroVADSpec.config</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.SileroVADSpec.html#ctranslate2.specs.SileroVADSpec.name"><code class="docutils literal notranslate"><span class="pre">SileroVADSpec.name</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.SileroVADSpec.html#ctranslate2.specs.SileroVADSpec.revision"><code class="docutils literal notranslate"><span class="pre">SileroVADSpec.revision</span></code></a></li>
+</ul>
+</li>
+</ul>
+</li>
 <li class="toctree-l1"><a class="reference internal" href="ctranslate2.specs.TransformerDecoderModelSpec.html">TransformerDecoderModelSpec</a><ul>
 <li class="toctree-l2"><a class="reference internal" href="ctranslate2.specs.TransformerDecoderModelSpec.html#ctranslate2.specs.TransformerDecoderModelSpec"><code class="docutils literal notranslate"><span class="pre">TransformerDecoderModelSpec</span></code></a><ul>
-<li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.TransformerDecoderModelSpec.html#ctranslate2.specs.TransformerDecoderModelSpec.__init__"><code class="docutils literal notranslate"><span class="pre">TransformerDecoderModelSpec.__init__()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.TransformerDecoderModelSpec.html#ctranslate2.specs.TransformerDecoderModelSpec.from_config"><code class="docutils literal notranslate"><span class="pre">TransformerDecoderModelSpec.from_config()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.TransformerDecoderModelSpec.html#ctranslate2.specs.TransformerDecoderModelSpec.__init__"><code class="docutils literal notranslate"><span class="pre">TransformerDecoderModelSpec.__init__()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.TransformerDecoderModelSpec.html#ctranslate2.specs.TransformerDecoderModelSpec.get_default_config"><code class="docutils literal notranslate"><span class="pre">TransformerDecoderModelSpec.get_default_config()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.TransformerDecoderModelSpec.html#ctranslate2.specs.TransformerDecoderModelSpec.get_vocabulary_size"><code class="docutils literal notranslate"><span class="pre">TransformerDecoderModelSpec.get_vocabulary_size()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.TransformerDecoderModelSpec.html#ctranslate2.specs.TransformerDecoderModelSpec.optimize"><code class="docutils literal notranslate"><span class="pre">TransformerDecoderModelSpec.optimize()</span></code></a></li>
@@ -365,8 +401,8 @@
 </li>
 <li class="toctree-l1"><a class="reference internal" href="ctranslate2.specs.TransformerSpec.html">TransformerSpec</a><ul>
 <li class="toctree-l2"><a class="reference internal" href="ctranslate2.specs.TransformerSpec.html#ctranslate2.specs.TransformerSpec"><code class="docutils literal notranslate"><span class="pre">TransformerSpec</span></code></a><ul>
-<li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.TransformerSpec.html#ctranslate2.specs.TransformerSpec.__init__"><code class="docutils literal notranslate"><span class="pre">TransformerSpec.__init__()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.TransformerSpec.html#ctranslate2.specs.TransformerSpec.from_config"><code class="docutils literal notranslate"><span class="pre">TransformerSpec.from_config()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.TransformerSpec.html#ctranslate2.specs.TransformerSpec.__init__"><code class="docutils literal notranslate"><span class="pre">TransformerSpec.__init__()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.TransformerSpec.html#ctranslate2.specs.TransformerSpec.get_default_config"><code class="docutils literal notranslate"><span class="pre">TransformerSpec.get_default_config()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.TransformerSpec.html#ctranslate2.specs.TransformerSpec.get_source_vocabulary_size"><code class="docutils literal notranslate"><span class="pre">TransformerSpec.get_source_vocabulary_size()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="ctranslate2.specs.TransformerSpec.html#ctranslate2.specs.TransformerSpec.get_target_vocabulary_size"><code class="docutils literal notranslate"><span class="pre">TransformerSpec.get_target_vocabulary_size()</span></code></a></li>

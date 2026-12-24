@@ -1,24 +1,23 @@
+
+
 <!DOCTYPE html>
-<html class="writer-html5" lang="en" >
+<html class="writer-html5" lang="en" data-content_root="./">
 <head>
-  <meta charset="utf-8" /><meta name="generator" content="Docutils 0.17.1: http://docutils.sourceforge.net/" />
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Hardware support &mdash; CTranslate2 4.9.4 documentation</title>
-      <link rel="stylesheet" href="_static/pygments.css" type="text/css" />
-      <link rel="stylesheet" href="_static/css/theme.css" type="text/css" />
-      <link rel="stylesheet" href="_static/custom.css" type="text/css" />
-    <link rel="shortcut icon" href="_static/favicon.png"/>
-  <!--[if lt IE 9]>
-    <script src="_static/js/html5shiv.min.js"></script>
-  <![endif]-->
+  <title>Hardware support &mdash; CTranslate2 4.9.5 documentation</title>
+      <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="_static/css/theme.css?v=9edc463e" />
+      <link rel="stylesheet" type="text/css" href="_static/custom.css?v=4786ee45" />
+
   
-        <script data-url_root="./" id="documentation_options" src="_static/documentation_options.js"></script>
-        <script src="_static/jquery.js"></script>
-        <script src="_static/underscore.js"></script>
-        <script src="_static/_sphinx_javascript_frameworks_compat.js"></script>
-        <script src="_static/doctools.js"></script>
-        <script src="_static/sphinx_highlight.js"></script>
+    <link rel="shortcut icon" href="_static/favicon.png"/>
+      <script src="_static/jquery.js?v=5d32c60e"></script>
+      <script src="_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="_static/documentation_options.js?v=22907349"></script>
+      <script src="_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="_static/js/theme.js"></script>
     <link rel="index" title="Index" href="genindex.html" />
     <link rel="search" title="Search" href="search.html" />
@@ -31,14 +30,15 @@
     <nav data-toggle="wy-nav-shift" class="wy-nav-side">
       <div class="wy-side-scroll">
         <div class="wy-side-nav-search" >
-            <a href="index.html" class="icon icon-home"> CTranslate2
+
+          
+          
+          <a href="index.html" class="icon icon-home">
+            CTranslate2
           </a>
-              <div class="version">
-                4.9
-              </div>
 <div role="search">
   <form id="rtd-search-form" class="wy-form" action="search.html" method="get">
-    <input type="text" name="q" placeholder="Search docs" />
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
     <input type="hidden" name="check_keywords" value="yes" />
     <input type="hidden" name="area" value="default" />
   </form>
@@ -73,9 +73,11 @@
 <li class="toctree-l1"><a class="reference internal" href="guides/drama3.html">Drama 3</a></li>
 <li class="toctree-l1"><a class="reference internal" href="guides/fairseq.html">Fairseq</a></li>
 <li class="toctree-l1"><a class="reference internal" href="guides/marian.html">Marian</a></li>
+<li class="toctree-l1"><a class="reference internal" href="guides/omnivoice.html">OmniVoice</a></li>
 <li class="toctree-l1"><a class="reference internal" href="guides/opennmt_py.html">OpenNMT-py</a></li>
 <li class="toctree-l1"><a class="reference internal" href="guides/opennmt_tf.html">OpenNMT-tf</a></li>
 <li class="toctree-l1"><a class="reference internal" href="guides/opus_mt.html">OPUS-MT</a></li>
+<li class="toctree-l1"><a class="reference internal" href="guides/silero_vad.html">Silero VAD</a></li>
 <li class="toctree-l1"><a class="reference internal" href="guides/transformers.html">Transformers</a></li>
 </ul>
 <p class="caption" role="heading"><span class="caption-text">API</span></p>
@@ -111,8 +113,8 @@
         <div class="rst-content">
           <div role="navigation" aria-label="Page navigation">
   <ul class="wy-breadcrumbs">
-      <li><a href="index.html" class="icon icon-home"></a> &raquo;</li>
-      <li>Hardware support</li>
+      <li><a href="index.html" class="icon icon-home" aria-label="Home"></a></li>
+      <li class="breadcrumb-item active">Hardware support</li>
       <li class="wy-breadcrumbs-aside">
       </li>
   </ul>
@@ -122,13 +124,13 @@
            <div itemprop="articleBody">
              
   <section id="hardware-support">
-<h1>Hardware support<a class="headerlink" href="#hardware-support" title="Permalink to this heading"></a></h1>
+<h1>Hardware support<a class="headerlink" href="#hardware-support" title="Link to this heading"></a></h1>
 <div class="admonition attention">
 <p class="admonition-title">Attention</p>
 <p>The information below is only valid for the prebuilt binaries. If you compiled the project from the sources, the supported hardware will depend on the selected backend and compilation flags.</p>
 </div>
 <section id="cpu">
-<h2>CPU<a class="headerlink" href="#cpu" title="Permalink to this heading"></a></h2>
+<h2>CPU<a class="headerlink" href="#cpu" title="Link to this heading"></a></h2>
 <ul class="simple">
 <li><p>x86-64 processors supporting at least SSE 4.1</p></li>
 <li><p>AArch64/ARM64 processors</p></li>
@@ -136,18 +138,18 @@
 <p>On x86-64, prebuilt binaries are configured to automatically select the best backend and instruction set architecture for the platform (AVX, AVX2, or AVX512). In particular, they are compiled with both <a class="reference external" href="https://software.intel.com/en-us/mkl">Intel MKL</a> and <a class="reference external" href="https://github.com/oneapi-src/oneDNN">oneDNN</a> so that Intel MKL is only used on Intel processors where it performs best, whereas oneDNN is used on other x86-64 processors such as AMD.</p>
 <div class="admonition tip">
 <p class="admonition-title">Tip</p>
-<p>See the <a class="reference internal" href="environment_variables.html"><span class="doc std std-doc">environment variables</span></a> <code class="docutils literal notranslate"><span class="pre">CT2_USE_MKL</span></code> and <code class="docutils literal notranslate"><span class="pre">CT2_FORCE_CPU_ISA</span></code> to control this behavior.</p>
+<p>See the <a class="reference internal" href="environment_variables.html"><span class="std std-doc">environment variables</span></a> <code class="docutils literal notranslate"><span class="pre">CT2_USE_MKL</span></code> and <code class="docutils literal notranslate"><span class="pre">CT2_FORCE_CPU_ISA</span></code> to control this behavior.</p>
 </div>
 </section>
 <section id="gpu">
-<h2>GPU<a class="headerlink" href="#gpu" title="Permalink to this heading"></a></h2>
+<h2>GPU<a class="headerlink" href="#gpu" title="Link to this heading"></a></h2>
 <p>On CUDA, ROCm, and MPS, T5Gemma2 with <code class="docutils literal notranslate"><span class="pre">float16</span></code> weights uses <code class="docutils literal notranslate"><span class="pre">float32</span></code> for activations,
 normalization, residuals, and the KV cache to prevent overflow. The reported
 compute type is <code class="docutils literal notranslate"><span class="pre">float32</span></code>. Matrix weights stay in <code class="docutils literal notranslate"><span class="pre">float16</span></code>, while activations
 and KV cache entries use four bytes each. This mode is incompatible with
 FlashAttention.</p>
 <section id="nvidia">
-<h3>NVIDIA<a class="headerlink" href="#nvidia" title="Permalink to this heading"></a></h3>
+<h3>NVIDIA<a class="headerlink" href="#nvidia" title="Link to this heading"></a></h3>
 <ul class="simple">
 <li><p>NVIDIA GPUs with a Compute Capability greater or equal to 3.5</p></li>
 </ul>
@@ -158,7 +160,7 @@ FlashAttention.</p>
 </div>
 </section>
 <section id="amd-rocm">
-<h3>AMD (ROCm)<a class="headerlink" href="#amd-rocm" title="Permalink to this heading"></a></h3>
+<h3>AMD (ROCm)<a class="headerlink" href="#amd-rocm" title="Link to this heading"></a></h3>
 <ul class="simple">
 <li><p>AMD RDNA 2 and RDNA 3 GPUs (RX 6000 and RX 7000 series)</p></li>
 </ul>
@@ -169,7 +171,7 @@ FlashAttention.</p>
 </div>
 </section>
 <section id="apple-metal-performance-shaders">
-<h3>Apple Metal Performance Shaders<a class="headerlink" href="#apple-metal-performance-shaders" title="Permalink to this heading"></a></h3>
+<h3>Apple Metal Performance Shaders<a class="headerlink" href="#apple-metal-performance-shaders" title="Link to this heading"></a></h3>
 <p>The experimental MPS backend supports Apple Silicon Macs running macOS 11 or
 newer. It is included in the prebuilt Apple Silicon Python wheels and can also
 be built from source with <code class="docutils literal notranslate"><span class="pre">-DWITH_MPS=ON</span></code>. Select <code class="docutils literal notranslate"><span class="pre">device=&quot;mps&quot;</span></code> explicitly in
@@ -179,8 +181,8 @@ computation. FP16 is the recommended compute type and is selected by
 <code class="docutils literal notranslate"><span class="pre">compute_type=&quot;auto&quot;</span></code>. Requests for <code class="docutils literal notranslate"><span class="pre">int8</span></code> and <code class="docutils literal notranslate"><span class="pre">int8_float16</span></code> also resolve to
 FP16 because native INT8 is slower on current Apple GPUs and can change
 decoding decisions. Explicit <code class="docutils literal notranslate"><span class="pre">int8_float32</span></code> and <code class="docutils literal notranslate"><span class="pre">int8_bfloat16</span></code> requests retain
-the experimental native INT8 path. See <a class="reference internal" href="quantization.html"><span class="doc std std-doc">Quantization</span></a> for the
-exact type conversions and <a class="reference internal" href="installation.html"><span class="doc std std-doc">Installation</span></a> for a build example.</p>
+the experimental native INT8 path. See <a class="reference internal" href="quantization.html"><span class="std std-doc">Quantization</span></a> for the
+exact type conversions and <a class="reference internal" href="installation.html"><span class="std std-doc">Installation</span></a> for a build example.</p>
 <p>The MPS backend cannot be enabled together with CUDA or HIP in the same build.
 FlashAttention, AWQ INT4, INT16 GEMM, distributed collectives, and
 packed/shifted-u8 INT8 GEMM are not currently implemented on MPS.</p>

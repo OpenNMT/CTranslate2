@@ -1,24 +1,23 @@
+
+
 <!DOCTYPE html>
-<html class="writer-html5" lang="en" >
+<html class="writer-html5" lang="en" data-content_root="./">
 <head>
-  <meta charset="utf-8" /><meta name="generator" content="Docutils 0.17.1: http://docutils.sourceforge.net/" />
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Installation &mdash; CTranslate2 4.9.4 documentation</title>
-      <link rel="stylesheet" href="_static/pygments.css" type="text/css" />
-      <link rel="stylesheet" href="_static/css/theme.css" type="text/css" />
-      <link rel="stylesheet" href="_static/custom.css" type="text/css" />
-    <link rel="shortcut icon" href="_static/favicon.png"/>
-  <!--[if lt IE 9]>
-    <script src="_static/js/html5shiv.min.js"></script>
-  <![endif]-->
+  <title>Installation &mdash; CTranslate2 4.9.5 documentation</title>
+      <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="_static/css/theme.css?v=9edc463e" />
+      <link rel="stylesheet" type="text/css" href="_static/custom.css?v=4786ee45" />
+
   
-        <script data-url_root="./" id="documentation_options" src="_static/documentation_options.js"></script>
-        <script src="_static/jquery.js"></script>
-        <script src="_static/underscore.js"></script>
-        <script src="_static/_sphinx_javascript_frameworks_compat.js"></script>
-        <script src="_static/doctools.js"></script>
-        <script src="_static/sphinx_highlight.js"></script>
+    <link rel="shortcut icon" href="_static/favicon.png"/>
+      <script src="_static/jquery.js?v=5d32c60e"></script>
+      <script src="_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="_static/documentation_options.js?v=22907349"></script>
+      <script src="_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="_static/js/theme.js"></script>
     <link rel="index" title="Index" href="genindex.html" />
     <link rel="search" title="Search" href="search.html" />
@@ -31,14 +30,15 @@
     <nav data-toggle="wy-nav-shift" class="wy-nav-side">
       <div class="wy-side-scroll">
         <div class="wy-side-nav-search" >
-            <a href="index.html" class="icon icon-home"> CTranslate2
+
+          
+          
+          <a href="index.html" class="icon icon-home">
+            CTranslate2
           </a>
-              <div class="version">
-                4.9
-              </div>
 <div role="search">
   <form id="rtd-search-form" class="wy-form" action="search.html" method="get">
-    <input type="text" name="q" placeholder="Search docs" />
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
     <input type="hidden" name="check_keywords" value="yes" />
     <input type="hidden" name="area" value="default" />
   </form>
@@ -85,9 +85,11 @@
 <li class="toctree-l1"><a class="reference internal" href="guides/drama3.html">Drama 3</a></li>
 <li class="toctree-l1"><a class="reference internal" href="guides/fairseq.html">Fairseq</a></li>
 <li class="toctree-l1"><a class="reference internal" href="guides/marian.html">Marian</a></li>
+<li class="toctree-l1"><a class="reference internal" href="guides/omnivoice.html">OmniVoice</a></li>
 <li class="toctree-l1"><a class="reference internal" href="guides/opennmt_py.html">OpenNMT-py</a></li>
 <li class="toctree-l1"><a class="reference internal" href="guides/opennmt_tf.html">OpenNMT-tf</a></li>
 <li class="toctree-l1"><a class="reference internal" href="guides/opus_mt.html">OPUS-MT</a></li>
+<li class="toctree-l1"><a class="reference internal" href="guides/silero_vad.html">Silero VAD</a></li>
 <li class="toctree-l1"><a class="reference internal" href="guides/transformers.html">Transformers</a></li>
 </ul>
 <p class="caption" role="heading"><span class="caption-text">API</span></p>
@@ -114,8 +116,8 @@
         <div class="rst-content">
           <div role="navigation" aria-label="Page navigation">
   <ul class="wy-breadcrumbs">
-      <li><a href="index.html" class="icon icon-home"></a> &raquo;</li>
-      <li>Installation</li>
+      <li><a href="index.html" class="icon icon-home" aria-label="Home"></a></li>
+      <li class="breadcrumb-item active">Installation</li>
       <li class="wy-breadcrumbs-aside">
       </li>
   </ul>
@@ -125,9 +127,9 @@
            <div itemprop="articleBody">
              
   <section id="installation">
-<h1>Installation<a class="headerlink" href="#installation" title="Permalink to this heading"></a></h1>
+<h1>Installation<a class="headerlink" href="#installation" title="Link to this heading"></a></h1>
 <section id="install-with-pip">
-<h2>Install with pip<a class="headerlink" href="#install-with-pip" title="Permalink to this heading"></a></h2>
+<h2>Install with pip<a class="headerlink" href="#install-with-pip" title="Link to this heading"></a></h2>
 <p>Binary Python wheels are published on <a class="reference external" href="https://pypi.org/project/ctranslate2/">PyPI</a> and can be directly installed with pip:</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>pip<span class="w"> </span>install<span class="w"> </span>ctranslate2
 </pre></div>
@@ -150,7 +152,7 @@
 </div>
 </section>
 <section id="install-with-docker">
-<h2>Install with Docker<a class="headerlink" href="#install-with-docker" title="Permalink to this heading"></a></h2>
+<h2>Install with Docker<a class="headerlink" href="#install-with-docker" title="Link to this heading"></a></h2>
 <p>Docker images can be downloaded from the <a class="reference external" href="https://github.com/OpenNMT/CTranslate2/pkgs/container/ctranslate2">GitHub Container registry</a>:</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>docker<span class="w"> </span>pull<span class="w"> </span>ghcr.io/opennmt/ctranslate2:latest-ubuntu22.04-cuda12.8
 </pre></div>
@@ -172,16 +174,16 @@
 </div>
 </section>
 <section id="install-from-sources">
-<h2>Install from sources<a class="headerlink" href="#install-from-sources" title="Permalink to this heading"></a></h2>
+<h2>Install from sources<a class="headerlink" href="#install-from-sources" title="Link to this heading"></a></h2>
 <section id="download-the-source-code">
-<h3>Download the source code<a class="headerlink" href="#download-the-source-code" title="Permalink to this heading"></a></h3>
+<h3>Download the source code<a class="headerlink" href="#download-the-source-code" title="Link to this heading"></a></h3>
 <p>Clone the CTranslate2 Git repository and its submodules.</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>git<span class="w"> </span>clone<span class="w"> </span>--recursive<span class="w"> </span>https://github.com/OpenNMT/CTranslate2.git
 </pre></div>
 </div>
 </section>
 <section id="compile-the-c-library">
-<h3>Compile the C++ library<a class="headerlink" href="#compile-the-c-library" title="Permalink to this heading"></a></h3>
+<h3>Compile the C++ library<a class="headerlink" href="#compile-the-c-library" title="Link to this heading"></a></h3>
 <p>Compiling the library requires a compiler supporting C++17 and CMake 3.24 or greater.</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>mkdir<span class="w"> </span>build<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="nb">cd</span><span class="w"> </span>build
 cmake<span class="w"> </span>..
@@ -193,7 +195,7 @@ sudo<span class="w"> </span>ldconfig
 <p>By default, the library is compiled with the <a class="reference external" href="https://www.intel.com/content/www/us/en/developer/tools/oneapi/onemkl.html">Intel MKL</a> backend which should be installed separately. See the <a class="reference internal" href="#build-options"><span class="std std-ref">Build options</span></a> to select or add another backend.</p>
 </section>
 <section id="compile-the-python-wrapper">
-<h3>Compile the Python wrapper<a class="headerlink" href="#compile-the-python-wrapper" title="Permalink to this heading"></a></h3>
+<h3>Compile the Python wrapper<a class="headerlink" href="#compile-the-python-wrapper" title="Link to this heading"></a></h3>
 <p>Once the C++ library is installed, you can compile the Python wrapper which uses <a class="reference external" href="https://github.com/pybind/pybind11">pybind11</a>. This step requires the Python development libraries to be installed on the system.</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="nb">cd</span><span class="w"> </span>python
 pip<span class="w"> </span>install<span class="w"> </span>-r<span class="w"> </span>install_requirements.txt
@@ -212,7 +214,7 @@ On macOS, this also embeds that library directory in the Python extension runtim
 </div>
 </section>
 <section id="nvidia-jetson-aarch64-cuda">
-<h3>NVIDIA Jetson (aarch64 + CUDA)<a class="headerlink" href="#nvidia-jetson-aarch64-cuda" title="Permalink to this heading"></a></h3>
+<h3>NVIDIA Jetson (aarch64 + CUDA)<a class="headerlink" href="#nvidia-jetson-aarch64-cuda" title="Link to this heading"></a></h3>
 <p>The prebuilt aarch64 wheels on PyPI are CPU-only. On NVIDIA Jetson devices (Orin Nano, Orin NX, AGX Orin) running JetPack 6.x, build from source with CUDA enabled:</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>sudo<span class="w"> </span>apt-get<span class="w"> </span>install<span class="w"> </span>-y<span class="w"> </span>build-essential<span class="w"> </span>cmake<span class="w"> </span>git<span class="w"> </span>python3-pip<span class="w"> </span>python3-venv
 </pre></div>
@@ -251,9 +253,9 @@ pip<span class="w"> </span>install<span class="w"> </span>dist/ctranslate2*.whl
 </div>
 </section>
 <section id="build-options">
-<h3>Build options<a class="headerlink" href="#build-options" title="Permalink to this heading"></a></h3>
+<h3>Build options<a class="headerlink" href="#build-options" title="Link to this heading"></a></h3>
 <p>The following options can be set with <code class="docutils literal notranslate"><span class="pre">-DOPTION=VALUE</span></code> during the CMake configuration:</p>
-<table class="colwidths-auto docutils align-default">
+<table class="docutils align-default">
 <thead>
 <tr class="row-odd"><th class="head"><p>CMake option</p></th>
 <th class="head"><p>Values (default in bold)</p></th>
@@ -279,7 +281,7 @@ pip<span class="w"> </span>install<span class="w"> </span>dist/ctranslate2*.whl
 </tr>
 <tr class="row-even"><td><p>CMAKE_CUDA_ARCHITECTURES</p></td>
 <td><p><em>compiler default, or CUDAARCHS environment variable</em></p></td>
-<td><p>CUDA architectures to compile for; use <code class="docutils literal notranslate"><span class="pre">native</span></code> to target local GPUs. Release architectures are defined in the <a class="reference download internal" download="" href="_downloads/d880ec8c8d1007718a797910fde32068/prepare_build_environment_linux.sh"><span class="xref download myst">Linux wheel build script</span></a> (see also <a class="reference external" href="https://cmake.org/cmake/help/latest/prop_tgt/CUDA_ARCHITECTURES.html">CMake documentation</a>)</p></td>
+<td><p>CUDA architectures to compile for; use <code class="docutils literal notranslate"><span class="pre">native</span></code> to target local GPUs. Release architectures are defined in the <a class="reference external" href="https://github.com/OpenNMT/CTranslate2/blob/master/python/tools/prepare_build_environment_linux.sh">Linux wheel build script</a> (see also <a class="reference external" href="https://cmake.org/cmake/help/latest/prop_tgt/CUDA_ARCHITECTURES.html">CMake documentation</a>)</p></td>
 </tr>
 <tr class="row-odd"><td><p>CUDA_DYNAMIC_LOADING</p></td>
 <td><p><strong>OFF</strong>, ON</p></td>
@@ -370,7 +372,7 @@ cmake<span class="w"> </span>--install<span class="w"> </span>build-mps<span cla
 </pre></div>
 </div>
 <p><code class="docutils literal notranslate"><span class="pre">WITH_MPS</span></code> cannot be combined with <code class="docutils literal notranslate"><span class="pre">WITH_CUDA</span></code> or <code class="docutils literal notranslate"><span class="pre">WITH_HIP</span></code> in the same
-build. See <a class="reference internal" href="hardware_support.html"><span class="doc std std-doc">Hardware support</span></a> for current backend
+build. See <a class="reference internal" href="hardware_support.html"><span class="std std-doc">Hardware support</span></a> for current backend
 limitations.</p>
 </section>
 </section>
