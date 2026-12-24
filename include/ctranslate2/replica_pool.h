@@ -3,6 +3,7 @@
 #include <chrono>
 #include <functional>
 #include <future>
+#include <stdexcept>
 
 #include "batch_reader.h"
 #include "models/model.h"
@@ -247,6 +248,9 @@ namespace ctranslate2 {
 
     void initialize_pool(const models::ModelLoader& model_loader,
                          const ReplicaPoolConfig& config) {
+      if (model_loader.num_replicas_per_device == 0)
+        throw std::invalid_argument("num_replicas_per_device must be greater than 0");
+
       // The same number of computation threads should be used for loading and running model.
       set_num_threads(config.num_threads_per_replica);
       std::vector<std::shared_ptr<const models::Model>> models;
@@ -262,6 +266,9 @@ namespace ctranslate2 {
     void initialize_pool(const std::vector<std::shared_ptr<const models::Model>>& models,
                          const ReplicaPoolConfig& config,
                          std::function<std::unique_ptr<Replica>(const models::Model&)> factory = {}) {
+      if (models.empty())
+        throw std::invalid_argument("ReplicaPool requires at least one model replica");
+
       CallingThreadContextGuard context_guard;
       std::vector<std::unique_ptr<Worker>> workers;
       workers.reserve(models.size());
