@@ -14,6 +14,7 @@
 
 #include "dispatch.h"
 #include "cpu/parallel.h"
+#include "env.h"
 
 #ifdef CT2_WITH_CUDA
 #  include "cuda/utils.h"
@@ -415,6 +416,19 @@ namespace ctranslate2 {
       x.reshape({x.dim(0), x.dim(1) * x.dim(2), x.dim(3), x.dim(4)});
     }
 
+    static bool prefer_tiled_attention(const models::Model& model, DataType dtype, dim_t head_dim) {
+#if defined(CT2_WITH_CUDA) && defined(CT2_WITH_FLASH_ATTN)
+      if (model.device() == Device::CUDA
+          && model.config.is_object() && model.config.value("model_type", "") == "omnivoice"
+          && (dtype == DataType::FLOAT16 || dtype == DataType::BFLOAT16)
+          && head_dim == 128 && cuda::get_device_properties(model.device_index()).major >= 8)
+        return read_bool_from_env("CT2_OMNIVOICE_FUSED_ATTENTION", true);
+#endif
+      return model.device() == Device::MPS
+        && dtype == DataType::FLOAT16
+        && model.config.is_object() && model.config.value("model_type", "") == "omnivoice";
+    }
+
     MultiHeadAttention::MultiHeadAttention(const models::Model& model,
                                            const std::string& scope,
                                            dim_t num_heads,
@@ -430,7 +444,10 @@ namespace ctranslate2 {
       , _absolute_window(model.get_flag_with_default(scope + "/absolute_window", false))
       , _attn_logit_softcapping(model.get_attribute_with_default<float>(
                                  scope + "/attn_logit_softcapping", 0.f))
+      , _prefer_tiled_attention(prefer_tiled_attention(model, _linear[0].output_type(), _d_head))
+      , _output_gate(model.get_flag_with_default(scope + "/output_gate", false))
       , _merge_time_and_head_dims(_multi_query
+                                  && !_prefer_tiled_attention
                                   && !_absolute_window
                                   && !_relative_attention_bias
                                   && !_relative_position_keys
@@ -453,6 +470,8 @@ namespace ctranslate2 {
       if (!std::isfinite(_attn_logit_softcapping) || _attn_logit_softcapping < 0
           || (_absolute_window && _sliding_window < 0))
         throw std::invalid_argument("Invalid attention softcap or sliding window");
+      if (_output_gate && (!_self_attention || _num_heads_kv >= _num_heads))
+        throw std::invalid_argument("Attention output gate requires grouped-query self-attention");
       if (_relative_position_keys)
         _maximum_relative_position = (_relative_position_keys->dim(0) - 1) / 2;
       else if (_relative_asymmetric_position_keys) {
@@ -606,6 +625,7 @@ namespace ctranslate2 {
       StorageView queries_proj(dtype, device);
       StorageView keys_proj(dtype, device);
       StorageView values_proj(dtype, device);
+      StorageView gate(dtype, device);
 
       const StorageView* q = &queries;
       if (_layer_norm && _pre_norm) {
@@ -643,8 +663,14 @@ namespace ctranslate2 {
           if (queries_padder)
             queries_padder->add_padding(fused_proj);
 
-          const ops::Split split_op(2, {_num_heads * _d_head, _num_heads_kv * _d_head, _num_heads_kv * _d_head});
-          split_op(fused_proj, queries_proj, keys_proj, values_proj);
+          if (_output_gate) {
+            std::vector<StorageView*> outputs{&queries_proj, &keys_proj, &values_proj, &gate};
+            ops::Split(2, {_num_heads * _d_head, _num_heads_kv * _d_head,
+                           _num_heads_kv * _d_head, _num_heads * _d_head})(fused_proj, outputs);
+          } else {
+            const ops::Split split_op(2, {_num_heads * _d_head, _num_heads_kv * _d_head, _num_heads_kv * _d_head});
+            split_op(fused_proj, queries_proj, keys_proj, values_proj);
+          }
 
           if (_merge_time_and_head_dims) {
             queries_proj.reshape({queries_proj.dim(0), -1, _d_head});
@@ -747,7 +773,7 @@ namespace ctranslate2 {
                             interleaved_beam_layout,
                             _absolute_window ? _sliding_window : 0,
                             offset, _attn_logit_softcapping,
-                            _bidirectional_window);
+                            _bidirectional_window, _prefer_tiled_attention);
 
       if (!_absolute_window && prefilling && cached_keys && cached_keys->shape()[2] > _sliding_window) {
         // set only last sliding_window tokens to cached_keys and cached_values after computing attention
@@ -767,6 +793,12 @@ namespace ctranslate2 {
         context.reshape(queries.shape());
       } else {
         combine_heads(context, _num_heads, queries_padder, beam_size);
+      }
+      if (_output_gate) {
+        if (queries_padder)
+          queries_padder->remove_padding(gate);
+        ops::Sigmoid()(gate, gate);
+        ops::Mul()(context, gate, context);
       }
       const bool fuse_post_norm = _layer_norm && !_pre_norm && !_tensor_parallel;
       if (fuse_post_norm)

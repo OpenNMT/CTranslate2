@@ -25,8 +25,7 @@ CTranslate2 supports selected models from Hugging Face's [Transformers](https://
 * Pegasus
 * Phi-3
 * Phi-4
-* Qwen 2.5
-* Qwen 3
+* Qwen 2.5, 3, 3.5/3.8 (dense, text only)
 * T5
 * T5Gemma
 * T5Gemma2
@@ -571,7 +570,7 @@ print(tokenizer.decode(results[0].sequences_ids[0]))
 
 ## Qwen 3
 
-[Qwen 3](https://github.com/QwenLM/Qwen3) are a collection of large language models developed by the Alibaba Group. A key feature is allows switching between "thinking mode" for complex reasoning and a "non-thinking mode" for efficient general chat.
+[Qwen 3](https://github.com/QwenLM/Qwen3) is a collection of large language models developed by the Alibaba Group. A key feature is that it allows switching between "thinking mode" for complex reasoning and a "non-thinking mode" for efficient general chat.
 
 To convert a model:
 
@@ -649,7 +648,7 @@ print(output_text)
 T5Gemma conversion (RMSNorm, output logits, attention softcapping) was fixed in 4.9.x. Use files converted with CTranslate2 4.9.4 or higher. The RMSNorm fix computes the unit offset in FP32 before export; explicit FP16 or BF16 export can round the corrected weights again. Models converted with an earlier version should be reconverted.
 ```
 
-[T5Gemma](https://deepmind.google/models/gemma/t5gemma/) is collection of Google encoder-decoder models that provide a strong quality-inference efficiency tradeoff.
+[T5Gemma](https://deepmind.google/models/gemma/t5gemma/) is a collection of Google encoder-decoder models that provide a strong quality-inference efficiency tradeoff.
 
 To convert a model:
 

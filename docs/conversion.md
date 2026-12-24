@@ -12,6 +12,8 @@ The Python module includes a [conversion API](python/ctranslate2.converters.rst)
 * [OpenNMT-py](guides/opennmt_py.md)
 * [OpenNMT-tf](guides/opennmt_tf.md)
 * [OPUS-MT](guides/opus_mt.md)
+* [OmniVoice](guides/omnivoice.md)
+* [Silero VAD](guides/silero_vad.md)
 * [Transformers](guides/transformers.md)
 
 ## Model structure

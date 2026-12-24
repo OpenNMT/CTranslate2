@@ -68,6 +68,28 @@ namespace ctranslate2 {
       });
     }
 
+    template <Device D>
+    void GatedDeltaGates::compute(StorageView& a, StorageView& b, const StorageView& neg_exp_a_log,
+                                  const StorageView& dt_bias) const {
+      const dim_t heads = dt_bias.size();
+      auto* pa = a.data<float>();
+      auto* pb = b.data<float>();
+      const auto* na = neg_exp_a_log.data<float>();
+      const auto* dt = dt_bias.data<float>();
+      cpu::parallel_for(0, a.size(), 4096, [&](dim_t begin, dim_t end) {
+        for (dim_t i = begin; i < end; ++i) {
+          const dim_t h = i % heads;
+          const float x = pa[i] + dt[h];
+          // Stable softplus: for x > 20, log1p(exp(x)) == x in float32.
+          pa[i] = na[h] * (x > 20.f ? x : std::log1p(std::exp(x)));
+          pb[i] = 1.f / (1.f + std::exp(-pb[i]));
+        }
+      });
+    }
+
+    template void GatedDeltaGates::compute<Device::CPU>(
+        StorageView&, StorageView&, const StorageView&, const StorageView&) const;
+
     template void GatedDeltaNet::compute<Device::CPU, float>(
         const StorageView&, const StorageView&, const StorageView&, const StorageView&,
         const StorageView&, StorageView&, StorageView&) const;
