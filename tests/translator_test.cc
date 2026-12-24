@@ -1013,3 +1013,11 @@ TEST(TranslatorTest, ScoringMaxInputLength) {
   EXPECT_EQ(result.tokens, (std::vector<std::string>{"a", "t", "z", "</s>"}));
   EXPECT_EQ(result.tokens_score.size(), options.max_input_length);
 }
+
+TEST(TranslatorTest, InvalidZeroReplicas) {
+  models::ModelLoader model_loader(get_data_dir() + "/models/v2/aren-transliteration");
+  model_loader.num_replicas_per_device = 0;
+  EXPECT_THROW(Translator{model_loader}, std::invalid_argument);
+  EXPECT_THROW(Translator{std::vector<std::shared_ptr<const models::Model>>{}}, std::invalid_argument);
+}
+
