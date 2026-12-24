@@ -14,18 +14,24 @@ across execution replicas.
 
 ## Model conversion
 
-Convert the official Drama 3 checkpoint with the Transformers converter:
+Unlike other Transformers models, the converter needs a local directory, not a
+model ID. Download the official checkpoint first:
+
+```bash
+hf download fishaudio/drama-3 --local-dir /path/to/drama-3-official
+```
+
+Then convert it with the Transformers converter:
 
 ```bash
 ct2-transformers-converter \
   --model /path/to/drama-3-official \
   --output_dir /path/to/drama-3-ct2 \
-  --quantization float32 --dry-run
+  --quantization float32
 ```
 
-Remove `--dry-run` to convert. A dry run audits mappings and shapes without
-loading weights or creating the output directory; `--report plan.json` saves
-the audit. No files are downloaded. Use `--force` to replace an existing directory.
+No files are downloaded. Use `--force` to replace an existing directory. To check
+mappings and shapes without converting, add `--dry-run`.
 
 The Python API uses the standard CTranslate2 `Converter` interface:
 
@@ -41,8 +47,7 @@ with FLOAT32 activations; codec weights remain FLOAT32. See the
 [quantization guide](../quantization.md) for other options. Vocabulary mapping
 is unsupported.
 
-Conversion holds model and codec weights in RAM before saving. A dry run does
-not verify speech quality.
+Conversion holds model and codec weights in RAM before saving.
 
 ## Text-to-speech
 
