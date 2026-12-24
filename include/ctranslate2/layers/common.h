@@ -52,6 +52,18 @@ namespace ctranslate2 {
 
     class LayerNorm;
 
+    // Throws if one of the ids is outside [0, vocabulary_size).
+    template <typename T>
+    void check_token_ids(const T* ids, const dim_t size, const dim_t vocabulary_size) {
+      for (dim_t i = 0; i < size; ++i) {
+        // The unsigned comparison also rejects negative ids.
+        if (static_cast<uint64_t>(ids[i]) >= static_cast<uint64_t>(vocabulary_size))
+          throw std::invalid_argument("Token id " + std::to_string(ids[i])
+                                      + " is outside the vocabulary (size "
+                                      + std::to_string(vocabulary_size) + ")");
+      }
+    }
+
     class Embeddings : public Layer
     {
     public:
@@ -59,6 +71,10 @@ namespace ctranslate2 {
       DataType output_type() const override;
       dim_t output_size() const override;
       void operator()(const StorageView& ids, StorageView& output) const;
+      // Number of rows in the embedding table.
+      dim_t vocabulary_size() const;
+      // The lookup does not check bounds: call this on ids that come from the user.
+      void check_ids(const StorageView& ids) const;
     private:
       const ops::Gather _gather_op;
       const StorageView& _embeddings;
@@ -81,6 +97,7 @@ namespace ctranslate2 {
       size_t num_inputs() const {
         return _layers.size();
       }
+      void check_ids(const std::vector<StorageView>& ids) const;
       DataType output_type() const override;
       dim_t output_size() const override;
       void operator()(const std::vector<StorageView>& ids, StorageView& output) const;
@@ -177,6 +194,7 @@ namespace ctranslate2 {
       const StorageView* _beta;
       const StorageView& _gamma;
       const bool _use_residual;
+      const bool _round_before_scale;
       float _epsilon;
     };
 

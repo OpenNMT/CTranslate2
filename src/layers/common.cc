@@ -1,6 +1,7 @@
 #include "ctranslate2/layers/common.h"
 
 #include <cmath>
+#include <limits>
 
 #include "ctranslate2/ops/activation.h"
 #include "cpu/backend.h"
@@ -36,8 +37,13 @@ namespace ctranslate2 {
       StorageView input({batch_size, max_length}, int32_t(0));
       for (dim_t i = 0; i < batch_size; ++i) {
         const dim_t length = ids[i].size();
-        for (dim_t t = 0; t < length; ++t)
-          input.at<int32_t>({i, t}) = ids[i][t];
+        for (dim_t t = 0; t < length; ++t) {
+          const size_t id = ids[i][t];
+          if (id > std::numeric_limits<int32_t>::max())
+            throw std::invalid_argument("Token id " + std::to_string(id)
+                                        + " does not fit in int32");
+          input.at<int32_t>({i, t}) = static_cast<int32_t>(id);
+        }
       }
 
       if (lengths)
@@ -61,6 +67,15 @@ namespace ctranslate2 {
 
     dim_t Embeddings::output_size() const {
       return _embeddings.dim(1);
+    }
+
+    dim_t Embeddings::vocabulary_size() const {
+      return _embeddings.dim(0);
+    }
+
+    void Embeddings::check_ids(const StorageView& ids) const {
+      const StorageView cpu_ids = ids.device() == Device::CPU ? ids : ids.to(Device::CPU);
+      check_token_ids(cpu_ids.data<int32_t>(), cpu_ids.size(), vocabulary_size());
     }
 
     void Embeddings::operator()(const StorageView& ids,
@@ -117,6 +132,11 @@ namespace ctranslate2 {
       };
 
       return size;
+    }
+
+    void ParallelEmbeddings::check_ids(const std::vector<StorageView>& ids) const {
+      for (size_t i = 0; i < std::min(ids.size(), _layers.size()); ++i)
+        _layers[i]->check_ids(ids[i]);
     }
 
     void ParallelEmbeddings::operator()(const std::vector<StorageView>& ids,
@@ -476,7 +496,9 @@ namespace ctranslate2 {
     LayerNorm::LayerNorm(const models::Model& model, const std::string& scope)
       : _beta(model.get_variable_if_exists(scope + "/beta"))
       , _gamma(model.get_variable(scope + "/gamma"))
-      , _use_residual(model.get_flag_with_default((scope + "/layer_norm_use_residual"), false)) {
+      , _use_residual(model.get_flag_with_default((scope + "/layer_norm_use_residual"), false))
+      , _round_before_scale(model.config.contains("rms_norm_round_before_scale")
+                            && model.config.at("rms_norm_round_before_scale").get<bool>()) {
       auto epsilon_it = model.config.find("layer_norm_epsilon");
       if (epsilon_it == model.config.end() || epsilon_it->is_null())
         _epsilon = _beta ? 1e-5 : 1e-6;
@@ -497,7 +519,7 @@ namespace ctranslate2 {
         const ops::LayerNorm norm_op(-1, _epsilon);
         norm_op(*_beta, _gamma, input, output);
       } else {
-        const ops::RMSNorm norm_op(_epsilon, _use_residual);
+        const ops::RMSNorm norm_op(_epsilon, _use_residual, _round_before_scale);
         norm_op(_gamma, input, output);
       }
     }

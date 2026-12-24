@@ -1,9 +1,55 @@
 #include <ctranslate2/models/sequence_to_sequence.h>
 #include <ctranslate2/models/model_reader.h>
+#include <ctranslate2/models/language_model.h>
 
 #include <ctranslate2/decoding.h>
 
 #include "test_utils.h"
+
+namespace {
+  class TokenTypeShapeModel : public models::LanguageModel {
+  protected:
+    std::unique_ptr<models::Model> clone() const override { return nullptr; }
+  };
+
+  class TokenTypeShapeEncoder : public layers::Encoder {
+  public:
+    size_t num_input_features() const override { return 2; }
+    DataType output_type() const override { return DataType::FLOAT32; }
+    dim_t output_size() const override { return 4; }
+    void check_input_ids(const std::vector<StorageView>&) const override {}
+    std::vector<int32_t> token_types;
+  protected:
+    void operator()(const std::vector<StorageView>& ids,
+                    const StorageView*,
+                    StorageView& output) override {
+      token_types = ids[1].to_vector<int32_t>();
+      Shape shape = ids[0].shape();
+      shape.push_back(output_size());
+      output = StorageView(shape, 1.f);
+    }
+  };
+}
+
+TEST(ModelTest, EncoderTokenTypeShapes) {
+  auto model = std::make_shared<TokenTypeShapeModel>();
+  auto encoder = std::make_unique<TokenTypeShapeEncoder>();
+  auto* encoder_ptr = encoder.get();
+  models::EncoderReplica replica(model, std::move(encoder));
+  const StorageView ids({2, 3}, int32_t(0));
+  const StorageView lengths({2}, int32_t(3));
+
+  for (const auto& types : std::vector<std::vector<std::vector<size_t>>>{
+         {{0}}, {{0, 0, 0, 0}, {0, 0, 0, 0}}, {{0, 0}, {0, 0}, {0, 0}}})
+    EXPECT_THROW(replica.forward(ids, lengths, types), std::invalid_argument);
+
+  const auto explicit_types = replica.forward(ids, lengths, {{0, 1, 0}, {1, 0, 1}});
+  EXPECT_EQ(explicit_types.last_hidden_state.shape(), (Shape{2, 3, 4}));
+  EXPECT_EQ(encoder_ptr->token_types, (std::vector<int32_t>{0, 1, 0, 1, 0, 1}));
+  const auto default_types = replica.forward(ids, lengths);
+  EXPECT_EQ(default_types.last_hidden_state.shape(), (Shape{2, 3, 4}));
+  EXPECT_EQ(encoder_ptr->token_types, std::vector<int32_t>(6, 0));
+}
 
 TEST(ModelTest, Int8ComputeTypeIgnoresVariableOrder) {
   struct TestModel : models::Model {

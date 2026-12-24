@@ -33,9 +33,9 @@ namespace ctranslate2 {
 
       void forward_gpu(const StorageView&, StorageView&, StorageView&, StorageView&) const;
       bool _resident_gpu = false;
-      StorageView _gpu_conv, _gpu_conv_bias, _gpu_a_log, _gpu_dt_bias, _gpu_norm;
+      StorageView _gpu_conv, _gpu_conv_bias, _gpu_neg_exp_a_log, _gpu_dt_bias, _gpu_norm;
       DramaProjection _qkv, _z, _a, _b, _out;
-      const StorageView& _a_log;
+      StorageView _neg_exp_a_log;
       const StorageView& _dt_bias;
       const StorageView& _norm_weight;
       const StorageView* _conv_bias;

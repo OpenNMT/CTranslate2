@@ -7,6 +7,9 @@
 #include "test_utils.h"
 #include "ctranslate2/layers/attention.h"
 #include "ctranslate2/ops/ops.h"
+#include "ctranslate2/ops/fused_attention.h"
+#include "ctranslate2/ops/omnivoice_unmask.h"
+#include "ctranslate2/ops/audio_embedding.h"
 #include "ctranslate2/primitives.h"
 #include "ctranslate2/random.h"
 #ifdef CT2_WITH_MPS
@@ -83,11 +86,96 @@ TEST(GPUPrimitiveTest, HalfWeightGemmFloatBiasResidualActivationAndInPlace) {
 }
 #endif
 
+TEST(OpTest, TopKEmptyAxis) {
+  const StorageView x({1, 0}, DataType::FLOAT32);
+  StorageView values;
+  StorageView indices(DataType::INT32);
+  for (const dim_t k : {0, 1})
+    EXPECT_THROW(ops::TopK{k}(x, values, indices), std::invalid_argument);
+}
+
+TEST(OpTest, TopKGreaterThanAxisSize) {
+  const StorageView x({1, 2}, std::vector<float>{1, 2});
+  StorageView values;
+  StorageView indices(DataType::INT32);
+  EXPECT_THROW(ops::TopK(3)(x, values, indices), std::invalid_argument);
+}
+
+TEST(OpTest, MedianFilterInvalidWidth) {
+  for (const dim_t width : {-1, 0, 2, 4})
+    EXPECT_THROW(ops::MedianFilter{width}, std::invalid_argument);
+}
+
+TEST(OpTest, GatherIndexOutOfRange) {
+  for (const int32_t index : {-1, 2, 100000000}) {
+    StorageView data({2, 2}, std::vector<float>{1, 2, 3, 4});
+    const StorageView indices({1}, std::vector<int32_t>{index});
+    StorageView output;
+    EXPECT_THROW(ops::Gather()(data, indices, output), std::invalid_argument);
+    EXPECT_THROW(ops::Gather()(data, indices), std::invalid_argument);  // In place.
+  }
+}
+
 TEST(OpTest, Transpose1D) {
   StorageView x({4}, std::vector<float>{1, 2, 3, 4});
   StorageView y;
   ops::Transpose()(x, y);
   expect_storage_eq(y, x);
+}
+
+TEST(OpTest, NormParameterSizeMismatch) {
+  const StorageView x({2, 4}, std::vector<float>(8, 1));
+  const StorageView full({4}, std::vector<float>(4, 1));
+  const StorageView small({2}, std::vector<float>(2, 1));
+  StorageView y;
+  EXPECT_THROW(ops::LayerNorm()(small, full, x, y), std::invalid_argument);
+  EXPECT_THROW(ops::LayerNorm()(full, small, x, y), std::invalid_argument);
+  EXPECT_THROW(ops::RMSNorm()(small, x, y), std::invalid_argument);
+}
+
+TEST(OpTest, DequantizeShortScale) {
+  const StorageView c({2, 4}, std::vector<int32_t>(8, 1));
+  const StorageView rows({2}, std::vector<float>(2, 1));
+  const StorageView depth({4}, std::vector<float>(4, 1));
+  StorageView y;
+  EXPECT_THROW(ops::Dequantize()(c, rows, rows, false, true, y), std::invalid_argument);
+  EXPECT_THROW(ops::Dequantize()(c, rows, rows, true, false, y), std::invalid_argument);
+  ops::Dequantize()(c, rows, depth, false, true, y);
+  ops::Dequantize()(c, depth, rows, true, false, y);
+  expect_storage_eq(y, StorageView({2, 4}, std::vector<float>(8, 1)));
+}
+
+TEST(OpTest, DequantizeShortBias) {
+  const StorageView c({2, 4}, std::vector<int32_t>(8, 1));
+  const StorageView rows({2}, 1.f);
+  const StorageView depth({4}, 1.f);
+  const StorageView short_bias({1}, 2.f);
+  StorageView y;
+  EXPECT_THROW(ops::Dequantize()(c, rows, depth, false, true, y, &short_bias),
+               std::invalid_argument);
+  const StorageView scalar(1.f);
+  EXPECT_THROW(ops::Dequantize()(c, scalar, scalar, false, true, y, &short_bias),
+               std::invalid_argument);
+
+  for (const dim_t size : {4, 8}) {
+    const StorageView bias({size}, 2.f);
+    ops::Dequantize()(c, rows, depth, false, true, y, &bias);
+    expect_storage_eq(y, StorageView({2, 4}, 3.f));
+  }
+  ops::Dequantize()(c, rows, depth, false, true, y);
+  expect_storage_eq(y, StorageView({2, 4}, 1.f));
+  const StorageView full_bias({4}, 2.f);
+  ops::Dequantize()(c, scalar, scalar, false, true, y, &full_bias);
+  expect_storage_eq(y, StorageView({2, 4}, 3.f));
+}
+
+TEST(OpTest, Conv1DShortScale) {
+  const StorageView input({4, 2, 4}, std::vector<float>(32, 1));  // Batch of 4: runs in parallel.
+  const StorageView weight({4, 2, 1}, std::vector<int8_t>(8, 1));
+  const StorageView scale({2}, std::vector<float>(2, 1));
+  StorageView output;
+  // Must be catchable: the scales are used inside a parallel loop.
+  EXPECT_ANY_THROW(ops::Conv1D(1, 0)(input, weight, output, &scale));
 }
 
 TEST(OpTest, Squeeze) {
@@ -418,6 +506,18 @@ TEST_P(OpDeviceTest, ConcatSplitDepth3) {
   expect_storage_eq(w, a);
   expect_storage_eq(y, b);
   expect_storage_eq(z, c);
+}
+
+TEST_P(OpDeviceTest, SplitFourUnequalBlocks) {
+  const Device device = GetParam();
+  StorageView input({2, 7}, std::vector<float>{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14}, device);
+  StorageView a(device), b(device), c(device), d(device);
+  std::vector<StorageView*> out{&a, &b, &c, &d};
+  ops::Split(-1, {3, 2, 1, 1})(input, out);
+  expect_storage_eq(a, StorageView({2, 3}, std::vector<float>{1, 2, 3, 8, 9, 10}));
+  expect_storage_eq(b, StorageView({2, 2}, std::vector<float>{4, 5, 11, 12}));
+  expect_storage_eq(c, StorageView({2, 1}, std::vector<float>{6, 13}));
+  expect_storage_eq(d, StorageView({2, 1}, std::vector<float>{7, 14}));
 }
 
 TEST_P(OpDeviceTest, ConcatSplitDepthEqualParts) {
@@ -1242,6 +1342,98 @@ TEST_P(OpDeviceFPTest, RMSNorm) {
   StorageView y(dtype, device);
   ops::RMSNorm()(gamma.to(dtype), x.to(dtype), y);
   expect_storage_eq(y.to_float32(), expected, error);
+}
+
+TEST_P(OpDeviceFPTest, RMSNormRoundBeforeScale) {
+  const Device device = GetParam().device;
+  const DataType dtype = GetParam().dtype;
+  // Match Qwen3's cast of the normalized value before the learned scale.
+  // Odd widths also exercise the reduction tail.
+  // Dyadic inputs keep the reference square-sum exact across reduction orders.
+  const std::vector<float> pattern{-0.25, 3.0, 1.25, -1.125, 0.0, 4.5, 3.25, 0.25, -1.5, 1.0};
+  const std::vector<float> scales{0.2, 2.1, 1.1, -0.6, 0.7};
+  // The larger shape qualifies for CUDA's warp kernel, which must not bypass
+  // the requested rounding before multiplying the learned scale.
+  for (const Shape& shape : {Shape{2, 5}, Shape{513, 128}}) {
+    const dim_t rows = shape[0], depth = shape[1];
+    SCOPED_TRACE(::testing::Message() << "rows=" << rows << " depth=" << depth);
+    std::vector<float> data(rows * depth), scale(depth);
+    for (size_t i = 0; i < data.size(); ++i)
+      data[i] = pattern[i % pattern.size()];
+    for (size_t i = 0; i < scale.size(); ++i)
+      scale[i] = scales[i % scales.size()];
+    const auto x = StorageView(shape, data).to(dtype);
+    const auto gamma = StorageView({depth}, scale).to(dtype);
+    const auto x32 = x.to_float32();
+    const auto gamma32 = gamma.to_float32();
+    StorageView normalized(x.shape(), DataType::FLOAT32);
+    for (dim_t row = 0; row < rows; ++row) {
+      float sum = 0;
+      for (dim_t col = 0; col < depth; ++col) {
+        const float value = x32.at<float>(row * depth + col);
+        sum += value * value;
+      }
+      const float inv = 1.f / std::sqrt(sum / depth + 1e-6f);
+      for (dim_t col = 0; col < depth; ++col)
+        normalized.at<float>(row * depth + col) = x32.at<float>(row * depth + col) * inv;
+    }
+    const auto rounded = normalized.to(dtype).to_float32();
+    for (const bool residual : {false, true}) {
+      StorageView expected(x.shape(), DataType::FLOAT32);
+      for (dim_t i = 0; i < x.size(); ++i)
+        expected.at<float>(i) = rounded.at<float>(i)
+          * (gamma32.at<float>(i % depth) + (residual ? 1.f : 0.f));
+      StorageView output(dtype, device);
+      ops::RMSNorm(1e-6f, residual, /*round_before_scale=*/true)(
+        gamma.to(device), x.to(device), output);
+      expect_storage_eq(output.to_float32(), expected.to(dtype).to_float32(), 1e-6);
+    }
+  }
+}
+
+TEST_P(OpDeviceFPTest, RotaryRoundProducts) {
+  const Device device = GetParam().device;
+  const DataType dtype = GetParam().dtype;
+  const dim_t width = 10;
+  const dim_t rotated_width = 6;
+  std::vector<float> values(2 * 3 * width);
+  std::vector<float> sin_values(3 * rotated_width), cos_values(sin_values.size());
+  for (size_t i = 0; i < values.size(); ++i)
+    values[i] = std::sin(float(i + 1) * 1.37f) * 3.1f;
+  for (size_t i = 0; i < sin_values.size(); ++i) {
+    sin_values[i] = std::sin(float(i) * 0.71f);
+    cos_values[i] = std::cos(float(i) * 0.71f);
+  }
+  const auto input = StorageView({1, 2, 3, width}, values).to(dtype);
+  const auto sin = StorageView({3, rotated_width}, sin_values).to(dtype);
+  const auto cos = StorageView({3, rotated_width}, cos_values).to(dtype);
+  const auto x32 = input.to_float32(), s32 = sin.to_float32(), c32 = cos.to_float32();
+  for (const bool interleave : {false, true}) {
+    StorageView a(input.shape(), DataType::FLOAT32), b(input.shape(), DataType::FLOAT32);
+    for (dim_t i = 0; i < input.size(); ++i) {
+      const dim_t col = i % width;
+      const dim_t time = (i / width) % 3;
+      if (col >= rotated_width) {
+        a.at<float>(i) = x32.at<float>(i);
+        b.at<float>(i) = 0;
+        continue;
+      }
+      const bool negative = interleave ? col % 2 == 0 : col < rotated_width / 2;
+      const dim_t distance = interleave ? 1 : rotated_width / 2;
+      const dim_t partner = i + (negative ? distance : -distance);
+      a.at<float>(i) = x32.at<float>(i) * c32.at<float>(time * rotated_width + col);
+      b.at<float>(i) = (negative ? -x32.at<float>(partner) : x32.at<float>(partner))
+        * s32.at<float>(time * rotated_width + col);
+    }
+    const auto ar = a.to(dtype).to_float32(), br = b.to(dtype).to_float32();
+    StorageView expected(input.shape(), DataType::FLOAT32);
+    for (dim_t i = 0; i < input.size(); ++i)
+      expected.at<float>(i) = ar.at<float>(i) + br.at<float>(i);
+    StorageView output(dtype, device);
+    ops::Rotary(rotated_width, interleave, /*round_products=*/true)(
+      input.to(device), sin.to(device), cos.to(device), output);
+    expect_storage_eq(output.to_float32(), expected.to(dtype).to_float32(), 1e-6);
+  }
 }
 
 TEST_P(OpDeviceFPTest, RMSNormWidthsAndInPlace) {
@@ -2313,6 +2505,63 @@ TEST(MPSBackendTest, ActiveTemporaryFreesAreProcessedAfterCompletion) {
   }
 }
 
+TEST(MPSBackendTest, ScopedBufferReleasePreservesDependenciesAndPreventsReuse) {
+  auto& allocator = get_allocator<Device::MPS>();
+  constexpr dim_t size = 65;
+  StorageView output({size}, DataType::FLOAT32, Device::MPS);
+  std::vector<void*> released;
+  {
+    const mps::ScopedBufferRelease scope;
+    for (size_t i = 0; i < 48; ++i) {
+      auto* ptr = static_cast<float*>(allocator.allocate(size * sizeof(float), 0));
+      EXPECT_EQ(std::count(released.begin(), released.end(), ptr), 0);
+      primitives<Device::MPS>::fill(ptr, float(i), size);
+      allocator.free(ptr, 0);
+      released.push_back(ptr);
+      size_t offset = 0;
+      EXPECT_NE(mps::get_buffer(ptr, size * sizeof(float), &offset), nullptr);
+      primitives<Device::MPS>::add(2.f, ptr, output.data<float>(), size);
+    }
+  }
+  expect_storage_eq(output.to(Device::CPU), StorageView({size}, 49.f));
+  for (void* ptr : released) {
+    size_t offset = 0;
+    EXPECT_EQ(mps::get_buffer(ptr, sizeof(float), &offset), nullptr);
+  }
+}
+
+TEST(MPSBackendTest, ScopedBufferReleaseIsNestedThreadLocalAndExceptionSafe) {
+  auto& allocator = get_allocator<Device::MPS>();
+  void* outer_ptr = nullptr;
+  void* inner_ptr = nullptr;
+  try {
+    const mps::ScopedBufferRelease outer;
+    outer_ptr = allocator.allocate(256, 0);
+    allocator.free(outer_ptr, 0);
+    {
+      const mps::ScopedBufferRelease inner;
+      inner_ptr = allocator.allocate(256, 0);
+      allocator.free(inner_ptr, 0);
+    }
+    size_t offset = 0;
+    EXPECT_NE(mps::get_buffer(inner_ptr, 4, &offset), nullptr);
+    auto other_thread = std::async(std::launch::async, [] {
+      auto& other_allocator = get_allocator<Device::MPS>();
+      void* ptr = other_allocator.allocate(256, 0);
+      other_allocator.free(ptr, 0);
+      size_t offset = 0;
+      return mps::get_buffer(ptr, 4, &offset) == nullptr;
+    });
+    EXPECT_TRUE(other_thread.get());
+    throw std::runtime_error("scope unwind");
+  } catch (const std::runtime_error&) {
+  }
+  for (void* ptr : {outer_ptr, inner_ptr}) {
+    size_t offset = 0;
+    EXPECT_EQ(mps::get_buffer(ptr, 4, &offset), nullptr);
+  }
+}
+
 TEST(MPSBackendTest, BatchesDependentComputeDispatches) {
   StorageView x({4}, std::vector<float>{1, 2, 3, 4}, Device::MPS);
   StorageView y({4}, DataType::FLOAT32, Device::MPS);
@@ -3145,6 +3394,119 @@ TEST(MPSBackendTest, BatchedDecodeGemmBroadcastAndInteriorOffsets) {
   }
 }
 
+TEST(MPSBackendTest, TiledAttentionMatchesScalarSoftmaxAcrossTailsAndMasks) {
+  for (DataType dtype : {DataType::FLOAT32, DataType::FLOAT16})
+    for (dim_t depth : {7, 64, 128})
+      if (!mps::supports_tiled_attention(dtype, depth))
+        GTEST_SKIP() << "Tiled attention requires Apple GPU family 7 and a 32-lane, "
+                       "128-thread simdgroup-matrix pipeline";
+
+  for (DataType dtype : {DataType::FLOAT32, DataType::FLOAT16})
+    for (dim_t depth : {7, 64, 128})
+      for (dim_t queries : {33, 65}) {
+        const dim_t keys = queries == 33 ? 37 : 178;
+        StorageView q({2, 1, queries, depth}), k({2, 1, keys, depth}), v(k.shape());
+        for (dim_t i = 0; i < q.size(); ++i) q.at<float>(i) = std::sin(float(i) * .017f) * .3f;
+        for (dim_t i = 0; i < k.size(); ++i) k.at<float>(i) = std::cos(float(i) * .024f) * 1.5f;
+        for (dim_t i = 0; i < v.size(); ++i) v.at<float>(i) = std::sin(float(i) * .009f) * .2f;
+        for (dim_t d = 0; d < depth; ++d) q.at<float>(depth + d) = 300.f;
+        q = q.to(dtype).to_float32(); k = k.to(dtype).to_float32(); v = v.to(dtype).to_float32();
+        StorageView lengths({2, 1, queries}, DataType::INT32), expected(q.shape());
+        const float scale = 1.f / std::sqrt(float(depth));
+        for (dim_t b = 0; b < 2; ++b)
+          for (dim_t row = 0; row < queries; ++row) {
+            const dim_t limit = row % 7 == 0 ? 0 : (b == 0 ? keys : std::min(keys, row + 1));
+            lengths.at<int32_t>(b * queries + row) = int32_t(limit);
+            std::vector<double> weights(limit);
+            double maximum = -std::numeric_limits<double>::infinity(), sum = 0;
+            for (dim_t key = 0; key < limit; ++key) {
+              double score = 0;
+              for (dim_t d = 0; d < depth; ++d)
+                score += double(q.at<float>((b * queries + row) * depth + d))
+                  * k.at<float>((b * keys + key) * depth + d);
+              weights[key] = score * scale;
+              maximum = std::max(maximum, weights[key]);
+            }
+            for (double& value : weights) { value = std::exp(value - maximum); sum += value; }
+            for (dim_t d = 0; d < depth; ++d) {
+              double value = 0;
+              for (dim_t key = 0; key < limit; ++key)
+                value += weights[key] / sum * v.at<float>((b * keys + key) * depth + d);
+              expected.at<float>((b * queries + row) * depth + d) = float(value);
+            }
+          }
+        StorageView output(dtype, Device::MPS);
+        const auto qgpu = q.to(dtype).to(Device::MPS), kgpu = k.to(dtype).to(Device::MPS),
+          vgpu = v.to(dtype).to(Device::MPS), lgpu = lengths.to(Device::MPS);
+        // Qualify the kernel independently of the operator's performance gate.
+        output.resize_as(qgpu);
+        ASSERT_TRUE(mps::tiled_attention(dtype, qgpu.buffer(), kgpu.buffer(), vgpu.buffer(),
+          lgpu.data<int32_t>(), output.buffer(), 2, queries, keys, depth, scale));
+        const auto actual = output.to_float32().to(Device::CPU);
+        for (dim_t i = 0; i < expected.size(); ++i) {
+          // The deliberately large row has ~thousands-valued scores: FP32
+          // dot-product rounding is amplified versus the double oracle there.
+          const float tolerance = dtype == DataType::FLOAT16 ? 3e-4f
+            : ((i / depth) % queries == 1 ? 1e-4f : 2e-6f);
+          EXPECT_NEAR(actual.at<float>(i), expected.at<float>(i), tolerance);
+        }
+        EXPECT_FALSE(mps::tiled_attention(dtype, qgpu.buffer(), kgpu.buffer(), vgpu.buffer(),
+          nullptr, const_cast<void*>(kgpu.buffer()), 2, queries, keys, depth, scale));
+      }
+}
+
+TEST(MPSBackendTest, TiledAttentionDispatchAndBufferSafety) {
+  StorageView q({1, 4, 32, 64}, float16_t(.1f), Device::MPS), k(q), v(q);
+  StorageView output({1}, float16_t(.7f), Device::MPS);
+  StorageView wrong_shape({128}, int32_t(32), Device::MPS);
+  StorageView null_mask({1, 4, 32}, static_cast<int32_t*>(nullptr), Device::MPS);
+  StorageView cpu_mask({1, 4, 32}, int32_t(32));
+  const ops::FusedAttention attention(true);
+  const auto* original = output.buffer();
+  for (const auto* mask : {&wrong_shape, &null_mask, &cpu_mask}) {
+    EXPECT_FALSE(attention(q, k, v, mask, .125f, false, output));
+    EXPECT_EQ(output.buffer(), original);
+    EXPECT_EQ(output.shape(), Shape({1}));
+  }
+  for (int input : {0, 1, 2}) {
+    StorageView alias(q.shape(), output.data<float16_t>(), Device::MPS);
+    StorageView mask({1, 4, 32}, reinterpret_cast<int32_t*>(output.buffer()), Device::MPS);
+    EXPECT_FALSE(attention(q, input == 0 ? alias : k, input == 1 ? alias : v,
+                           input == 2 ? &mask : nullptr, .125f, false, output));
+    EXPECT_EQ(output.buffer(), original);
+    EXPECT_EQ(output.shape(), Shape({1}));
+  }
+  auto fp32 = q.to_float32();
+  StorageView fp32_output(DataType::FLOAT32, Device::MPS);
+  EXPECT_FALSE(attention(fp32, fp32, fp32, nullptr, .125f, false, fp32_output));
+  StorageView long_q({1, 4, 1500, 64}, float16_t(.1f), Device::MPS);
+  EXPECT_FALSE(attention(long_q, long_q, long_q, nullptr, .125f, false, output));
+  if (!mps::supports_tiled_attention(DataType::FLOAT16, 64))
+    GTEST_SKIP() << "Tiled matrix pipeline unavailable";
+  ASSERT_TRUE(attention(q, k, v, nullptr, .125f, false, output));
+  expect_storage_eq(output.to_float32(), v.to_float32(), 1e-3f);
+  auto in_place = q;
+  ASSERT_TRUE(attention(in_place, k, v, nullptr, .125f, false, in_place));
+  expect_storage_eq(in_place, output, 0);
+}
+
+TEST(MPSBackendTest, TiledAttentionRejectsUnsupportedParameters) {
+  StorageView q({1, 1, 2, 130}, .1f, Device::MPS), output(Device::MPS);
+  EXPECT_FALSE(ops::FusedAttention(true)(q, q, q, nullptr, 1.f, false, output));
+  for (dim_t depth : {0, 129}) {
+    EXPECT_FALSE(mps::supports_tiled_attention(DataType::FLOAT32, depth));
+    EXPECT_FALSE(mps::tiled_attention(DataType::FLOAT32, q.buffer(), q.buffer(), q.buffer(),
+      nullptr, output.buffer(), 1, 2, 2, depth, 1.f));
+  }
+  EXPECT_FALSE(mps::supports_tiled_attention(DataType::BFLOAT16, 64));
+  EXPECT_FALSE(mps::tiled_attention(DataType::BFLOAT16, q.buffer(), q.buffer(), q.buffer(),
+    nullptr, output.buffer(), 1, 2, 2, 64, 1.f));
+  EXPECT_FALSE(mps::tiled_attention(DataType::FLOAT32, q.buffer(), q.buffer(), q.buffer(),
+    nullptr, output.buffer(), 1, 4097, 2, 64, 1.f));
+  EXPECT_FALSE(mps::tiled_attention(DataType::FLOAT32, q.buffer(), q.buffer(), q.buffer(),
+    nullptr, output.buffer(), 1, 2, 2, 64, std::numeric_limits<float>::infinity()));
+}
+
 TEST(MPSBackendTest, FusedAttentionFloat16MatchesMaterializedPath) {
   constexpr dim_t batch_size = 2;
   constexpr dim_t query_length = 4;
@@ -3269,6 +3631,145 @@ void expect_snake_reference(const StorageView& x, const StorageView& alpha,
     EXPECT_NEAR(y.data<float>()[i], expected, 2e-6) << "index=" << i;
   }
 }
+}
+
+TEST_P(OpDeviceTest, AudioOnlyEmbeddingMatchesHybridAudioSum) {
+  const auto device = GetParam();
+  StorageView ids({2, 3, 7}, DataType::INT32), weights({15, 35});
+  for (dim_t i = 0; i < ids.size(); ++i) ids.at<int32_t>(i) = int32_t(i % 5);
+  for (dim_t i = 0; i < weights.size(); ++i) weights.at<float>(i) = std::sin(float(i) * .17f);
+  StorageView mask({2, 7}, int32_t(1), device), text({1, 35}, 0.f, device);
+  StorageView expected(DataType::FLOAT32, device), actual(DataType::FLOAT32, device);
+  const auto input = ids.to(device), audio = weights.to(device);
+  ops::AudioEmbedding()(input, mask, text, audio, expected);
+  ops::AudioEmbedding()(input, audio, actual);
+  expect_storage_eq(actual, expected, 0);
+  EXPECT_EQ(actual.shape(), (Shape{2, 7, 35}));
+}
+
+TEST_P(OpDeviceTest, OmniVoiceNoiseUsesRequestSeedAndLogicalTargetPosition) {
+  const auto device = GetParam();
+  constexpr dim_t books = 3, length = 11, start = 4, vocab = 8;
+  for (int32_t seed : {17, -1}) {
+    const auto run = [&](dim_t batch, dim_t time, dim_t item) {
+      StorageView logits({2 * batch, books, time, vocab}, 0.f);
+      StorageView metadata({batch, 4}, int32_t(0));
+      for (dim_t b = 0; b < batch; ++b) {
+        metadata.at<int32_t>(4*b) = start;
+        metadata.at<int32_t>(4*b+1) = length;
+        metadata.at<int32_t>(4*b+2) = b == item ? 7 : 0;
+        metadata.at<int32_t>(4*b+3) = seed;
+      }
+      for (dim_t c = 0; c < books; ++c)
+        for (dim_t t = 0; t < length; ++t) {
+          const dim_t prediction = (c*length+t) % (vocab-1);
+          logits.at<float>(((item*books+c)*time+start+t)*vocab+prediction) = 1.f;
+          logits.at<float>((((item+batch)*books+c)*time+t)*vocab+prediction) = 1.f;
+        }
+      StorageView ids({2*batch, books, time}, int32_t(vocab-1), device);
+      StorageView status({1}, int32_t(0), device);
+      ops::OmniVoiceUnmask(vocab-1, 2.f, 0.f, 5.f, 3)(
+        logits.to(device), metadata.to(device), ids, status);
+      expect_storage_eq(status, StorageView({1}, int32_t(0)));
+      const auto host = ids.to(Device::CPU);
+      std::vector<int32_t> result;
+      for (dim_t c = 0; c < books; ++c)
+        for (dim_t t = 0; t < length; ++t) {
+          const auto token = host.at<int32_t>((item*books+c)*time+start+t);
+          EXPECT_EQ(token, host.at<int32_t>(((item+batch)*books+c)*time+t));
+          result.push_back(token);
+        }
+      return result;
+    };
+    const auto expected = run(1, start+length, 0);
+    EXPECT_EQ(run(1, start+length+10, 0), expected);
+    EXPECT_EQ(run(3, start+length+10, 2), expected);
+  }
+}
+
+TEST_P(OpDeviceTest, OmniVoiceUnmaskMatchesCpuAcrossSortSizesAndTies) {
+  const auto device = GetParam();
+  for (dim_t time : {1, 11, 178, 1501})
+    for (bool ties : {false, true}) {
+      const dim_t books = time == 1 ? 1 : 3;
+      StorageView logits({4, books, time, 37}, ties ? 0.f : -4.f);
+      if (!ties)
+        for (dim_t row = 0; row < 4 * books * time; ++row)
+          logits.at<float>(row * 37 + (row * 7) % 36) = 3.f + float(row % 29) * .03f;
+      StorageView metadata({2, 4}, std::vector<int32_t>{0, int32_t(time), 1, 17,
+        0, int32_t(time), int32_t(books * time), 23});
+      StorageView expected({4, books, time}, int32_t(36)), expected_status({1}, int32_t(0));
+      const ops::OmniVoiceUnmask op(36, 2.f, ties ? 0.f : 5.f, ties ? 0.f : 5.f, 3);
+      op(logits, metadata, expected, expected_status);
+      StorageView ids({4, books, time}, int32_t(36), device), status({1}, int32_t(0), device);
+      op(logits.to(device), metadata.to(device), ids, status);
+      expect_storage_eq(ids, expected);
+      expect_storage_eq(status, expected_status);
+    }
+}
+
+TEST_P(OpDeviceTest, OmniVoiceUnmaskRejectsInvalidMetadataBeforeUpdatingTokens) {
+  const auto device = GetParam();
+  const StorageView logits({4, 2, 3, 5}, 0.f, device);
+  const StorageView expected({4, 2, 3}, int32_t(4));
+  StorageView ids = expected.to(device), status({1}, int32_t(0), device);
+  const ops::OmniVoiceUnmask op(4, 0.f, 0.f, 0.f, 0);
+  const std::vector<std::vector<int32_t>> invalid_rows{
+    {-1, 1, 0}, {0, 0, 0}, {0, -1, 0}, {4, 1, 0}, {2, 2, 0},
+    {0, 1, -1}, {0, 1, 3}, {std::numeric_limits<int32_t>::max(), 1, 0},
+    {1, std::numeric_limits<int32_t>::max(), 0},
+    {0, 1, std::numeric_limits<int32_t>::max()}
+  };
+  const auto metadata_devices = device == Device::CPU
+    ? std::vector<Device>{Device::CPU} : std::vector<Device>{Device::CPU, device};
+  for (const auto metadata_device : metadata_devices)
+    for (const auto& row : invalid_rows) {
+      // A valid first row must remain untouched when a later row is invalid.
+      const StorageView metadata({2, 4}, std::vector<int32_t>{0, 3, 6, 17,
+                                                            row[0], row[1], row[2], -1});
+      EXPECT_THROW(op(logits, metadata.to(metadata_device), ids, status), std::invalid_argument);
+      expect_storage_eq(ids, expected);
+      expect_storage_eq(status, StorageView({1}, int32_t(0)));
+    }
+}
+
+TEST_P(OpDeviceTest, OmniVoiceUnmaskAcceptsBoundaryMetadataOnHostOrDevice) {
+  const auto device = GetParam();
+  const StorageView logits({4, 2, 3, 5}, 0.f, device);
+  const StorageView host_metadata({2, 4}, std::vector<int32_t>{0, 3, 0, -1, 2, 1, 2, 17});
+  StorageView expected({4, 2, 3}, int32_t(4));
+  for (dim_t c = 0; c < 2; ++c) {
+    expected.at<int32_t>({1, c, 2}) = 0;
+    expected.at<int32_t>({3, c, 0}) = 0;
+  }
+  const ops::OmniVoiceUnmask op(4, 0.f, 0.f, 0.f, 0);
+  for (const auto metadata_device : {Device::CPU, device}) {
+    StorageView ids({4, 2, 3}, int32_t(4), device), status({1}, int32_t(0), device);
+    op(logits, host_metadata.to(metadata_device), ids, status);
+    expect_storage_eq(ids, expected);
+    expect_storage_eq(status, StorageView({1}, int32_t(0)));
+  }
+}
+
+TEST_P(OpDeviceTest, OmniVoiceUnmaskReportsNonFiniteLogits) {
+  const auto device = GetParam();
+  for (float invalid : {std::numeric_limits<float>::quiet_NaN(),
+                        std::numeric_limits<float>::infinity()}) {
+    StorageView logits({2, 1, 3, 5}, 0.f);
+    logits.data<float>()[1 * 5 + 2] = invalid;
+    StorageView metadata({1, 4}, std::vector<int32_t>{1, 2, 2, 17}, device);
+    StorageView ids({2, 1, 3}, int32_t(4), device);
+    StorageView status({1}, int32_t(0), device);
+    ops::OmniVoiceUnmask(4, 2.f, 5.f, 5.f, 0)(logits.to(device), metadata, ids, status);
+    expect_storage_eq(status, StorageView({1}, int32_t(1)));
+  }
+  // Unconditional logits are unused when guidance is disabled.
+  StorageView logits({2, 1, 3, 5}, 0.f);
+  logits.data<float>()[3 * 5 + 2] = std::numeric_limits<float>::quiet_NaN();
+  StorageView metadata({1, 4}, std::vector<int32_t>{1, 2, 2, 17}, device);
+  StorageView ids({2, 1, 3}, int32_t(4), device), status({1}, int32_t(0), device);
+  ops::OmniVoiceUnmask(4, 0.f, 5.f, 0.f, 0)(logits.to(device), metadata, ids, status);
+  expect_storage_eq(status, StorageView({1}, int32_t(0)));
 }
 
 TEST(OpTest, SnakeAnalyticalAndChannelBroadcast) {
@@ -3525,8 +4026,6 @@ TEST(OpTest, Pad1DRejectsNonFloat32) {
 
 TEST_P(OpDeviceTest, SnakeMatchesCpuAcrossBatchesAlphaLayoutsAndEmptyTime) {
   const Device device = GetParam();
-  if (device == Device::MPS)
-    GTEST_SKIP() << "Snake is not implemented for MPS.";
   for (dim_t time : {0, 11, 10001}) {
     for (const Shape& shape : {Shape{3}, Shape{1, 3, 1}}) {
       StorageView x({2, 3, time});
@@ -3544,8 +4043,6 @@ TEST_P(OpDeviceTest, SnakeMatchesCpuAcrossBatchesAlphaLayoutsAndEmptyTime) {
 
 TEST_P(OpDeviceTest, SnakeMatchesCpuBeyondCappedGrid) {
   const Device device = GetParam();
-  if (device == Device::MPS)
-    GTEST_SKIP() << "Snake is not implemented for MPS.";
   // More elements than 65535 blocks of 256 threads, with a partial final block.
   StorageView x({1, 2, 65535 * 128 + 17}, 0.1f);
   StorageView alpha({2}, std::vector<float>{1.f, -1.5f});
@@ -4035,8 +4532,6 @@ namespace {
 
 TEST_P(OpDeviceTest, ConvTranspose1DGemmSizedInputsMatchScalarAcrossGroupsAndBoundaryParameters) {
   const Device device = GetParam();
-  if (device == Device::MPS)
-    GTEST_SKIP() << "ConvTranspose1D is not implemented for MPS.";
   for (dim_t groups : {1, 2})
     for (dim_t dilation : {1, 2})
       for (dim_t output_padding : {0, 1})
@@ -4045,8 +4540,6 @@ TEST_P(OpDeviceTest, ConvTranspose1DGemmSizedInputsMatchScalarAcrossGroupsAndBou
 
 TEST_P(OpDeviceTest, ConvTranspose1DGemmTimeTilesPreserveOverlapsAndBiasAcrossTileBoundary) {
   const Device device = GetParam();
-  if (device == Device::MPS)
-    GTEST_SKIP() << "ConvTranspose1D is not implemented for MPS.";
   // Contributions alone exceed the 16 MiB workspace bound, forcing multiple
   // input tiles whose overlapping output regions must accumulate, not reset.
   compare_transpose_with_scalar(device, 1, 8, 256, 4096, 5, 2, 1, 1, 2, 1);
@@ -4119,6 +4612,39 @@ TEST(OpTest, GatedDeltaNetPrefillMatchesSingleStepsWithNonzeroState) {
     }
   }
   expect_storage_eq(step_state, prefill_state, 1e-6f);
+}
+
+TEST_P(OpDeviceTest, GatedDeltaGatesMatchesReferenceAndStaysFiniteForExtremeInputs) {
+  const Device device = GetParam();
+  const std::vector<float> a_values{-100.f, -3.f, 0.f, 0.5f, 19.f, 25.f, 200.f, 1e4f};
+  const std::vector<float> b_values{-100.f, -3.f, 0.f, 0.5f, 3.f, 25.f, 100.f, -1e4f};
+  const std::vector<float> neg_exp{-1.f, -2.5f};
+  const std::vector<float> dt{0.25f, -0.5f};
+  StorageView a({2, 2, 2}, a_values, device);
+  StorageView b({2, 2, 2}, b_values, device);
+  ops::GatedDeltaGates()(a, b, StorageView({2}, neg_exp, device), StorageView({2}, dt, device));
+  a = a.to(Device::CPU);
+  b = b.to(Device::CPU);
+  for (dim_t i = 0; i < a.size(); ++i) {
+    const dim_t h = i % 2;
+    const double x = double(a_values[i]) + dt[h];
+    const double softplus = x > 30 ? x : std::log1p(std::exp(x));
+    ASSERT_TRUE(std::isfinite(a.data<float>()[i])) << i;
+    EXPECT_NEAR(a.data<float>()[i], neg_exp[h] * softplus, 1e-5 * std::max(1.0, std::abs(softplus))) << i;
+    EXPECT_NEAR(b.data<float>()[i], 1.0 / (1.0 + std::exp(-double(b_values[i]))), 1e-6) << i;
+  }
+}
+
+TEST(OpTest, GatedDeltaGatesRejectsInvalidInputs) {
+  const ops::GatedDeltaGates op;
+  StorageView params({2}, 0.f), a({1, 3}, 0.f), b({1, 3}, 0.f);
+  EXPECT_THROW(op(a, b, params, params), std::invalid_argument);  // 3 values, 2 heads.
+  StorageView a2({1, 4}, 0.f), b2({2, 2}, 0.f);
+  EXPECT_THROW(op(a2, b2, params, params), std::invalid_argument);  // Shape mismatch.
+  StorageView half_b({1, 4}, DataType::FLOAT16);
+  EXPECT_THROW(op(a2, half_b, params, params), std::invalid_argument);  // Not float32.
+  StorageView bad_params({3}, 0.f);
+  EXPECT_THROW(op(a2, b2 = StorageView({1, 4}, 0.f), bad_params, params), std::invalid_argument);
 }
 
 TEST(OpTest, GatedDeltaNetRejectsInvalidShapesAndTypes) {
@@ -4288,8 +4814,6 @@ TEST(OpTest, CausalDepthwiseConv1DTiledMatchesScalar) {
 
 TEST_P(OpDeviceTest, CausalDepthwiseConv1DMatchesCpuAndPreservesHistory) {
   const Device device = GetParam();
-  if (device == Device::MPS)
-    GTEST_SKIP() << "CausalDepthwiseConv1D is not implemented for MPS.";
   for (dim_t channels : {5, 1100}) {
     for (dim_t kernel : {1, 4, 7}) {
       for (dim_t steps : {0, 1, 9, 65}) {
@@ -4318,8 +4842,6 @@ TEST_P(OpDeviceTest, CausalDepthwiseConv1DMatchesCpuAndPreservesHistory) {
 
 TEST_P(OpDeviceTest, CausalDepthwiseConv1DArbitraryChunksMatchPrefill) {
   const Device device = GetParam();
-  if (device == Device::MPS)
-    GTEST_SKIP() << "CausalDepthwiseConv1D is not implemented for MPS.";
   for (dim_t channels : {3, 1100}) {
     SCOPED_TRACE(channels);
     StorageView input({2, 129, channels}), weight({channels, 4}), initial({2, channels, 3});
@@ -4376,8 +4898,6 @@ TEST_P(OpDeviceTest, CausalDepthwiseConv1DValidationDoesNotMutateHistoryOrOutput
 
 TEST_P(OpDeviceTest, GatedDeltaNetMatchesCpuAcrossBatchesHeadsAndKeySpecializations) {
   const Device device = GetParam();
-  if (device == Device::MPS)
-    GTEST_SKIP() << "GatedDeltaNet is not implemented for MPS.";
   for (dim_t kd : {3, 64, 128}) {
     for (dim_t vd : {2, 257, 1025}) {
       for (dim_t steps : {0, 1, 5}) {
@@ -4403,8 +4923,6 @@ TEST_P(OpDeviceTest, GatedDeltaNetMatchesCpuAcrossBatchesHeadsAndKeySpecializati
 
 TEST_P(OpDeviceTest, GatedDeltaNetSingleStepsMatchPrefill) {
   const Device device = GetParam();
-  if (device == Device::MPS)
-    GTEST_SKIP() << "GatedDeltaNet is not implemented for MPS.";
   const dim_t steps = 5, kd = 64, vd = 3;
   StorageView q({2, steps, 2, kd}), k(q.shape()), v({2, steps, 4, vd});
   StorageView g({2, steps, 4}, -.3f), beta({2, steps, 4}, .25f), initial({2, 4, kd, vd});
@@ -4458,8 +4976,6 @@ TEST_P(OpDeviceTest, GatedDeltaNetValidationPreservesState) {
 
 TEST_P(OpDeviceTest, ConvTranspose1DMatchesScalarAcrossParameters) {
   const Device device = GetParam();
-  if (device == Device::MPS)
-    GTEST_SKIP() << "ConvTranspose1D is not implemented for MPS.";
   for (dim_t groups : {1, 2})
     for (dim_t dilation : {1, 2})
       for (dim_t output_padding : {0, 1})
@@ -4470,8 +4986,6 @@ TEST_P(OpDeviceTest, ConvTranspose1DMatchesScalarAcrossParameters) {
 
 TEST_P(OpDeviceTest, ConvTranspose1DBoundaryCases) {
   const Device device = GetParam();
-  if (device == Device::MPS)
-    GTEST_SKIP() << "ConvTranspose1D is not implemented for MPS.";
   StorageView x({1, 2, 1}, std::vector<float>{2, 3}, device);
   StorageView w({2, 2, 1}, std::vector<float>{1, 10, 100, 1000}, device);
   StorageView bias({2}, std::vector<float>{-1, 2}, device);

@@ -123,6 +123,32 @@ def test_compute_type():
     assert translator.compute_type == "int8_float32"
 
 
+@pytest.mark.parametrize(
+    "device",
+    ["cpu"]
+    + (["cuda"] if ctranslate2.get_cuda_device_count() else [])
+    + (["mps"] if test_utils.has_mps() else []),
+)
+def test_unsupported_compute_types_fail_cleanly(device):
+    # Types this machine cannot run must raise, never crash or silently change.
+    supported = ctranslate2.get_supported_compute_types(device)
+    compute_types = {
+        "float32",
+        "float16",
+        "bfloat16",
+        "int8",
+        "int8_float32",
+        "int8_float16",
+        "int8_bfloat16",
+        "int16",
+    }
+    for compute_type in compute_types - supported:
+        with pytest.raises(ValueError, match="compute type"):
+            ctranslate2.Translator(
+                _get_model_path(), device=device, compute_type=compute_type
+            )
+
+
 @pytest.mark.parametrize("max_batch_size", [0, 1])
 @pytest.mark.parametrize(
     "device,compute_type",
@@ -327,6 +353,22 @@ def test_callback_hypothesis_id():
     )
 
     assert len(hypotheses) == 3
+
+
+@pytest.mark.parametrize("return_alternatives", [False, True])
+def test_sampling_topk_smaller_than_beam_candidates(return_alternatives):
+    source = ["آ", "ت", "ز", "م", "و", "ن"]
+    translator = _get_transliterator()
+    options = dict(beam_size=5, return_alternatives=return_alternatives)
+
+    for sampling_topk in (2, 9):
+        with pytest.raises(ValueError, match="at least 10"):
+            translator.translate_batch([source], sampling_topk=sampling_topk, **options)
+
+    for sampling_topk in (0, 1, 10):
+        assert translator.translate_batch(
+            [source], sampling_topk=sampling_topk, **options
+        )
 
 
 def test_callback_batch_id():
