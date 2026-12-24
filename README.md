@@ -11,7 +11,8 @@ The following model types are currently supported:
 * Encoder-decoder models: Transformer base/big, M2M-100, NLLB, BART, mBART, Pegasus, T5, UMT5, Whisper, T5Gemma, T5Gemma2, MADLAD-400
 * Decoder-only models: GPT-2, GPT-J, GPT-NeoX, OPT, BLOOM, MPT, Llama, Mistral, Gemma 1, Gemma 2 (Tower-Plus), Gemma 3 (TranslateGemma), Gemma 4, CodeGen, GPTBigCode, Falcon, Phi-3, Phi-4, Qwen2, Qwen3 (Marco-MT), Qwen3.5, Qwen3.8
 * Encoder-only models: BERT, DistilBERT, XLM-RoBERTa, RoBERTa, CamemBERT
-* Text-to-speech (TTS) models: Drama 3 (experimental)
+* Text-to-speech (TTS) models: Drama 3 (experimental), OmniVoice (experimental)
+* Voice activity detection (VAD) models: Silero VAD v6
 
 Compatible models should be first converted into an optimized model format. The library includes converters for multiple frameworks:
 
