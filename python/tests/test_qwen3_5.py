@@ -267,3 +267,31 @@ def test_dtype_matrix(tmp_path, device, quantization, compute_type):
     assert actual.shape == (len(ids), VOCAB)
     assert np.isfinite(actual).all()
     assert len(_generate(generator, [ids[:5]], 8)[0]) == 8
+
+
+@pytest.mark.skipif("mps" not in _devices(), reason="Requires a Metal device")
+def test_mps_flash_fallback_preserves_hybrid_state(tmp_path):
+    path = _build(tmp_path, quantization="float16")
+    baseline = _generator(path, device="mps", compute_type="float16")
+    candidate = _generator(
+        path, device="mps", compute_type="float16", flash_attention=True
+    )
+    ids = _prompt(24)
+    expected = _forward(baseline, ids)
+    batch = [_prompt(7), _prompt(11, offset=3)]
+    for _ in range(2):
+        np.testing.assert_allclose(
+            _forward(candidate, ids), expected, atol=1e-6, rtol=0
+        )
+        for beam in (1, 3):
+            assert _generate(candidate, batch, 8, beam_size=beam) == _generate(
+                baseline, batch, 8, beam_size=beam
+            )
+    with pytest.raises(ValueError, match="output gating"):
+        _generator(
+            path,
+            device="mps",
+            compute_type="float16",
+            flash_attention=True,
+            kv_cache_type="int8",
+        )

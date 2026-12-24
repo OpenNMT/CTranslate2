@@ -28,7 +28,8 @@ void Rotary::compute<Device::MPS, T>(const StorageView& input,              \
               ndims,                                                        \
               depth,                                                        \
               _interleave,                                                  \
-              _round_products);                                             \
+              _round_products,                                              \
+              is_transposed ? 1 : input.dim(-2));                            \
 }
 
 DECLARE_IMPL(float, DataType::FLOAT32)

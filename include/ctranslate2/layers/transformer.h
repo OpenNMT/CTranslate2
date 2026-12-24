@@ -4,6 +4,7 @@
 #include "ctranslate2/layers/flash_attention.h"
 #include "ctranslate2/layers/gated_delta_net_attention.h"
 #include "ctranslate2/layers/common.h"
+#include "ctranslate2/layers/moe.h"
 #include "ctranslate2/layers/decoder.h"
 #include "ctranslate2/layers/encoder.h"
 #include "ctranslate2/padder.h"
@@ -22,20 +23,21 @@ namespace ctranslate2 {
       void operator()(const StorageView& input, StorageView& output) const;
 
       DataType output_type() const override {
-        return _ff2.output_type();
+        return _moe ? _moe->output_type() : _ff2->output_type();
       }
 
       dim_t output_size() const override {
-        return _ff2.output_size();
+        return _moe ? _moe->output_size() : _ff2->output_size();
       }
 
     private:
       const std::unique_ptr<const LayerNorm> _layer_norm;
       const bool _pre_norm;
       const ops::ActivationType _activation_type;
-      const Dense _ff1;
+      const std::unique_ptr<const MixtureOfExperts> _moe;
+      const std::unique_ptr<const Dense> _ff1;
       const std::unique_ptr<const Dense> _ff1_noact;
-      const Dense _ff2;
+      const std::unique_ptr<const Dense> _ff2;
       const bool _tensor_parallel;
     };
 
@@ -119,6 +121,10 @@ namespace ctranslate2 {
         return _has_merged_encoder_attention;
       }
 
+      bool set_sequence_length_hint(dim_t length) const {
+        return _self_attention && _self_attention->set_sequence_length_hint(length);
+      }
+
       // Null for gated DeltaNet (linear attention) layers, whose recurrent state is kept in the
       // self_keys_i (convolution history) and self_values_i (delta state) cache slots.
       const AttentionLayer* get_self_attention() const {
@@ -190,8 +196,12 @@ namespace ctranslate2 {
     {
     public:
       TransformerDecoder(const models::Model& model, const std::string& scope);
+      DataType logits_type() const override {
+        return _fp32_logits ? DataType::FLOAT32 : output_type();
+      }
 
       DecoderState initial_state(bool iterative_decoding = true) const override;
+      bool set_sequence_length_hint(dim_t length) override;
 
       void check_input_ids(const StorageView& ids) const override {
         _embeddings.check_ids(ids);
@@ -224,6 +234,10 @@ namespace ctranslate2 {
       }
 
     protected:
+      void gather_state(const std::string& name, StorageView& value,
+                        const StorageView& indices, dim_t cache_length,
+                        StorageView& scratch) const override;
+
       Dense& output_layer() override {
         return _proj;
       }
@@ -252,12 +266,14 @@ namespace ctranslate2 {
       const std::unique_ptr<Alibi> _alibi;
       const bool _use_flash_attention;
       const std::vector<std::unique_ptr<const TransformerDecoderLayer>> _layers;
+      const bool _mps_compact_cache;
       const bool _has_linear_attention;
       const std::unique_ptr<PositionEncoder> _position_encoder;
       const bool _with_encoder_attention;
       std::vector<std::vector<dim_t>> _alignment_heads;
       bool _average_alignment_heads;
       Dense _proj;
+      const bool _fp32_logits;
       const dim_t _sliding_window;
       const bool _tensor_parallel;
       const float _final_logit_softcapping;

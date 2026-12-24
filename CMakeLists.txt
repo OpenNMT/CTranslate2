@@ -156,6 +156,7 @@ set(SOURCES
   src/layers/drama/fish_dac_transformer.cc
   src/layers/drama/fish_dac_upsample.cc
   src/layers/decoder.cc
+  src/layers/moe.cc
   src/layers/gated_delta_net_attention.cc
   src/layers/transformer.cc
   src/layers/wav2vec2.cc
@@ -888,6 +889,10 @@ if(WITH_MPS)
     src/ops/bias_add_mps.mm
     src/ops/causal_depthwise_conv1d_mps.mm
     src/ops/concat_mps.mm
+    src/ops/flash_attention_mps.mm
+    src/layers/flash_attention_mps.cc
+    src/layers/moe_mps.mm
+    src/ops/moe_topk_mps.mm
     src/ops/conv1d_mps.mm
     src/ops/dequantize_mps.mm
     src/ops/gather_mps.mm
