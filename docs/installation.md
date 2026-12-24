@@ -17,7 +17,7 @@ The Python wheels have the following requirements:
 ```{admonition} GPU support
 The Linux and Windows Python wheels support GPU execution. Install [CUDA](https://developer.nvidia.com/cuda-toolkit) 12.x to use the GPU.
 
-If you plan to run models with convolutional layers (e.g. for speech recognition), you should also install [cuDNN 8](https://developer.nvidia.com/cudnn) for CUDA 12.x.
+cuDNN is not required: since version 4.6.3, the wheels run convolutional layers (e.g. for speech recognition) with a native CUDA implementation.
 
 If you have an AMD ROCm GPU, prebuilt Python wheels are available on the [releases page](https://github.com/OpenNMT/CTranslate2/releases/). To build from source on Windows with ROCm, see the {doc}`building_rocm_windows` guide.
 ```
