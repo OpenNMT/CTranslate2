@@ -1,34 +1,38 @@
 import numpy as np
 
 
+def _bias_zeros(reference_bias, size):
+    if isinstance(reference_bias, np.ndarray):
+        return np.zeros([size], dtype=reference_bias.dtype)
+    return reference_bias.new_zeros((size,))
+
+
 def fuse_linear(spec, layers):
     if not layers:
         raise ValueError("Cannot fuse linear layers: at least one layer is required")
 
     if isinstance(layers[0].weight, np.ndarray):
         concatenate = np.concatenate
-        zeros = np.zeros
     else:
         import torch
 
         concatenate = torch.cat
-        zeros = torch.zeros
 
     spec.weight = concatenate([layer.weight for layer in layers])
 
-    bias_dtype = None
+    reference_bias = None
     for layer in layers:
         if layer.has_bias():
-            bias_dtype = layer.bias.dtype
+            reference_bias = layer.bias
             break
 
-    if bias_dtype is not None:
+    if reference_bias is not None:
         spec.bias = concatenate(
             [
                 (
                     layer.bias
                     if layer.has_bias()
-                    else zeros([layer.weight.shape[0]], dtype=bias_dtype)
+                    else _bias_zeros(reference_bias, layer.weight.shape[0])
                 )
                 for layer in layers
             ]
@@ -41,12 +45,10 @@ def fuse_linear_prequant(spec, layers, axis):
     params = ["weight", "weight_scale", "weight_zero"]
     if isinstance(layers[0].weight, np.ndarray):
         concatenate = np.concatenate
-        zeros = np.zeros
     else:
         import torch
 
         concatenate = torch.cat
-        zeros = torch.zeros
 
     for param in params:
         setattr(
@@ -55,13 +57,13 @@ def fuse_linear_prequant(spec, layers, axis):
             concatenate([getattr(layer, param) for layer in layers], axis=axis),
         )
 
-    bias_dtype = None
+    reference_bias = None
     for layer in layers:
         if layer.has_bias():
-            bias_dtype = layer.bias.dtype
+            reference_bias = layer.bias
             break
 
-    if bias_dtype is not None:
+    if reference_bias is not None:
         # Pre-quantized AWQ layers store the output features on the fused axis
         # (weight_scale has shape [in // group, out] for GEMM and [out, ...] for GEMV).
         spec.bias = concatenate(
@@ -69,7 +71,7 @@ def fuse_linear_prequant(spec, layers, axis):
                 (
                     layer.bias
                     if layer.has_bias()
-                    else zeros([layer.weight_scale.shape[axis]], dtype=bias_dtype)
+                    else _bias_zeros(reference_bias, layer.weight_scale.shape[axis])
                 )
                 for layer in layers
             ]
