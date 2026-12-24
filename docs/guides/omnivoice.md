@@ -1,6 +1,6 @@
 # OmniVoice
 
-CTranslate2 provides experimental OmniVoice text-to-speech inference, including
+CTranslate2 provides experimental [OmniVoice](https://github.com/k2-fsa/OmniVoice) text-to-speech inference, including
 its bidirectional Qwen3 backbone and the decode half of the HiggsAudio V2 codec.
 PyTorch is required for conversion; synthesis uses the native runtime.
 

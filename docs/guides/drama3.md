@@ -1,6 +1,6 @@
 # Drama 3
 
-Drama 3 provides experimental offline text-to-speech on CPU, with optional
+[Drama 3](https://huggingface.co/fishaudio/drama-3) provides experimental offline text-to-speech on CPU, with optional
 CUDA or ROCm acceleration for backbone and tower projections. The native runtime
 generates audio codes and decodes them to a mono waveform.
 
