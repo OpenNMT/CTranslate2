@@ -163,6 +163,17 @@ memory-mapped; floating-point CPU weights remain resident.
 This limits the expert cache, not total VRAM or RAM. Other weights, inference
 state, temporary allocations, and allocator overhead require additional memory.
 
+## `CT2_OMNIVOICE_CUDA_GRAPH`
+
+Control CUDA graph replay for OmniVoice on NVIDIA GPUs. Enabled by default, and
+only used with the `cuda_malloc_async` allocator. Set to `0` to disable it.
+
+## `CT2_OMNIVOICE_FUSED_ATTENTION`
+
+Control fused attention for OmniVoice on NVIDIA GPUs. Enabled by default in
+builds with FlashAttention, for supported hardware and compute types. Set to `0`
+to use generic attention.
+
 ## `CT2_PACKED_GEMM`
 
 Enable or disable the packed GEMM API for Intel MKL. Packed GEMM is enabled by default when using the MKL backend and improves decoding performance by pre-packing weight matrices at model load time. Set to `0` to disable it. See [Intel's article](https://software.intel.com/content/www/us/en/develop/articles/introducing-the-new-packed-apis-for-gemm.html) to learn more about packed GEMM.
