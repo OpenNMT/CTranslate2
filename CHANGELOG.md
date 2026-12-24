@@ -16,8 +16,9 @@
 * Make INT8 compute type inference independent of tensor order (#2259) by [@jordimas](https://github.com/jordimas)
 * Fix Gemma 4 conversion of heterogeneous configurations with Transformers 5.15 or later (#2252) by [@jordimas](https://github.com/jordimas)
 * Honor `--revision` for every Hugging Face Hub load in the Transformers converter (#2287) by [@jordimas](https://github.com/jordimas)
-* Update oneDNN to 3.5.3 on all platforms, and OpenBLAS to 0.3.34 in Arm wheels (#2256, #2254) by [@jordimas](https://github.com/jordimas)
-x
+* Update oneDNN to 3.5.3 on all platforms (#2256) by [@jordimas](https://github.com/jordimas)
+* Update OpenBLAS to 0.3.34 in Arm wheels (#2254) by [@jordimas](https://github.com/jordimas)
+
 ## [v4.9.4](https://github.com/OpenNMT/CTranslate2/releases/tag/v4.9.4) (2026-12-17)
 
 ### New features
