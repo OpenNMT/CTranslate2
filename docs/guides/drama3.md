@@ -10,10 +10,7 @@ Supported: offline synthesis, waveform decoding, and CPU reference-audio encodin
 for voice cloning. Unsupported: voice design, a dedicated multi-speaker API,
 speech editing or history, automatic long-text splitting, public streaming,
 and tensor batching. Independent requests can be submitted together and scheduled
-across execution replicas. Transcription is a separate speech-recognition task.
-
-Reference encoding requires a checkpoint converted with encoder weights. Existing
-decoder-only checkpoints still generate speech and accept precomputed reference codes.
+across execution replicas.
 
 ## Model conversion
 
