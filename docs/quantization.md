@@ -191,23 +191,73 @@ BF16.
 
 * NVIDIA GPU with Compute Capability >= 7.5
 
-CTranslate2 internally handles the compute type for AWQ quantization. AWQ is
-not currently supported by the MPS backend.
-In this mode, all model weights are stored in half precision and all layers are run in half precision. Other parameters like scale and zero are stored in ``int32``.
-
-**Steps to use AWQ Quantization:**
-
-* Download a AWQ quantized model from Hugging Face for example (TheBloke/Llama-2-7B-AWQ){https://huggingface.co/TheBloke/Llama-2-7B-AWQ} or quantize your own model with using this (AutoAWQ example){https://casper-hansen.github.io/AutoAWQ/examples/}.
-
-* Convert AWQ Quantized model to Ctranslate2 model:
-```bash
- ct2-transformers-converter --model TheBloke/Llama-2-7B-AWQ --copy_files tokenizer.model --output_dir ct2_model
-```
-
-* Run inference as usual with Ctranslate2:
-```bash
-model = ctranslate2.Generator('ct2_model', device='cuda')
-outputs = model.generate_batch([tokens])
-```
+AWQ quantization is only supported on CUDA.
 
 Currently, CTranslate2 only supports the GEMM and GEMV kernels for AWQ quantization.
+
+#### Supported input format
+
+The converter reads Transformers checkpoints in the AutoAWQ format, identified by
+`"quant_method": "awq"` in the `quantization_config` section of `config.json`.
+AWQ checkpoints saved in the `compressed-tensors` format, such as those produced
+by [LLM Compressor](https://github.com/vllm-project/llm-compressor), are not
+supported.
+
+AWQ conversion is available for the Gemma 3, Gemma 4, Llama, Mistral, Phi-3,
+Qwen2 and Qwen3 model families.
+
+#### Quantizing your own model
+
+You can skip this step if you already have a checkpoint in the AutoAWQ format.
+
+[AutoAWQ](https://github.com/casper-hansen/AutoAWQ) is deprecated and no longer
+maintained, so install it in a separate environment with the last versions it
+was tested with. It may not support recent model architectures.
+
+```bash
+python -m venv awq-env && source awq-env/bin/activate
+pip install torch==2.6.0 transformers==4.51.3 autoawq==0.2.9
+```
+
+Quantize a Transformers model, either a Hugging Face Hub name or a local
+directory, on an NVIDIA GPU:
+
+```python
+from awq import AutoAWQForCausalLM
+from transformers import AutoTokenizer
+
+source, output = "my-model-hf", "my-model-awq"
+
+model = AutoAWQForCausalLM.from_pretrained(source)
+tokenizer = AutoTokenizer.from_pretrained(source)
+
+model.quantize(
+    tokenizer,
+    quant_config={
+        "w_bit": 4,
+        "q_group_size": 128,
+        "zero_point": True,
+        "version": "GEMM",  # or "GEMV"
+    },
+)
+
+model.save_quantized(output)
+tokenizer.save_pretrained(output)
+```
+
+#### Converting and running
+
+Convert the AWQ checkpoint without `--quantization`, since the weights are
+already quantized:
+
+```bash
+ct2-transformers-converter --model my-model-awq --output_dir ct2_model \
+    --copy_files tokenizer.json tokenizer_config.json
+```
+
+Run inference as usual:
+
+```python
+generator = ctranslate2.Generator("ct2_model", device="cuda")
+outputs = generator.generate_batch([tokens])
+```
