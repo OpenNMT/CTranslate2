@@ -263,8 +263,11 @@ namespace ctranslate2 {
           (*_decoder)(decoding_options.start_step, prompt, state);
 
           decoding_options.start_step += prompt.dim(1);
-          decoding_options.return_prefix = false;
         }
+
+        // The remaining prompt tokens are decoded as a prefix and should not be returned,
+        // even when no tokens are forwarded above because the batch contains a prompt of length 1.
+        decoding_options.return_prefix = false;
       }
 
       const auto end_ids(std::visit(ResolveEndToken(vocabulary), options.end_token));

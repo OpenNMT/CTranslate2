@@ -632,7 +632,10 @@ class TestGeneration:
 
     @test_utils.only_on_linux
     @pytest.mark.parametrize("beam_size", [1, 2])
-    def test_transformers_generator_ignore_prompt_batch(self, tmp_dir, beam_size):
+    @pytest.mark.parametrize("short_prompt", ["Ċ The Ġfirst", "Ċ"])
+    def test_transformers_generator_ignore_prompt_batch(
+        self, tmp_dir, beam_size, short_prompt
+    ):
         converter = ctranslate2.converters.TransformersConverter("gpt2")
         output_dir = str(tmp_dir.join("ctranslate2_model"))
         output_dir = converter.convert(output_dir)
@@ -641,7 +644,7 @@ class TestGeneration:
         new_tokens = 2
         prompt = [
             "Ċ The Ġfirst Ġtime ĠI".split(),
-            "Ċ The Ġfirst".split(),
+            short_prompt.split(),
         ]
 
         results = generator.generate_batch(
@@ -654,6 +657,15 @@ class TestGeneration:
 
         for tokens, result in zip(prompt, results):
             assert len(result.sequences[0]) == new_tokens
+
+            expected_result = generator.generate_batch(
+                [tokens],
+                beam_size=beam_size,
+                min_length=new_tokens,
+                max_length=new_tokens,
+                include_prompt_in_result=False,
+            )[0]
+            assert result.sequences[0] == expected_result.sequences[0]
 
     @test_utils.only_on_linux
     def test_transformers_generator_static_prompt(self, tmp_dir):
