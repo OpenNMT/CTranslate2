@@ -89,11 +89,24 @@ namespace ctranslate2 {
     }
 
 
+    // Without a normalization between the layers, the residuals of a pre-norm encoder can exceed
+    // the FP16 range (e.g. Pegasus). An infinite value becomes NaN in the next LayerNorm.
+    static void clamp_fp16_residuals(StorageView& x) {
+      if (x.dtype() != DataType::FLOAT16)
+        return;
+      // FP16 maximum minus 1000, as in the reference implementations.
+      constexpr float limit = 65504.f - 1000.f;
+      ops::Min()(x, StorageView(float16_t(limit)), x);
+      ops::Max()(x, StorageView(float16_t(-limit)), x);
+    }
+
+
     void TransformerEncoderLayer::operator()(const StorageView& input,
                                              const StorageView* lengths,
                                              StorageView& output,
                                              const Padder* padder,
-                                             StorageView* position_bias) const {
+                                             StorageView* position_bias,
+                                             const bool clamp_residuals) const {
       PROFILE("TransformerEncoderLayer");
 
       const DataType dtype = input.dtype();
@@ -158,7 +171,11 @@ namespace ctranslate2 {
                         padder,
                         true,
                         position_bias);
+      if (clamp_residuals)
+        clamp_fp16_residuals(context);
       _ff(context, output);
+      if (clamp_residuals)
+        clamp_fp16_residuals(output);
     }
 
 
@@ -451,6 +468,7 @@ namespace ctranslate2 {
                     model.get_enum_value<EmbeddingsMerge>(scope + "/embeddings_merge"))
       , _embeddings_scale(build_embeddings_scale(model, scope, _embeddings))
       , _num_heads(model.get_attribute_with_default<int32_t>(scope + "/num_heads", 8))
+      , _pre_norm(model.get_flag_with_default(scope + "/pre_norm", true))
       , _compute_type(model.effective_compute_type())
       , _layernorm_embedding(build_optional_layer<LayerNorm>(model, scope + "/layernorm_embedding"))
       , _output_norm(build_optional_layer<LayerNorm>(model, scope + "/layer_norm"))
@@ -459,7 +477,7 @@ namespace ctranslate2 {
                   model,
                   scope + "/layer",
                   _num_heads,
-                  model.get_flag_with_default(scope + "/pre_norm", true),
+                  _pre_norm,
                   model.get_enum_value<ops::ActivationType>(scope + "/activation")))
       , _position_encoder(_layers.front()->get_self_attention().has_positional_embeddings()
                           ? nullptr
@@ -506,7 +524,8 @@ namespace ctranslate2 {
       StorageView* position_bias_ptr = _shared_position_bias ? &position_bias : nullptr;
 
       for (size_t l = 0; l < _layers.size(); ++l) {
-        (*_layers[l])(input, lengths_mask.get(), output, padder.get(), position_bias_ptr);
+        (*_layers[l])(input, lengths_mask.get(), output, padder.get(), position_bias_ptr,
+                      /*clamp_residuals=*/_pre_norm);
         if (l + 1 < _layers.size())
           input = std::move(output);
       }

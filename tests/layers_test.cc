@@ -352,6 +352,67 @@ INSTANTIATE_TEST_SUITE_P(CUDA, LayerDeviceFPTest,
                          fp_test_name);
 #endif
 #if defined(CT2_WITH_MPS) || defined(CT2_WITH_CUDA)
+class ResidualRangeModel : public models::Model {
+public:
+  // In every layer the given sublayer ("self_attention" or "ffn") adds "step" to one dimension
+  // and subtracts it from another, so the residuals reach num_layers * step.
+  ResidualRangeModel(Device device, const std::string& sublayer, float step, int num_layers = 4) {
+    const auto zeros = [](Shape shape) { return StorageView(std::move(shape), 0.f); };
+    register_variable("encoder/num_heads", StorageView(int32_t(1)));
+    register_variable("encoder/scale_embeddings", StorageView(int8_t(0)));
+    // ReLU returns 0 for NaN on the GPU and would hide an overflow between the two sublayers.
+    register_variable("encoder/activation",
+                      StorageView(static_cast<int32_t>(ops::ActivationType::GELU)));
+    register_variable("encoder/embeddings/weight", StorageView({2, 4}, std::vector<float>{
+        1, 2, 3, 4, 40, 30, 20, 10}));
+    const auto add_norm = [this](const std::string& name) {
+      register_variable(name + "/gamma", StorageView({4}, 1.f));
+      register_variable(name + "/beta", StorageView({4}, 0.f));
+    };
+    add_norm("encoder/layer_norm");
+    for (int i = 0; i < num_layers; ++i) {
+      const std::string layer = "encoder/layer_" + std::to_string(i);
+      add_norm(layer + "/self_attention/layer_norm");
+      add_norm(layer + "/ffn/layer_norm");
+      register_variable(layer + "/self_attention/linear_0/weight", zeros({12, 4}));
+      register_variable(layer + "/self_attention/linear_1/weight", zeros({4, 4}));
+      register_variable(layer + "/ffn/linear_0/weight", zeros({8, 4}));
+      register_variable(layer + "/ffn/linear_1/weight", zeros({4, 8}));
+      register_variable(layer + "/" + sublayer + "/linear_1/bias",
+                        StorageView({4}, std::vector<float>{step, -step, 0, 0}));
+    }
+    set_compute_type(device == gpu_device ? ComputeType::FLOAT16 : ComputeType::FLOAT32,
+                     device, 0);
+    set_device(device);
+  }
+protected:
+  std::unique_ptr<Model> clone() const override { return nullptr; }
+};
+
+TEST(GPULayerTest, EncoderResidualsStayFiniteInFloat16) {
+  SKIP_IF_NO_DEVICE(gpu_device);
+  // With 20000 the residuals reach 80000 and -80000, over the FP16 maximum of 65504. The two
+  // dimensions are clipped by the same factor, which the final LayerNorm cancels: this checks
+  // that nothing becomes infinite or NaN, it does not measure the error of the clipping.
+  for (const std::string sublayer : {"self_attention", "ffn"})
+    for (const float step : {100.f, 20000.f}) {
+      SCOPED_TRACE(sublayer + " " + std::to_string(step));
+      std::vector<std::vector<float>> outputs;
+      for (const Device device : {Device::CPU, gpu_device}) {
+        const ResidualRangeModel model(device, sublayer, step);
+        layers::TransformerEncoder encoder(model, "encoder");
+        const StorageView ids({1, 3}, std::vector<int32_t>{0, 1, 0}, device);
+        StorageView output(encoder.output_type(), device);
+        encoder({ids}, nullptr, output);
+        EXPECT_EQ(output.dtype(), device == gpu_device ? DataType::FLOAT16 : DataType::FLOAT32);
+        outputs.emplace_back(output.to_float32().to_vector<float>());
+      }
+      ASSERT_EQ(outputs[0].size(), outputs[1].size());
+      for (size_t i = 0; i < outputs[0].size(); ++i)
+        EXPECT_NEAR(outputs[1][i], outputs[0][i], 0.01f) << "index " << i;
+    }
+}
+
 class T5GemmaPrecisionModel : public models::Model {
 public:
   T5GemmaPrecisionModel(DataType saved_dtype, Device device, bool merged) {
