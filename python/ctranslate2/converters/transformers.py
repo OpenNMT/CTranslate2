@@ -1117,6 +1117,8 @@ class PegasusLoader(BartLoader):
         config.eos_token = tokenizer.eos_token
         config.unk_token = tokenizer.unk_token
         config.decoder_start_token = tokenizer.pad_token
+        # The encoder residuals can exceed the FP16 range.
+        config.add_attribute("requires_float32_activations", True)
 
 
 @register_loader("OPTConfig")
@@ -5117,6 +5119,8 @@ class T5Gemma2Loader(ModelLoader):
         config.unk_token = getattr(tokenizer, "unk_token", None)
         config.decoder_start_token = getattr(tokenizer, "bos_token", None)
         config.layer_norm_epsilon = model.config.encoder.text_config.rms_norm_eps
+        # The encoder and decoder residuals can exceed the FP16 range.
+        config.add_attribute("requires_float32_activations", True)
 
     def set_encoder(self, spec, encoder):
         encoder_emb_spec = (

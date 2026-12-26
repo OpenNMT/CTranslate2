@@ -374,6 +374,65 @@ INSTANTIATE_TEST_SUITE_P(CUDA, LayerDeviceFPTest,
                          fp_test_name);
 #endif
 #if defined(CT2_WITH_MPS) || defined(CT2_WITH_CUDA)
+class Float32ActivationsModel : public models::Model {
+public:
+  // Every layer adds 20000 to one dimension of the residuals and subtracts it from another.
+  Float32ActivationsModel(Device device, bool requires_float32_activations) {
+    config["requires_float32_activations"] = requires_float32_activations;
+    const auto zeros = [](Shape shape) { return StorageView(std::move(shape), 0.f); };
+    register_variable("encoder/num_heads", StorageView(int32_t(1)));
+    register_variable("encoder/scale_embeddings", StorageView(int8_t(0)));
+    register_variable("encoder/activation",
+                      StorageView(static_cast<int32_t>(ops::ActivationType::ReLU)));
+    register_variable("encoder/embeddings/weight", StorageView({2, 4}, std::vector<float>{
+        1, 2, 3, 4, 40, 30, 20, 10}));
+    const auto add_norm = [this](const std::string& name) {
+      register_variable(name + "/gamma", StorageView({4}, 1.f));
+      register_variable(name + "/beta", StorageView({4}, 0.f));
+    };
+    add_norm("encoder/layer_norm");
+    for (int i = 0; i < 4; ++i) {
+      const std::string layer = "encoder/layer_" + std::to_string(i);
+      add_norm(layer + "/self_attention/layer_norm");
+      add_norm(layer + "/ffn/layer_norm");
+      register_variable(layer + "/self_attention/linear_0/weight", zeros({12, 4}));
+      register_variable(layer + "/self_attention/linear_1/weight", zeros({4, 4}));
+      register_variable(layer + "/ffn/linear_0/weight", zeros({8, 4}));
+      register_variable(layer + "/ffn/linear_1/weight", zeros({4, 8}));
+      register_variable(layer + "/ffn/linear_1/bias",
+                        StorageView({4}, std::vector<float>{20000, -20000, 0, 0}));
+    }
+    set_compute_type(device == gpu_device ? ComputeType::FLOAT16 : ComputeType::FLOAT32,
+                     device, 0);
+    set_device(device);
+  }
+protected:
+  std::unique_ptr<Model> clone() const override { return nullptr; }
+};
+
+TEST(GPULayerTest, ConfigFlagKeepsActivationsInFloat32) {
+  SKIP_IF_NO_DEVICE(gpu_device);
+  const auto encode = [](const models::Model& model) {
+    layers::TransformerEncoder encoder(model, "encoder");
+    const StorageView ids({1, 3}, std::vector<int32_t>{0, 1, 0}, model.device());
+    StorageView output(encoder.output_type(), model.device());
+    // The residuals reach 80000 and -80000, over the FP16 maximum of 65504.
+    encoder({ids}, nullptr, output);
+    return output;
+  };
+
+  const Float32ActivationsModel model(gpu_device, true);
+  EXPECT_EQ(model.effective_compute_type(), ComputeType::FLOAT32);
+  EXPECT_EQ(model.get_variable("encoder/embeddings/weight").dtype(), DataType::FLOAT16);
+  EXPECT_EQ(model.get_variable("encoder/layer_0/ffn/linear_0/weight").dtype(), DataType::FLOAT16);
+  const StorageView output = encode(model);
+  EXPECT_EQ(output.dtype(), DataType::FLOAT32);
+  expect_storage_eq(output, encode(Float32ActivationsModel(Device::CPU, true)), 1e-4);
+
+  const Float32ActivationsModel unmarked_model(gpu_device, false);
+  EXPECT_EQ(unmarked_model.effective_compute_type(), ComputeType::FLOAT16);
+}
+
 class T5GemmaPrecisionModel : public models::Model {
 public:
   T5GemmaPrecisionModel(DataType saved_dtype, Device device, bool merged) {
