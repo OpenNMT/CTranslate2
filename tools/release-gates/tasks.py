@@ -6,13 +6,17 @@ CPU_THREADS = 2
 SQUAD_REVISION = "7b6d24c440a36b6815f21b70d25016731768db1f"
 
 
-def run_and_measure(infer, inputs, warmup_size=1, **kwargs):
-    """Consume warm-up and measured outputs, including lazy generators."""
+def run_and_measure(infer, inputs, warmup_size=1, passes=1, **kwargs):
+    """Consume warm-up and measured outputs, including lazy generators.
+
+    With several passes, return the last pass's outputs and the mean time per pass.
+    """
     warmup_size = min(warmup_size, max(1, len(inputs) // 2))
     list(infer(inputs[:warmup_size], **kwargs))
     start = time.perf_counter()
-    results = list(infer(inputs, **kwargs))
-    return results, time.perf_counter() - start
+    for _ in range(passes):
+        results = list(infer(inputs, **kwargs))
+    return results, (time.perf_counter() - start) / passes
 
 
 def _load_librispeech(limit):
@@ -132,7 +136,7 @@ def run_opus_bleu(limit=500, device="cpu", *, model_dir, compute_type="default")
             "compute_type": translator.compute_type}
 
 
-def run_t5gemma_generation(limit=50, device="cpu", *, model_dir, compute_type="default"):
+def run_t5gemma_generation(limit=50, device="cpu", *, model_dir, compute_type="default", passes=1):
     import transformers
     from datasets import load_dataset
 
@@ -147,7 +151,7 @@ def run_t5gemma_generation(limit=50, device="cpu", *, model_dir, compute_type="d
               for p in prompts]
     translator = load_task_model("t5gemma_generation", device, compute_type, model_dir)
     results, elapsed = run_and_measure(
-        translator.translate_batch, inputs, warmup_size=8,
+        translator.translate_batch, inputs, warmup_size=8, passes=passes,
         sampling_topk=1, max_decoding_length=64, max_batch_size=8)
     return {"tokens_per_sec": sum(len(r.hypotheses[0]) for r in results) / elapsed,
             "compute_type": translator.compute_type}
@@ -195,6 +199,8 @@ if __name__ == "__main__":
     run_p = sub.add_parser("run", parents=[worker_p])
     run_p.add_argument("--limit", type=int, default=0, help="0 = full task set")
     run_p.add_argument("--compute-type", choices=("default", "auto"), default="default")
+    run_p.add_argument("--passes", type=int, default=1,
+                       help="timed passes per process (t5gemma_generation only)")
     sub.add_parser("resolve", parents=[worker_p])
     conv_p = sub.add_parser("convert")
     conv_p.add_argument("task", choices=CONVERTERS)
@@ -202,6 +208,8 @@ if __name__ == "__main__":
     a = p.parse_args()
     if a.cmd in ("run", "resolve") and a.task in CONVERTERS and not a.model_dir:
         p.error(f"{a.task}: --model-dir is required")
+    if a.cmd == "run" and a.passes != 1 and (a.passes < 1 or a.task != "t5gemma_generation"):
+        p.error("--passes must be positive and is only supported by t5gemma_generation")
     if a.cmd == "convert":
         CONVERTERS[a.task](a.out_dir)
     elif a.cmd == "resolve":
@@ -211,5 +219,7 @@ if __name__ == "__main__":
         kw = {"device": a.device, "compute_type": a.compute_type, "limit": a.limit or None}
         if a.model_dir is not None and a.task in CONVERTERS:
             kw["model_dir"] = a.model_dir
+        if a.passes != 1:
+            kw["passes"] = a.passes
         json.dump(TASKS[a.task](**kw), sys.stdout)
         sys.stdout.write("\n")
