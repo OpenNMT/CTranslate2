@@ -162,9 +162,7 @@ TEST(TranslatorTest, PartialBatchSubmissionWaitsForPostedJobs) {
 TEST(TranslatorTest, SyncTranslateBatchWaitsForRemainingJobsOnException) {
   using namespace std::chrono_literals;
 
-  ReplicaPoolConfig pool_config;
-  pool_config.num_threads_per_replica = 1;
-  Translator translator(default_model_dir(), Device::CPU, ComputeType::DEFAULT, {0, 0}, false, pool_config);
+  Translator translator = default_translator(Device::CPU);
 
   std::promise<void> first_failed;
   std::promise<void> second_started;
@@ -217,18 +215,18 @@ TEST(TranslatorTest, ConsumeBatchesWaitsForRemainingJobsOnWriterException) {
     using Translator::consume_batches;
   };
 
-  ReplicaPoolConfig pool_config;
-  pool_config.num_threads_per_replica = 1;
-  TestTranslator translator(default_model_dir(), Device::CPU, ComputeType::DEFAULT, {0, 0}, false, pool_config);
+  TestTranslator translator(default_model_dir(), Device::CPU);
 
   std::promise<void> second_started;
+  std::promise<void> writer_threw;
   std::promise<void> allow_second_finish;
   auto second_can_finish = allow_second_finish.get_future().share();
   std::atomic<bool> second_finished{false};
 
   std::vector<Example> items = load_examples({{{"a"}, {"b"}}});
   VectorReader reader(items);
-  auto writer = [](int) {
+  auto writer = [&](int) {
+    writer_threw.set_value();
     throw std::runtime_error("writer boom");
   };
   auto work = [&](models::SequenceToSequenceReplica&, const Batch& batch) -> std::vector<int> {
@@ -241,11 +239,13 @@ TEST(TranslatorTest, ConsumeBatchesWaitsForRemainingJobsOnWriterException) {
   };
 
   auto second_started_future = second_started.get_future();
+  auto writer_threw_future = writer_threw.get_future();
   auto call = std::async(std::launch::async, [&] {
     translator.consume_batches<int>(reader, writer, work, /*max_batch_size=*/1, /*read_batch_size=*/2, BatchType::Examples);
   });
 
   EXPECT_EQ(second_started_future.wait_for(5s), std::future_status::ready);
+  EXPECT_EQ(writer_threw_future.wait_for(5s), std::future_status::ready);
   EXPECT_EQ(call.wait_for(100ms), std::future_status::timeout);
   allow_second_finish.set_value();
   EXPECT_THROW(call.get(), std::runtime_error);
