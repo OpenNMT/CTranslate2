@@ -178,7 +178,16 @@ namespace ctranslate2 {
       for (auto& promise : promises)
         futures.emplace_back(promise.get_future());
 
-      post_examples(examples, max_batch_size, batch_type, std::move(promises), func);
+      try {
+        post_examples(examples, max_batch_size, batch_type, std::move(promises), func);
+      } catch (...) {
+        // Unposted promises have been destroyed; wait for the jobs that were already posted.
+        for (const auto& future : futures) {
+          if (future.valid())
+            future.wait();
+        }
+        throw;
+      }
 
       return futures;
     }
@@ -223,19 +232,28 @@ namespace ctranslate2 {
       if (read_batch_size == 0)
         read_batch_size = (max_batch_size == 1 ? max_batch_size : max_batch_size * 16);
 
-      while (true) {
-        auto examples = batch_reader.get_next(read_batch_size, batch_type);
-        if (examples.empty())
-          break;
+      try {
+        while (true) {
+          auto examples = batch_reader.get_next(read_batch_size, batch_type);
+          if (examples.empty())
+            break;
 
-        auto futures = post_examples<Result>(examples, max_batch_size, batch_type, func);
-        for (auto& future : futures)
-          results.emplace(std::move(future));
+          auto futures = post_examples<Result>(examples, max_batch_size, batch_type, func);
+          for (auto& future : futures)
+            results.emplace(std::move(future));
 
-        pop_results(/*blocking=*/false);
+          pop_results(/*blocking=*/false);
+        }
+
+        pop_results(/*blocking=*/true);
+      } catch (...) {
+        while (!results.empty()) {
+          if (results.front().valid())
+            results.front().wait();
+          results.pop();
+        }
+        throw;
       }
-
-      pop_results(/*blocking=*/true);
     }
 
   private:
