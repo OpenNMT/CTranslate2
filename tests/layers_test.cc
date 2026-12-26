@@ -193,6 +193,28 @@ TEST_P(LayerDeviceFPTest, RotaryEmbedding) {
   }
 }
 
+TEST(LayerTest, RotaryEmbeddingOfWrongSize) {
+  StorageView x({1, 1, 2, 4}, 1.f);
+  for (const bool interleave : {true, false}) {
+    for (const dim_t dim : {0, 2, 4})
+      EXPECT_NO_THROW(layers::RotaryEmbeddings(dim, interleave).apply(x)) << dim;
+    for (const dim_t dim : {1, 3, 6, 1 << 30})
+      EXPECT_THROW(layers::RotaryEmbeddings(dim, interleave).apply(x), std::invalid_argument) << dim;
+  }
+}
+
+TEST(LayerTest, RotaryEmbeddingOfAnotherDepth) {
+  // The queries and the keys share the tables.
+  StorageView queries({1, 1, 2, 4}, 1.f);
+  StorageView keys({1, 1, 2, 8}, 1.f);
+  StorageView expected(keys);
+  layers::RotaryEmbeddings rotary_embeddings;
+  rotary_embeddings.apply(queries);
+  rotary_embeddings.apply(keys);
+  layers::RotaryEmbeddings().apply(expected);
+  expect_storage_eq(keys, expected);
+}
+
 TEST_P(LayerDeviceFPTest, RotaryEmbeddingAttentionScaling) {
   const Device device = GetParam().device;
   const DataType dtype = GetParam().dtype;

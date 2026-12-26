@@ -2023,8 +2023,8 @@ def test_phi3_awq_splits_gate_up_proj_on_the_output_axis(version):
         eos_token_id=2,
     )
     model = transformers.Phi3ForCausalLM(config).eval()
-    model.config.quantization_config = mock.Mock(
-        quant_method="awq", version=version, group_size=32, bits=4
+    model.config.quantization_config = transformers.AwqConfig(
+        version=version, group_size=32, bits=4
     )
     qkv_out = config.num_attention_heads * config.head_dim + 2 * (
         config.num_key_value_heads * config.head_dim

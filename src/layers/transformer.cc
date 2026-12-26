@@ -638,9 +638,23 @@ namespace ctranslate2 {
       return !_with_encoder_attention || !starts_with(name, "memory");
     }
 
+    // The layer and head numbers come from the model files.
+    static void check_alignment_layer(const dim_t layer, const dim_t num_layers) {
+      if (layer < 0 || layer >= num_layers)
+        throw std::invalid_argument("Invalid alignment layer " + std::to_string(layer)
+                                    + ": the decoder has " + std::to_string(num_layers)
+                                    + " layers");
+    }
+
     void TransformerDecoder::set_alignment_heads(const dim_t layer,
                                                  const dim_t num_heads_to_average) {
-      std::vector<dim_t> range(num_heads_to_average);
+      check_alignment_layer(layer, _layers.size());
+      if (num_heads_to_average < 0)
+        throw std::invalid_argument("Invalid number of alignment heads "
+                                    + std::to_string(num_heads_to_average));
+
+      // A model can be trained with a larger value: average all the heads in this case.
+      std::vector<dim_t> range(std::min(num_heads_to_average, _num_heads));
       std::iota(range.begin(), range.end(), dim_t(0));
 
       _alignment_heads.clear();
@@ -653,8 +667,14 @@ namespace ctranslate2 {
     void TransformerDecoder::set_alignment_heads(const std::vector<std::pair<dim_t, dim_t>>& alignment_heads) {
       _alignment_heads.clear();
       _alignment_heads.resize(_layers.size());
-      for (const auto& [layer, head] : alignment_heads)
+      for (const auto& [layer, head] : alignment_heads) {
+        check_alignment_layer(layer, _layers.size());
+        if (head < 0 || head >= _num_heads)
+          throw std::invalid_argument("Invalid alignment head " + std::to_string(head)
+                                      + ": the decoder has " + std::to_string(_num_heads)
+                                      + " attention heads");
         _alignment_heads[layer].push_back(head);
+      }
 
       _average_alignment_heads = false;
     }

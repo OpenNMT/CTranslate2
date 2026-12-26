@@ -1,3 +1,8 @@
+#include <cstring>
+#include <fstream>
+#include <iterator>
+
+#include <ctranslate2/layers/transformer.h>
 #include <ctranslate2/models/sequence_to_sequence.h>
 #include <ctranslate2/models/model_reader.h>
 #include <ctranslate2/models/language_model.h>
@@ -89,6 +94,123 @@ TEST(ModelTest, RejectsSerializedVariableZeroDimension) {
   } catch (const std::runtime_error& e) {
     EXPECT_NE(std::string(e.what()).find("invalid shape"), std::string::npos);
   }
+}
+
+// Returns the default test model with additional attributes in its model.bin.
+static models::ModelMemoryReader
+model_with_attributes(const std::vector<std::pair<std::string, int16_t>>& attributes) {
+  models::ModelMemoryReader reader("test_model");
+  for (const std::string filename : {"model.bin", "source_vocabulary.txt", "target_vocabulary.txt"}) {
+    std::ifstream file(default_model_dir() + "/" + filename, std::ios_base::binary);
+    std::string content((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+
+    if (filename == "model.bin") {
+      // The variables start after the binary version, the name of the specification,
+      // its revision, and the number of variables.
+      uint16_t spec_length = 0;
+      std::memcpy(&spec_length, content.data() + 4, sizeof (spec_length));
+      const size_t count_offset = 4 + 2 + spec_length + 4;
+      uint32_t count = 0;
+      std::memcpy(&count, content.data() + count_offset, sizeof (count));
+      count += attributes.size();
+      std::memcpy(&content[count_offset], &count, sizeof (count));
+
+      for (const auto& [name, value] : attributes) {
+        const uint16_t name_length = name.size() + 1;
+        const uint32_t num_items = 1;
+        std::string variable(reinterpret_cast<const char*>(&name_length), sizeof (name_length));
+        variable.append(name.c_str(), name_length);
+        variable.push_back(0);  // Rank.
+        variable.push_back(sizeof (value));
+        variable.append(reinterpret_cast<const char*>(&num_items), sizeof (num_items));
+        variable.append(reinterpret_cast<const char*>(&value), sizeof (value));
+        content.insert(count_offset + sizeof (count), variable);
+      }
+    }
+
+    reader.register_file(filename, content);
+  }
+  return reader;
+}
+
+TEST(ModelTest, RejectsInvalidAlignmentAttributes) {
+  const auto num_layers = [] {
+    const auto model = models::Model::load(default_model_dir());
+    int16_t n = 0;
+    while (model->layer_exists("decoder/layer_" + std::to_string(n)))
+      ++n;
+    return n;
+  }();
+
+  const auto load = [](const std::string& name, int16_t value) {
+    auto reader = model_with_attributes({{name, value}});
+    models::Model::load(reader)->as_sequence_to_sequence();
+  };
+
+  for (const int layer : {0, num_layers - 1, -1, -num_layers})
+    EXPECT_NO_THROW(load("decoder/alignment_layer", layer)) << layer;
+  for (const int layer : {int(num_layers), num_layers + 1, 1000, 32767, -num_layers - 1, -32768})
+    EXPECT_THROW(load("decoder/alignment_layer", layer), std::invalid_argument) << layer;
+
+  for (const int heads : {0, 1, 8, 9, 32767})
+    EXPECT_NO_THROW(load("decoder/alignment_heads", heads)) << heads;
+  for (const int heads : {-1, -32768})
+    EXPECT_THROW(load("decoder/alignment_heads", heads), std::invalid_argument) << heads;
+}
+
+TEST(ModelTest, AlignmentHeadsLargerThanTheDecoder) {
+  const auto get_attention = [](int16_t heads) {
+    auto reader = model_with_attributes({{"decoder/alignment_heads", heads}});
+    const auto model = models::Model::load(reader)->as_sequence_to_sequence();
+    TranslationOptions options;
+    options.return_attention = true;
+    return model->translate({{"آ", "ت", "ز", "م", "و", "ن"}}, {}, options).at(0).attention;
+  };
+
+  EXPECT_EQ(get_attention(9), get_attention(8));
+}
+
+TEST(ModelTest, RejectsInvalidNumberOfHeads) {
+  for (const std::string name : {"encoder/num_heads",
+                                 "decoder/num_heads",
+                                 "decoder/layer_0/self_attention/num_heads_kv"}) {
+    const auto load = [&name](int16_t value) {
+      auto reader = model_with_attributes({{name, value}});
+      models::Model::load(reader)->as_sequence_to_sequence();
+    };
+
+    for (const int heads : {1, 4, 8})
+      EXPECT_NO_THROW(load(heads)) << name << ' ' << heads;
+    for (const int heads : {0, -1})
+      EXPECT_THROW(load(heads), std::invalid_argument) << name << ' ' << heads;
+  }
+}
+
+TEST(ModelTest, RejectsMissingRotaryScalingFactors) {
+  const auto load = [](layers::RotaryScalingType scaling_type) {
+    const std::string scope = "decoder/layer_0/self_attention";
+    auto reader = model_with_attributes({{scope + "/rotary_dim", 0},
+                                         {scope + "/rotary_scaling_type", int16_t(scaling_type)}});
+    models::Model::load(reader)->as_sequence_to_sequence();
+  };
+
+  EXPECT_NO_THROW(load(layers::RotaryScalingType::Linear));
+  EXPECT_THROW(load(layers::RotaryScalingType::Su), std::invalid_argument);
+}
+
+TEST(ModelTest, RejectsInvalidAlignmentHeads) {
+  auto model = models::Model::load(default_model_dir())->as_sequence_to_sequence();
+  auto& encoder_decoder = dynamic_cast<models::EncoderDecoderReplica&>(*model);
+  auto& decoder = dynamic_cast<layers::TransformerDecoder&>(encoder_decoder.decoder());
+  const dim_t num_layers = decoder.initial_state().size() / 4;
+  const dim_t num_heads = 8;
+
+  using Heads = std::vector<std::pair<dim_t, dim_t>>;
+  EXPECT_NO_THROW(decoder.set_alignment_heads(Heads{{0, 0}, {num_layers - 1, num_heads - 1}}));
+  for (const auto& [layer, head] : Heads{{num_layers, 0}, {-1, 0}, {1000000, 0},
+                                         {0, num_heads}, {0, -1}, {0, 1000000}})
+    EXPECT_THROW(decoder.set_alignment_heads(Heads{{0, 0}, {layer, head}}), std::invalid_argument)
+      << layer << ' ' << head;
 }
 
 TEST(ModelTest, UpdateDecoderOutputLayer) {
