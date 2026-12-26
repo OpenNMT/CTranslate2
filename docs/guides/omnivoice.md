@@ -1,6 +1,6 @@
 # OmniVoice
 
-CTranslate2 provides experimental OmniVoice text-to-speech inference, including
+CTranslate2 provides experimental [OmniVoice](https://github.com/k2-fsa/OmniVoice) text-to-speech inference, including
 its bidirectional Qwen3 backbone and the decode half of the HiggsAudio V2 codec.
 PyTorch is required for conversion; synthesis uses the native runtime.
 
@@ -57,16 +57,9 @@ replicas cache a forward graph for the latest batch/sequence shape. Set
 
 ## Low-level API
 
-`ctranslate2.models.OmniVoice.forward` takes CPU INT32 IDs `[B,C,T]`, an audio
-mask `[B,T]` and lengths `[B]`, and returns logits `[B,C,T,V]`. `generate_tokens`
-also takes per-item target lengths and returns one CPU `[C,target_length]` tensor
-per input. Targets must initially contain only audio MASK tokens. Padded batches
-are supported. The scalar `seed` applies independently to each request; use
-`seeds=[17, 23]` to retain distinct request seeds when batching or reordering.
-`decode` accepts CPU INT32 codes `[B,C,T]` and returns FP32 PCM `[B,1,samples]`.
+`ctranslate2.models.OmniVoice` gives direct access to the model (`forward`,
+`generate_tokens`) and the audio decoder (`decode`) for callers who prepare their
+own token IDs. Padded batches are supported.
 
-Download-free tests compare logits, padding masks, generation and waveform
-samples against Transformers references, and check request seeds across padding
-and batch changes. Non-finite generation logits cause an error. Model-level
-speech quality, longer audio, additional languages, quantization and broader
-hardware coverage still require qualification.
+Speech quality, long audio, additional languages and quantized modes have not
+been fully validated.

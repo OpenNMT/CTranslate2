@@ -222,6 +222,25 @@ TEST(OpDeviceTest, SplitInvalidNumOutputs) {
   ASSERT_RAISES(ops::Split(0)(x, a, b, c), std::invalid_argument);
 }
 
+TEST(OpTest, RotaryOfWrongSize) {
+  const StorageView input({1, 1, 2, 4}, 1.f);
+  StorageView output;
+  for (const dim_t ndims : {0, 2, 4}) {
+    const StorageView table({2, ndims == 0 ? 4 : ndims}, 1.f);
+    EXPECT_NO_THROW(ops::Rotary(ndims, false)(input, table, table, output));
+  }
+  for (const dim_t ndims : {3, 6, 100, -2}) {
+    const StorageView table({2, 100}, 1.f);
+    EXPECT_THROW(ops::Rotary(ndims, false)(input, table, table, output), std::invalid_argument);
+  }
+}
+
+TEST(OpTest, TransposeOfWrongRank) {
+  const StorageView input({2, 3}, 1.f);
+  StorageView output;
+  EXPECT_THROW(ops::Transpose({2, 0, 1})(input, output), std::invalid_argument);
+}
+
 TEST(OpDeviceTest, GatherInPlaceStrictlyIncreasing) {
   StorageView data({4, 2}, std::vector<float>{1, 1, 2, 2, 3, 3, 4, 4});
   void* data_ptr = data.buffer();

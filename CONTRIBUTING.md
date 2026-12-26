@@ -151,11 +151,8 @@ To limit the size of the packages pushed to PyPI, some libraries are not include
 
 * `libcudart_static.a` (statically linked)
 * `libcublas.so.12` (dlopened at runtime in [`cublas_stub.cc`](https://github.com/OpenNMT/CTranslate2/blob/master/src/cuda/cublas_stub.cc))
-* `libcudnn.so.8` (dynamically linked)
-  * `libcudnn_ops_infer.so.8` (dlopened at runtime by `libcudnn.so.8`)
-  * `libcudnn_cnn_infer.so.8` (dlopened at runtime by `libcudnn.so.8`)
 
-One of the benefits of this dynamic loading is that multiple versions of cuBLAS and cuDNN are supported by the same binary. In particular, users can install any CUDA 12.x version as long as it provides `libcublas.so.12`.
+One of the benefits of this dynamic loading is that multiple versions of cuBLAS are supported by the same binary. In particular, users can install any CUDA 12.x version as long as it provides `libcublas.so.12`.
 
 The Python library only supports CUDA 12.x. C++ source code is always compatible with CUDA 11, possible to use CUDA 11 libraries during compilation to create CUDA 11.x support wheel.
 

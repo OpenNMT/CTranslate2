@@ -38,7 +38,7 @@ namespace ctranslate2 {
       , _dt_bias(float_param(model, scope + "/dt_bias"))
       , _norm_gamma(float_param(model, scope + "/norm/gamma"))
       , _l2_gamma(Shape{_key_dim}, 1.f / std::sqrt(static_cast<float>(_key_dim)), model.device()) {
-      if (_value_heads % _key_heads != 0
+      if (_key_heads <= 0 || _key_dim <= 0 || _value_heads % _key_heads != 0
           || _in_proj.output_size() != _conv_channels + _value_heads * _value_dim + 2 * _value_heads
           || _conv_kernel.dim(0) != _conv_channels || _norm_gamma.size() != _value_dim
           || _dt_bias.size() != _value_heads || _neg_exp_a_log.size() != _value_heads)
