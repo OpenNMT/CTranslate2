@@ -1,6 +1,8 @@
 """Download-free Whisper timestamp-rule integration checks."""
 
 import copy
+import json
+import shutil
 
 import numpy as np
 import pytest
@@ -137,3 +139,49 @@ def test_whisper_timestamp_rules_batch_and_beams(
                 # <|notimestamps|> disables this processor. The synthetic head
                 # deliberately keeps preferring 43, without timestamp pairing.
                 assert ids == [43] * len(ids)
+
+
+@pytest.mark.parametrize("fused_timestamp_rules", ["1", "0"])
+def test_whisper_token_ids_outside_output_layer(
+    timestamp_whisper, tmp_path, fused_timestamp_rules, monkeypatch
+):
+    """The token IDs come from the vocabulary and the configuration, not the weights."""
+    monkeypatch.setenv("CT2_USE_FUSED_TIMESTAMP_RULES", fused_timestamp_rules)
+    path = tmp_path / "model"
+    shutil.copytree(timestamp_whisper, path)
+    config = json.loads((path / "config.json").read_text(encoding="utf-8"))
+    tokens = json.loads((path / "vocabulary.json").read_text(encoding="utf-8"))
+    tokens[0] = ""  # Marks a multilingual model.
+    features = ctranslate2.StorageView.from_array(np.zeros((1, 4, 16), np.float32))
+
+    def load(tokens=tokens, lang_ids=(34, 35)):
+        config.update(alignment_heads=[[0, 0]], lang_ids=lang_ids)
+        (path / "config.json").write_text(json.dumps(config), encoding="utf-8")
+        (path / "vocabulary.json").write_text(json.dumps(tokens), encoding="utf-8")
+        return ctranslate2.models.Whisper(str(path), device="cpu")
+
+    def move_to_end(token):
+        return ["moved" if t == token else t for t in tokens] + [token]
+
+    model = load()
+    assert len(model.detect_language(features)[0]) == 2
+    assert len(model.align(features, [33], [[4, 5]], 16)[0].text_token_probs) == 2
+    assert model.generate(features, [[33]], max_length=8, return_no_speech_prob=True)
+
+    error = "outside of the output layer"
+    for lang_ids in ((34, 64), (34, -1)):
+        with pytest.raises(ValueError, match=error):
+            load(lang_ids=lang_ids).detect_language(features)
+    with pytest.raises(ValueError, match=error):
+        load(move_to_end("<|endoftext|>")).align(features, [33], [[4, 5]], 16)
+    with pytest.raises(ValueError, match=error):
+        load(move_to_end("<|nospeech|>")).generate(
+            features, [[33, 39]], max_length=8, return_no_speech_prob=True
+        )
+
+    model = load(tokens + ["<|0.48|>"])
+    for prompt in ([33], [33, 4]):
+        with pytest.raises(ValueError, match=error):
+            model.generate(features, [prompt], max_length=8)
+    # The additional token is not used without timestamps.
+    assert model.generate(features, [[33, 39]], max_length=8)
