@@ -54,8 +54,21 @@ namespace ctranslate2 {
   std::vector<T> get_results_from_futures(std::vector<std::future<T>> futures) {
     std::vector<T> results;
     results.reserve(futures.size());
-    for (auto& future : futures)
-      results.emplace_back(future.get());
+    std::exception_ptr exception;
+    for (auto& future : futures) {
+      if (exception) {
+        if (future.valid())
+          future.wait();
+      } else {
+        try {
+          results.emplace_back(future.get());
+        } catch (...) {
+          exception = std::current_exception();
+        }
+      }
+    }
+    if (exception)
+      std::rethrow_exception(exception);
     return results;
   }
 

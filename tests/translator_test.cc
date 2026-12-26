@@ -3,6 +3,11 @@
 #include <ctranslate2/decoding.h>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <future>
+#include <new>
+#include <stdexcept>
 #include <unordered_set>
 
 #include "test_utils.h"
@@ -101,6 +106,150 @@ class SearchVariantTest : public ::testing::TestWithParam<size_t> {
 
 static Translator default_translator(Device device = Device::CPU) {
   return Translator(default_model_dir(), device);
+}
+
+TEST(TranslatorTest, PartialBatchSubmissionWaitsForPostedJobs) {
+  using namespace std::chrono_literals;
+
+  class TestTranslator : public Translator {
+  public:
+    using Translator::Translator;
+    using Translator::post_examples;
+  };
+
+  struct State {
+    std::promise<void> submission_failed;
+    std::promise<void> finish_job;
+    std::future<void> can_finish = finish_job.get_future();
+    std::atomic<bool> job_finished{false};
+    size_t batches_submitted = 0;
+  } state;
+
+  struct BatchWork {
+    State& state;
+    bool original = true;
+
+    explicit BatchWork(State& state) : state(state) {}
+
+    BatchWork(const BatchWork& other) : state(other.state), original(false) {
+      if (other.original && ++state.batches_submitted == 2) {
+        state.submission_failed.set_value();
+        throw std::bad_alloc();
+      }
+    }
+
+    std::vector<int> operator()(models::SequenceToSequenceReplica&, const Batch&) const {
+      state.can_finish.wait();
+      state.job_finished = true;
+      return {1};
+    }
+  };
+
+  TestTranslator translator(default_model_dir(), Device::CPU);
+  const auto examples = load_examples({{{"a"}, {"b"}, {"c"}}});
+  auto submission_failed = state.submission_failed.get_future();
+  auto result = std::async(std::launch::async, [&] {
+    translator.post_examples<int>(examples, 1, BatchType::Examples, BatchWork(state));
+  });
+
+  EXPECT_EQ(submission_failed.wait_for(5s), std::future_status::ready);
+  EXPECT_EQ(result.wait_for(100ms), std::future_status::timeout);
+  state.finish_job.set_value();
+  EXPECT_THROW(result.get(), std::bad_alloc);
+  EXPECT_TRUE(state.job_finished.load());
+}
+
+TEST(TranslatorTest, SyncTranslateBatchWaitsForRemainingJobsOnException) {
+  using namespace std::chrono_literals;
+
+  Translator translator = default_translator(Device::CPU);
+
+  std::promise<void> first_failed;
+  std::promise<void> second_started;
+  std::promise<void> allow_second_finish;
+  auto second_can_finish = allow_second_finish.get_future().share();
+  std::atomic<bool> second_finished{false};
+  std::atomic<bool> second_callback_entered{false};
+
+  TranslationOptions options;
+  options.beam_size = 1;
+  options.max_decoding_length = 4;
+  options.callback = [&](GenerationStepResult step) {
+    if (step.batch_id == 0) {
+      first_failed.set_value();
+      throw std::runtime_error("callback boom");
+    }
+    if (!second_callback_entered.exchange(true)) {
+      second_started.set_value();
+      second_can_finish.wait();
+      second_finished = true;
+    }
+    return false;
+  };
+
+  const std::vector<std::vector<std::string>> batch = {
+    {"آ", "ت", "ز", "م", "و", "ن"},
+    {"آ", "ت", "ز", "م", "و", "ن"},
+  };
+
+  auto first_failed_future = first_failed.get_future();
+  auto second_started_future = second_started.get_future();
+  auto call = std::async(std::launch::async, [&] {
+    return translator.translate_batch(batch, options, /*max_batch_size=*/1);
+  });
+
+  EXPECT_EQ(first_failed_future.wait_for(5s), std::future_status::ready);
+  EXPECT_EQ(second_started_future.wait_for(5s), std::future_status::ready);
+  EXPECT_EQ(call.wait_for(100ms), std::future_status::timeout);
+  allow_second_finish.set_value();
+  EXPECT_THROW(call.get(), std::runtime_error);
+  EXPECT_TRUE(second_finished.load());
+}
+
+TEST(TranslatorTest, ConsumeBatchesWaitsForRemainingJobsOnWriterException) {
+  using namespace std::chrono_literals;
+
+  class TestTranslator : public Translator {
+  public:
+    using Translator::Translator;
+    using Translator::consume_batches;
+  };
+
+  TestTranslator translator(default_model_dir(), Device::CPU);
+
+  std::promise<void> second_started;
+  std::promise<void> writer_threw;
+  std::promise<void> allow_second_finish;
+  auto second_can_finish = allow_second_finish.get_future().share();
+  std::atomic<bool> second_finished{false};
+
+  std::vector<Example> items = load_examples({{{"a"}, {"b"}}});
+  VectorReader reader(items);
+  auto writer = [&](int) {
+    writer_threw.set_value();
+    throw std::runtime_error("writer boom");
+  };
+  auto work = [&](models::SequenceToSequenceReplica&, const Batch& batch) -> std::vector<int> {
+    if (batch.example_index.at(0) == 1) {
+      second_started.set_value();
+      second_can_finish.wait();
+      second_finished = true;
+    }
+    return {1};
+  };
+
+  auto second_started_future = second_started.get_future();
+  auto writer_threw_future = writer_threw.get_future();
+  auto call = std::async(std::launch::async, [&] {
+    translator.consume_batches<int>(reader, writer, work, /*max_batch_size=*/1, /*read_batch_size=*/2, BatchType::Examples);
+  });
+
+  EXPECT_EQ(second_started_future.wait_for(5s), std::future_status::ready);
+  EXPECT_EQ(writer_threw_future.wait_for(5s), std::future_status::ready);
+  EXPECT_EQ(call.wait_for(100ms), std::future_status::timeout);
+  allow_second_finish.set_value();
+  EXPECT_THROW(call.get(), std::runtime_error);
+  EXPECT_TRUE(second_finished.load());
 }
 
 #ifdef CT2_WITH_MPS
