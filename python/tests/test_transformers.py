@@ -172,6 +172,59 @@ def test_transformers_translation(
     assert output_tokens == expected_tokens
 
 
+@test_utils.on_available_devices
+def test_pegasus_float32_activations(tmp_dir, device):
+    torch = pytest.importorskip("torch")
+    transformers = pytest.importorskip("transformers")
+    from ctranslate2.converters.transformers import PegasusLoader
+
+    torch.manual_seed(0)
+    config = transformers.PegasusConfig(
+        vocab_size=32,
+        d_model=16,
+        encoder_layers=4,
+        decoder_layers=2,
+        encoder_attention_heads=2,
+        decoder_attention_heads=2,
+        encoder_ffn_dim=32,
+        decoder_ffn_dim=32,
+        max_position_embeddings=16,
+        activation_function="relu",
+        normalize_before=True,
+        normalize_embedding=False,
+    )
+    model = transformers.PegasusForConditionalGeneration(config).eval()
+    with torch.no_grad():
+        # The encoder residuals reach 80000, over the FP16 maximum of 65504.
+        for layer in model.model.encoder.layers:
+            layer.fc2.bias[:2] = torch.tensor([20000.0, -20000.0])
+        logits = model(
+            input_ids=torch.tensor([[5, 6, 7, 1]]),
+            decoder_input_ids=torch.tensor([[0, 8, 9, 10]]),
+        ).logits[0]
+    expected = logits.log_softmax(-1)[range(4), [8, 9, 10, 1]].numpy()
+
+    loader = PegasusLoader()
+    spec = loader.get_model_spec(model)
+    loader.set_vocabulary(spec, ["t%d" % i for i in range(config.vocab_size)])
+    tokenizer = mock.Mock(pad_token="t0", eos_token="t1", unk_token="t2")
+    loader.set_config(spec.config, model, tokenizer)
+    spec.validate()
+    spec.optimize(quantization="float16")
+    spec.save(str(tmp_dir))
+
+    with open(str(tmp_dir.join("config.json")), encoding="utf-8") as config_file:
+        assert json.load(config_file)["requires_float32_activations"] is True
+    translator = ctranslate2.Translator(
+        str(tmp_dir),
+        device=device,
+        compute_type="float32" if device == "cpu" else "float16",
+    )
+    assert translator.compute_type == "float32"
+    result = translator.score_batch([["t5", "t6", "t7", "t1"]], [["t8", "t9", "t10"]])
+    np.testing.assert_allclose(result[0].log_probs, expected, atol=1e-3, rtol=0)
+
+
 _TRANSFORMERS_GENERATION_TESTS = [
     (
         "bigcode/tiny_starcoder_py",

@@ -53,8 +53,7 @@ namespace ctranslate2 {
                       const StorageView* lengths,
                       StorageView& output,
                       const Padder* padder = nullptr,
-                      StorageView* position_bias = nullptr,
-                      bool clamp_residuals = false) const;
+                      StorageView* position_bias = nullptr) const;
 
       DataType output_type() const override {
         return _ff.output_type();
@@ -175,7 +174,6 @@ namespace ctranslate2 {
       const ParallelEmbeddings _embeddings;
       const std::unique_ptr<const StorageView> _embeddings_scale;
       const dim_t _num_heads;
-      const bool _pre_norm;
       const ComputeType _compute_type;
       const std::unique_ptr<const LayerNorm> _layernorm_embedding;
       const std::unique_ptr<const LayerNorm> _output_norm;
