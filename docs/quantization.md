@@ -196,54 +196,57 @@ AWQ quantization is only supported on CUDA and ROCm.
 
 Currently, CTranslate2 only supports the GEMM and GEMV kernels for AWQ quantization.
 
-#### Supported input format
+#### Checkpoint compatibility
 
-The converter reads Transformers checkpoints in the AutoAWQ format, identified by
-`"quant_method": "awq"` in the `quantization_config` section of `config.json`.
-AWQ checkpoints saved in the `compressed-tensors` format, such as those produced
-by [LLM Compressor](https://github.com/vllm-project/llm-compressor), are not
-supported.
+Use 4-bit AWQ GEMM checkpoints from [GPTQModel](https://github.com/ModelCloud/GPTQModel/wiki/AWQ).
+In `config.json`, look for `"quant_method": "awq"`, `"bits": 4`, and
+`"format": "gemm"` (or the legacy `"version": "gemm"`) under
+`quantization_config`. The converter also reads legacy GEMM and GEMV AWQ
+checkpoints. Packed GPTQ and `compressed-tensors` require a different importer.
 
 AWQ conversion is available for the Gemma 3, Gemma 4, Llama, Mistral, Phi-3,
 Qwen2 and Qwen3 model families.
 
 #### Quantizing your own model
 
-You can skip this step if you already have a checkpoint in the AutoAWQ format.
-
-[AutoAWQ](https://github.com/casper-hansen/AutoAWQ) is deprecated and no longer
-maintained, so install it in a separate environment with the last versions it
-was tested with. It may not support recent model architectures.
+Install GPTQModel in an environment with compatible CUDA-enabled PyTorch
+and CTranslate2. If you already have an AWQ checkpoint, skip to
+[Converting and running](#converting-and-running).
 
 ```bash
-python -m venv awq-env && source awq-env/bin/activate
-pip install torch==2.6.0 transformers==4.51.3 autoawq==0.2.9
+python -m pip install gptqmodel transformers
 ```
 
-Quantize a Transformers model, either a Hugging Face Hub name or a local
-directory, on an NVIDIA GPU:
+Put one representative calibration sample per line in `calibration.txt`.
+Set `source` to a Transformers model ID or local checkpoint directory.
 
 ```python
-from awq import AutoAWQForCausalLM
+from pathlib import Path
+
+import gptqmodel
+import torch
+from gptqmodel import GPTQModel
+from gptqmodel.quantization import AWQConfig, FORMAT
+from gptqmodel.utils.backend import BACKEND
 from transformers import AutoTokenizer
 
-source, output = "my-model-hf", "my-model-awq"
+source = "Qwen/Qwen2.5-0.5B-Instruct"
+output = "my-model-awq"
+lines = Path("calibration.txt").read_text(encoding="utf-8").splitlines()
+calibration = [line.strip() for line in lines if line.strip()]
 
-model = AutoAWQForCausalLM.from_pretrained(source)
-tokenizer = AutoTokenizer.from_pretrained(source)
-
-model.quantize(
-    tokenizer,
-    quant_config={
-        "w_bit": 4,
-        "q_group_size": 128,
-        "zero_point": True,
-        "version": "GEMM",  # or "GEMV"
-    },
-)
-
-model.save_quantized(output)
-tokenizer.save_pretrained(output)
+config = AWQConfig(bits=4, group_size=128, sym=False, format=FORMAT.GEMM)
+model = GPTQModel.load(source, quantize_config=config, dtype=torch.float16)
+calibration_config = getattr(gptqmodel, "CalibrationConfig", None)
+if calibration_config is None:
+    model.quantize(calibration, batch_size=1, backend=BACKEND.AWQ_TORCH)
+else:
+    model.quantize(
+        calibration_config(dataset=calibration, batch_size=1),
+        backend=BACKEND.AWQ_TORCH,
+    )
+model.save(output)
+AutoTokenizer.from_pretrained(source).save_pretrained(output)
 ```
 
 #### Converting and running
@@ -256,9 +259,14 @@ ct2-transformers-converter --model my-model-awq --output_dir ct2_model \
     --copy_files tokenizer.json tokenizer_config.json
 ```
 
-Run inference as usual:
+Run inference on CUDA with the copied tokenizer:
 
 ```python
+import ctranslate2
+from transformers import AutoTokenizer
+
+tokenizer = AutoTokenizer.from_pretrained("ct2_model")
+tokens = tokenizer.tokenize("The capital of France is")
 generator = ctranslate2.Generator("ct2_model", device="cuda")
 outputs = generator.generate_batch([tokens])
 ```
