@@ -104,5 +104,68 @@ class MetricValidationTest(unittest.TestCase):
         self.assertEqual(performance, set())
 
 
+class NoisyRunnerTest(unittest.TestCase):
+    def test_spread_raises_relative_thresholds_only(self):
+        base = {"wer": 0.1, "rtf_inverse": 100}
+        cand = {"wer": 0.125, "rtf_inverse": 85}
+        for spreads, perf_fails in ((None, True), ({"rtf_inverse": 0.05}, True),
+                                    ({"rtf_inverse": 0.2}, False),
+                                    ({"wer": 1.0, "rtf_inverse": 0.2}, False)):
+            with self.subTest(spreads=spreads):
+                results = judge("whisper_wer", base, cand, spreads)
+                self.assertEqual(results["rtf_inverse"].failed, perf_fails)
+                self.assertTrue(results["wer"].failed)
+
+    def test_baseline_spread(self):
+        self.assertAlmostEqual(run_gate.baseline_spread([90, 100, 110]), 0.2)
+        self.assertEqual(run_gate.baseline_spread([60, 100, 160]), run_gate.MAX_SPREAD_THRESHOLD)
+        self.assertEqual(run_gate.baseline_spread([0, 0, 0]), 0.0)
+
+    def _round(self, base, cand, confirmation=False):
+        base, cand = iter(base), iter(cand)
+
+        def result(py, *args, **kwargs):
+            return {"bleu": 30, "tokens_per_sec": next(base if py == "b" else cand)}
+
+        with patch.object(run_gate, "run_task", side_effect=result), \
+             contextlib.redirect_stdout(io.StringIO()):
+            return run_gate.measure_round("b", "c", "opus_bleu", 20, "cpu",
+                                          {"baseline": {}, "candidate": {}},
+                                          confirmation=confirmation)[1]
+
+    def test_uses_baseline_spread_applies_only_where_enabled(self):
+        # Pairs run b,c / c,b / b,c: baseline 100, 125, 100 (spread 25%); candidate median 85.
+        base, cand = (100, 125, 100), (85, 85, 85)
+        for enabled, expected in ((False, {"tokens_per_sec"}), (True, set())):
+            with self.subTest(enabled=enabled), \
+                    patch.object(run_gate, "uses_baseline_spread", return_value=enabled):
+                self.assertEqual(self._round(base, cand), expected)
+        with patch.object(run_gate, "uses_baseline_spread", return_value=True):
+            self.assertEqual(self._round((100, 104, 100), (85, 85, 85)), {"tokens_per_sec"})
+            # The confirmation round uses its own five baseline runs.
+            self.assertEqual(self._round((100, 100, 120, 100, 100), (85,) * 5, True), set())
+            self.assertEqual(self._round((100, 100, 104, 100, 100), (85,) * 5, True),
+                             {"tokens_per_sec"})
+
+    def test_repeated_passes_only_for_t5gemma_on_linux_x86_64(self):
+        for system, machine, task, expected in (
+            ("linux", "x86_64", "t5gemma_generation", 2),
+            ("linux", "aarch64", "t5gemma_generation", 1),
+            ("win32", "AMD64", "t5gemma_generation", 1),
+            ("darwin", "arm64", "t5gemma_generation", 1),
+            ("linux", "x86_64", "gemma_generation", 1),
+        ):
+            with self.subTest(system=system, machine=machine, task=task), \
+                    patch.object(run_gate.sys, "platform", system), \
+                    patch.object(run_gate.platform, "machine", return_value=machine), \
+                    patch.object(run_gate, "call_worker", return_value={}) as worker:
+                self.assertEqual(run_gate.measurement_passes(task), expected)
+                run_gate.run_task("py", task, 20, "cpu", "m")
+                args = worker.call_args.args[1]
+                self.assertEqual("--passes" in args, expected != 1)
+                if expected != 1:
+                    self.assertEqual(args[args.index("--passes") + 1], str(expected))
+
+
 if __name__ == "__main__":
     unittest.main()

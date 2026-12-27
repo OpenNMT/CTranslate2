@@ -36,3 +36,16 @@ class TimingTest(unittest.TestCase):
         with patch("tasks.time.perf_counter", side_effect=[0.0, 1.0]):
             run_and_measure(infer, [1, 2, 3], warmup_size=8)
         self.assertEqual(seen, [1, 1, 2, 3])
+
+    def test_passes_report_mean_time_per_pass_and_last_outputs(self):
+        calls = []
+
+        def infer(batch):
+            calls.append(list(batch))
+            return [len(calls)] * len(batch)
+
+        with patch("tasks.time.perf_counter", side_effect=[1.0, 7.0]):
+            results, elapsed = run_and_measure(infer, [1, 2, 3, 4], warmup_size=2, passes=2)
+        self.assertEqual(calls, [[1, 2], [1, 2, 3, 4], [1, 2, 3, 4]])
+        self.assertEqual(results, [3, 3, 3, 3])
+        self.assertEqual(elapsed, 3.0)
