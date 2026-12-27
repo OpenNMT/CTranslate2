@@ -4,16 +4,31 @@
 #include <cmath>
 #include <spdlog/spdlog.h>
 
+#ifdef CT2_WITH_MPS
+#  include "mps/kernels.h"
+#endif
+
 namespace ctranslate2 {
   namespace layers {
 
     static bool use_flash_for_attention(const models::Model& model,
-                                         const std::string& scope, bool requested) {
-      // The current flash kernels do not implement these attention settings.
-      return requested
-        && !model.get_attribute_with_default<float>(scope + "/attn_logit_softcapping", 0.f)
-        && !model.get_flag_with_default(scope + "/absolute_window", false)
-        && !model.get_flag_with_default(scope + "/output_gate", false);
+                                        const std::string& scope,
+                                        bool requested) {
+      const bool requires_generic = model.use_float32_activations()
+        || model.get_attribute_with_default<float>(scope + "/attn_logit_softcapping", 0.f)
+        || model.get_flag_with_default(scope + "/output_gate", false);
+      if (!requested || !requires_generic)
+        return requested
+          && (model.device() == Device::MPS
+              || model.get_attribute_with_default<int32_t>(scope + "/sliding_window", 0) == 0
+              || !model.get_flag_with_default(scope + "/absolute_window", false));
+      // Current fused kernels have no softcap or output-gate parameter. Preserve the model's
+      // semantics with the generic GPU path, rather than dropping its cap.
+      const auto& cache = model.kv_cache_type();
+      if (cache == "int8" || cache == "int5" || cache == "int4")
+        throw std::invalid_argument(
+            "Quantized KV caches do not support attention logit softcapping, output gating, or float32 activations");
+      return false;
     }
 
     FeedForwardNetwork::FeedForwardNetwork(const models::Model& model,
@@ -72,7 +87,7 @@ namespace ctranslate2 {
                                                      const bool pre_norm,
                                                      const ops::ActivationType activation_type,
                                                      const bool use_flash_attention)
-      : _self_attention(!use_flash_attention ? std::unique_ptr<AttentionLayer>(new MultiHeadAttention(model,
+      : _self_attention(!use_flash_for_attention(model, scope + "/self_attention", use_flash_attention) ? std::unique_ptr<AttentionLayer>(new MultiHeadAttention(model,
                         scope + "/self_attention",
                         num_heads,
                         /*self_attention=*/true,
@@ -104,8 +119,16 @@ namespace ctranslate2 {
                                         && _pre_feedforward_layer_norm && _post_feedforward_layer_norm;
 
       if (pre_post_layer_norm) {
-        StorageView hidden(dtype, device);
-        StorageView context(dtype, device);
+        const DataType activation_dtype = _input_layer_norm->output_type();
+        StorageView hidden(activation_dtype, device);
+        StorageView context(activation_dtype, device);
+        StorageView promoted;
+        const StorageView* residual = &input;
+        if (_post_attention_layer_norm->output_type() == DataType::FLOAT32
+            && input.dtype() != DataType::FLOAT32) {
+          promoted = input.to_float32();
+          residual = &promoted;
+        }
 
         (*_input_layer_norm)(input, hidden);
 
@@ -126,18 +149,18 @@ namespace ctranslate2 {
         (*_post_attention_layer_norm)(context, output);
 
         // residual + hidden_states
-        ops::Add()(input, output, output);
+        ops::Add()(*residual, output, output);
 
         context = std::move(output);
         (*_pre_feedforward_layer_norm)(context, output);
         hidden = std::move(output);
 
         // mlp
-        _ff(hidden, output);
+        StorageView feedforward(activation_dtype, device);
+        _ff(hidden, feedforward);
 
         // post_feedforward_layernorm
-        hidden = std::move(output);
-        (*_post_feedforward_layer_norm)(hidden, output);
+        (*_post_feedforward_layer_norm)(feedforward, output);
 
         // residual + hidden_states
         ops::Add()(context, output, output);
@@ -233,8 +256,16 @@ namespace ctranslate2 {
 
       const bool pre_post_layer_norm = _post_feedforward_layer_norm && _pre_feedforward_layer_norm;
       if (pre_post_layer_norm) {
-        StorageView hidden(dtype, device);
-        StorageView context(dtype, device);
+        const DataType activation_dtype = _input_layer_norm->output_type();
+        StorageView hidden(activation_dtype, device);
+        StorageView context(activation_dtype, device);
+        StorageView promoted;
+        const StorageView* residual = &input;
+        if (_post_attention_layer_norm->output_type() == DataType::FLOAT32
+            && input.dtype() != DataType::FLOAT32) {
+          promoted = input.to_float32();
+          residual = &promoted;
+        }
         (*_input_layer_norm)(input, hidden);
 
         if (_has_merged_encoder_attention) {
@@ -266,7 +297,7 @@ namespace ctranslate2 {
                              offset);
         }
         (*_post_attention_layer_norm)(context, output);
-        ops::Add()(output, input, output);
+        ops::Add()(output, *residual, output);
 
         if (_encoder_attention) {
             StorageView cross_attn_in = output;  // save for residual
@@ -300,10 +331,10 @@ namespace ctranslate2 {
         (*_pre_feedforward_layer_norm)(context, output);
         hidden = std::move(output);
 
-        _ff(hidden, output);
+        StorageView feedforward(activation_dtype, device);
+        _ff(hidden, feedforward);
 
-        hidden = std::move(output);
-        (*_post_feedforward_layer_norm)(hidden, output);
+        (*_post_feedforward_layer_norm)(feedforward, output);
         ops::Add()(output, context, output);
 
         // Gemma 4 layer scalar
@@ -413,10 +444,13 @@ namespace ctranslate2 {
       // The attribute can either be a boolean flag or the actual scale value.
       if (!scale || (scale->dtype() == DataType::INT8 && scale->as_scalar<int8_t>()))
         value = StorageView(std::sqrt(static_cast<float>(embeddings.output_size())));
-      else if (scale->dtype() != DataType::INT8 && scale->as_scalar<float>() != 1.f)
-        value = *scale;
       else
+        value = StorageView(scale->dtype() == DataType::INT8 ? 1.f : scale->as_scalar<float>());
+
+      const float factor = value.as_scalar<float>();
+      if (factor == 1.f)
         return nullptr;
+      value = StorageView(factor);
 
       return std::make_unique<StorageView>(value.to(embeddings.output_type()));
     }
@@ -552,6 +586,11 @@ namespace ctranslate2 {
                   model.get_enum_value<ops::ActivationType>(scope + "/activation"),
                   _use_flash_attention,
                   _alibi.get()))
+      , _mps_compact_cache(_device == Device::MPS
+                          && std::all_of(_layers.begin(), _layers.end(), [](const auto& layer) {
+                            return dynamic_cast<const FlashMultiHeadAttention*>(
+                              layer->get_self_attention()) != nullptr;
+                          }))
       , _has_linear_attention(std::any_of(_layers.begin(), _layers.end(),
                                           [](const auto& layer) { return layer->has_linear_attention(); }))
       , _position_encoder(first_self_attention().has_positional_embeddings()
@@ -559,6 +598,7 @@ namespace ctranslate2 {
                           : build_position_encoder(model, scope + "/position_encodings", _embeddings))
       , _with_encoder_attention(_layers.front()->has_cross_attention())
       , _proj(model, scope + "/projection")
+      , _fp32_logits(!_with_encoder_attention && _proj.supports_float32_output())
       , _sliding_window(model.get_attribute_with_default<int32_t>(scope + "/sliding_window", 0))
       , _tensor_parallel(model.tensor_parallel())
       , _final_logit_softcapping(model.get_attribute_with_default<float>(scope + "/final_logit_softcapping", 0.f))
@@ -638,6 +678,19 @@ namespace ctranslate2 {
       return !_with_encoder_attention || !starts_with(name, "memory");
     }
 
+    void TransformerDecoder::gather_state(const std::string& name, StorageView& value,
+                                          const StorageView& indices, dim_t cache_length,
+                                          StorageView& scratch) const {
+#ifdef CT2_WITH_MPS
+      if (_mps_compact_cache && cache_length > 0
+          && (starts_with(name, "self_keys_") || starts_with(name, "self_values_"))) {
+        mps::gather_compact_kv_inplace(value, indices, cache_length, scratch);
+        return;
+      }
+#endif
+      Decoder::gather_state(name, value, indices, cache_length, scratch);
+    }
+
     // The layer and head numbers come from the model files.
     static void check_alignment_layer(const dim_t layer, const dim_t num_layers) {
       if (layer < 0 || layer >= num_layers)
@@ -714,6 +767,13 @@ namespace ctranslate2 {
       return decode(ids, &lengths, -1, state, &logits, attention);
     }
 
+    bool TransformerDecoder::set_sequence_length_hint(dim_t length) {
+      bool dynamic = false;
+      for (const auto& layer : _layers)
+        dynamic = layer->set_sequence_length_hint(length) || dynamic;
+      return dynamic;
+    }
+
     void TransformerDecoder::decode(const StorageView& ids,
                                     const StorageView* lengths,
                                     dim_t step,
@@ -722,6 +782,8 @@ namespace ctranslate2 {
                                     StorageView* attention,
                                     bool return_logits) {
       PROFILE("TransformerDecoder");
+      if (step < 0)
+        set_sequence_length_hint(0);
       const DataType dtype = output_type();
       const Device device = ids.device();
       const bool is_sequence = ids.rank() > 1;
@@ -749,7 +811,8 @@ namespace ctranslate2 {
       // Merged attention applies each layer's window to decoder keys only.
       // Legacy chunking also mistakes packed token features for the time axis.
       const dim_t sliding_window =
-          _layers.front()->has_merged_encoder_attention() ? 0 : _sliding_window;
+          (_layers.front()->has_merged_encoder_attention() || _mps_compact_cache)
+            ? 0 : _sliding_window;
       dim_t max_time;
 
       if (sliding_window > 0 && layer_in.dim(1) > sliding_window) {
@@ -770,7 +833,7 @@ namespace ctranslate2 {
         lengths = input_lengths.get();
       }
 
-      bool multi_query = first_self_attention().multi_query();
+      bool multi_query = first_self_attention().interleaved_length_mask();
 
       if (lengths) {
         if (allow_padding_removal) {
@@ -954,7 +1017,10 @@ namespace ctranslate2 {
           ops::Mul()(layer_in, *_outputs_scale, layer_in);
 
         if (return_logits) {
-          _proj(layer_in, *outputs);
+          if (_fp32_logits)
+            _proj.forward_float32(layer_in, *outputs);
+          else
+            _proj(layer_in, *outputs);
           if (_final_logit_softcapping != 0.f) {
             // logits = tanh(logits / cap) * cap  — squashes logits to (-cap, cap)
             const auto dtype = outputs->dtype();
@@ -962,6 +1028,7 @@ namespace ctranslate2 {
             ops::Mul()(*outputs, StorageView(1.f / _final_logit_softcapping).to(dtype), *outputs);
             ops::Tanh()(*outputs, *outputs);
             ops::Mul()(*outputs, StorageView(_final_logit_softcapping).to(dtype), *outputs);
+            mask_padded_logits(*outputs);
           }
         } else
           *outputs = std::move(layer_in);

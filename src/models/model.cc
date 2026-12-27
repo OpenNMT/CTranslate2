@@ -165,8 +165,11 @@ namespace ctranslate2 {
 
     Model::~Model() {
       if (!_variable_index.empty()) {
+        if (_device == Device::MPS)
+          synchronize_device(_device, _device_index);  // Retain weights until queued work finishes.
         _variable_index.clear();
-        synchronize_device(_device, _device_index);  // Wait for asynchronous deallocations.
+        if (_device != Device::MPS)
+          synchronize_device(_device, _device_index);  // Wait for asynchronous deallocations.
       }
     }
 
@@ -217,6 +220,9 @@ namespace ctranslate2 {
         std::tie(weight_dtype, float_dtype) = compute_type_to_data_type(_effective_compute_type);
         if (float32_activations)
           weight_dtype = DataType::FLOAT16;
+        if (_kv_cache_type != "auto" && float_dtype != DataType::FLOAT16)
+          throw std::invalid_argument(
+              "Explicit MPS KV cache formats require float16 activations");
         if (_use_flash_attention && (float_dtype != DataType::FLOAT16 && float_dtype != DataType::BFLOAT16))
           throw std::runtime_error("FlashAttention only support fp16 and bf16 data type");
 
@@ -322,7 +328,9 @@ namespace ctranslate2 {
     }
 
     bool Model::is_convertible(const StorageView& variable, const std::string& name) const {
-      return !variable.is_scalar() && name.find("_scale") == std::string::npos;
+      return !variable.is_scalar() && name.find("_scale") == std::string::npos
+             && !ends_with(name, "/rotary_scaling_long_factor")
+             && !ends_with(name, "/rotary_scaling_short_factor");
     }
 
     void Model::ensure_dtype(const std::string& name,
@@ -585,23 +593,31 @@ namespace ctranslate2 {
       return VARIABLE_TYPE::OTHERS;
     }
 
-    std::shared_ptr<const Model> Model::load(const std::string& path,
-                                             Device device,
-                                             int device_index,
-                                             ComputeType compute_type,
-                                             bool use_flash_attention,
-                                             bool tensor_parallel) {
+    std::shared_ptr<const Model>
+    Model::load(const std::string& path, Device device, int device_index,
+                ComputeType compute_type, bool use_flash_attention,
+                bool tensor_parallel, const std::string& kv_cache_type) {
       ModelFileReader model_reader(path);
-      return load(model_reader, device, device_index, compute_type, use_flash_attention, tensor_parallel);
+      return load(model_reader, device, device_index, compute_type,
+                  use_flash_attention, tensor_parallel, kv_cache_type);
     }
 
-    std::shared_ptr<const Model> Model::load(ModelReader& model_reader,
-                                             Device device,
-                                             int device_index,
-                                             ComputeType compute_type,
-                                             bool use_flash_attention,
-                                             bool tensor_parallel) {
+    std::shared_ptr<const Model>
+    Model::load(ModelReader& model_reader, Device device, int device_index,
+                ComputeType compute_type, bool use_flash_attention,
+                bool tensor_parallel, const std::string& kv_cache_type) {
       const cpu::ScopedDisableCacheOnFree disable_cache_on_free;
+      const std::string cache_type =
+          kv_cache_type == "fp16" ? "float16" : kv_cache_type;
+      if (cache_type != "auto" && cache_type != "float16" &&
+          cache_type != "int8" && cache_type != "int5" && cache_type != "int4")
+        throw std::invalid_argument(
+            "kv_cache_type must be auto, float16, int8, int5, or int4");
+      if (cache_type != "auto" &&
+          (device != Device::MPS || !use_flash_attention || tensor_parallel))
+        throw std::invalid_argument(
+            "Explicit KV cache formats require MPS flash_attention=True "
+            "without tensor parallelism");
       {
         // Log the system configuration the first time a model is loaded.
         static std::once_flag log_once;
@@ -641,7 +657,11 @@ namespace ctranslate2 {
         spec_revision = 1;
       }
 
+      if (cache_type != "auto" && spec != "TransformerDecoderSpec")
+        throw std::invalid_argument("Explicit KV cache formats currently "
+                                    "support decoder-only Transformers");
       auto model = create_model(spec);
+      model->_kv_cache_type = cache_type;
       model->_binary_version = binary_version;
       model->_spec_revision = spec_revision;
       model->_use_flash_attention = use_flash_attention;
@@ -942,8 +962,9 @@ namespace ctranslate2 {
         std::shared_ptr<const Model> model;
 
         if (models.empty())
-          model = Model::load(*model_reader, device, device_index, compute_type,
-                              use_flash_attention, tensor_parallel);
+          model =
+              Model::load(*model_reader, device, device_index, compute_type,
+                          use_flash_attention, tensor_parallel, kv_cache_type);
         else
           model = models.back()->copy_to(device, device_index);
 

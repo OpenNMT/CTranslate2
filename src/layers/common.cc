@@ -6,6 +6,9 @@
 #include "ctranslate2/ops/activation.h"
 #include "cpu/backend.h"
 #include "dispatch.h"
+#ifdef CT2_WITH_MPS
+#include "mps/kernels.h"
+#endif
 
 namespace ctranslate2 {
   namespace layers {
@@ -54,9 +57,11 @@ namespace ctranslate2 {
 
     Embeddings::Embeddings(const models::Model& model, const std::string& scope)
       : _embeddings(model.get_variable(scope + "/weight"))
-      , _output_type(get_default_float_type(model.effective_compute_type()))
-      , _promote_to_float32(model.device() != Device::CPU
-                           && model.get_flag_with_default("float32_activations", false))
+      , _output_type(model.use_float32_activations() ? DataType::FLOAT32
+                     : get_default_float_type(model.effective_compute_type()))
+      , _promote_to_float32(model.use_float32_activations()
+                           || (model.device() != Device::CPU
+                               && model.get_flag_with_default("float32_activations", false)))
       , _qscale(model.get_variable_if_exists(scope + "/weight_scale"))
     {
     }
@@ -307,7 +312,8 @@ namespace ctranslate2 {
       , _partial_bias(_weight.device(), _bias ? _bias->dtype() : DataType::FLOAT32)
       , _partial_qscale(_weight.device(), DataType::FLOAT32)
       , _partial_u8_shift_compensation(_weight.device(), DataType::INT32)
-      , _output_type(get_default_float_type(model.effective_compute_type()))
+      , _output_type(model.use_float32_activations() ? DataType::FLOAT32
+                     : get_default_float_type(model.effective_compute_type()))
       , _quant_method(model.quant_method())
       , _quant_group_size(_quant_method == models::QUANTIZATION_TYPE::AWQ_GEMV
                             ? model.config.at("quantization_group_size").get<dim_t>()
@@ -363,6 +369,44 @@ namespace ctranslate2 {
         _partial_qscale.clear();
         _partial_u8_shift_compensation.clear();
       }
+    }
+
+    bool Dense::supports_float32_output() const {
+#ifdef CT2_WITH_MPS
+      return _weight.device() == Device::MPS && _weight.dtype() == DataType::FLOAT16
+             && !_packed_weight && !_qscale && !_qzero && !_activation_type;
+#else
+      return false;
+#endif
+    }
+
+    void Dense::forward_float32(const StorageView& input, StorageView& output) const {
+#ifdef CT2_WITH_MPS
+      if (!supports_float32_output() || input.device() != Device::MPS ||
+          (input.dtype() != DataType::FLOAT16 && input.dtype() != DataType::FLOAT32) || output.device() != Device::MPS ||
+          output.dtype() != DataType::FLOAT32 || &input == &output)
+        throw std::invalid_argument("Unsupported precise MPS output projection");
+      const auto& weight = _partial_weight.empty() ? _weight : _partial_weight;
+      const auto* bias = _partial_bias.empty() ? _bias : &_partial_bias;
+      if (input.rank() < 2 || input.dim(-1) != weight.dim(1))
+        throw std::invalid_argument("Invalid precise MPS output projection dimensions");
+      Shape shape(input.shape());
+      shape.back() = weight.dim(0);
+      output.resize(shape);
+      if (input.dtype() == DataType::FLOAT32) {
+        _gemm_op(input, weight, output, nullptr, bias);
+        return;
+      }
+      const bool float_bias = bias && bias->dtype() == DataType::FLOAT32;
+      mps::gemm_f16_f32_output(input.data<float16_t>(), weight.data<float16_t>(),
+                               bias && !float_bias ? bias->data<float16_t>() : nullptr,
+                               output.data<float>(), input.size()/weight.dim(1),
+                               weight.dim(0), weight.dim(1));
+      if (float_bias)
+        ops::BiasAdd()(output, *bias, output);
+#else
+      throw std::invalid_argument("Precise output projection requires MPS");
+#endif
     }
 
     void Dense::operator()(const StorageView& input, StorageView& output, const StorageView* residual) const {
@@ -496,28 +540,55 @@ namespace ctranslate2 {
       , _use_residual(model.get_flag_with_default((scope + "/layer_norm_use_residual"), false))
       , _round_before_scale(model.config.contains("rms_norm_round_before_scale")
                             && model.config.at("rms_norm_round_before_scale").get<bool>()) {
+      _output_type = _gamma.dtype();
+      _float32_math = !_beta && model.use_float32_residuals();
+      if (_float32_math) {
+        _output_type = DataType::FLOAT32;
+        if (_gamma.dtype() != DataType::FLOAT32) {
+          _scaled_gamma = _gamma.to_float32();
+          synchronize_stream(_gamma.device());
+        }
+      }
       auto epsilon_it = model.config.find("layer_norm_epsilon");
       if (epsilon_it == model.config.end() || epsilon_it->is_null())
         _epsilon = _beta ? 1e-5 : 1e-6;
       else
         _epsilon = epsilon_it->get<float>();
+
     }
 
     DataType LayerNorm::output_type() const {
-      return _gamma.dtype();
+      return _output_type;
     }
 
     dim_t LayerNorm::output_size() const {
       return _gamma.size();
     }
 
+    const StorageView& LayerNorm::gamma() const {
+      return _scaled_gamma.empty() ? _gamma : _scaled_gamma;
+    }
+
     void LayerNorm::operator()(const StorageView& input, StorageView& output) const {
+      if (_float32_math) {
+        StorageView promoted;
+        const StorageView* x = &input;
+        if (input.dtype() != DataType::FLOAT32) {
+          promoted = input.to_float32();
+          x = &promoted;
+        }
+        StorageView normalized(DataType::FLOAT32, input.device());
+        ops::RMSNorm(_epsilon, _use_residual, _round_before_scale)(gamma(), *x, normalized);
+        output = _output_type == DataType::FLOAT32
+          ? std::move(normalized) : normalized.to(_output_type);
+        return;
+      }
       if (_beta) {
         const ops::LayerNorm norm_op(-1, _epsilon);
-        norm_op(*_beta, _gamma, input, output);
+        norm_op(*_beta, gamma(), input, output);
       } else {
         const ops::RMSNorm norm_op(_epsilon, _use_residual, _round_before_scale);
-        norm_op(_gamma, input, output);
+        norm_op(gamma(), input, output);
       }
     }
 
@@ -528,8 +599,7 @@ namespace ctranslate2 {
       if (!_beta)
         return false;
 
-      return ops::LayerNorm(-1, _epsilon).try_fused_bias_residual(*_beta,
-                                                                  _gamma,
+      return ops::LayerNorm(-1, _epsilon).try_fused_bias_residual(*_beta, gamma(),
                                                                   input,
                                                                   bias,
                                                                   residual,

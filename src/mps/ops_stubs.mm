@@ -3,36 +3,16 @@
 #include "ctranslate2/ops/awq/dequantize_awq.h"
 #include "ctranslate2/ops/awq/gemm.h"
 #include "ctranslate2/ops/awq/gemv.h"
-#include "ctranslate2/ops/conv_transpose1d.h"
 #include "ctranslate2/ops/dequantize_fp8.h"
-#include "ctranslate2/ops/flash_attention.h"
-#include "ctranslate2/ops/moe_topk.h"
 #include "ctranslate2/ops/lstm_cell.h"
+#include "ctranslate2/ops/moe_topk.h"
 #include "ctranslate2/ops/nccl_ops.h"
-#include "ctranslate2/ops/snake.h"
 #include "type_dispatch.h"
 
 namespace ctranslate2 {
   namespace ops {
 
 #define THROW_MPS(NAME) throw std::runtime_error("MPS " #NAME " not implemented");
-
-    template<>
-    void FlashAttention::compute<Device::MPS>(StorageView&,
-                                               StorageView&,
-                                               StorageView&,
-                                               StorageView&,
-                                               StorageView*,
-                                               StorageView*,
-                                               StorageView*,
-                                               bool,
-                                               StorageView*,
-                                               StorageView*,
-                                               bool,
-                                               StorageView*,
-                                               dim_t) const {
-      THROW_MPS(FlashAttention)
-    }
 
     template<>
     void DequantizeAwq::dequantize<Device::MPS, int32_t, float16_t>(
@@ -117,6 +97,7 @@ namespace ctranslate2 {
                                               StorageView&) const {
       THROW_MPS(MoeTopK)
     }
+
 
 #undef THROW_MPS
 

@@ -3,6 +3,7 @@
 #ifdef __APPLE__
 
 #include "ctranslate2/types.h"
+#include <stdexcept>
 
 namespace ctranslate2 {
   class StorageView;
@@ -204,6 +205,9 @@ namespace ctranslate2 {
                   int activation = -1);
 
     bool supports_gemm_type(DataType dtype);
+    void gemm_f16_f32_output(const float16_t* input, const float16_t* weight,
+                              const float16_t* bias, float* output,
+                              dim_t rows, dim_t columns, dim_t depth);
 
     // Drops cached output-major weight metadata before the backing allocation
     // is released. The argument is the opaque MTLBuffer returned by utils.
@@ -398,6 +402,59 @@ namespace ctranslate2 {
                          float scale,
                          dim_t interleaved_num_heads = 0);
 
+    // Reorder live positions only, retaining the [B,capacity,Hkv,D] layout.
+    void gather_compact_kv(const StorageView& input, const StorageView& indices,
+                           dim_t valid, StorageView& output);
+    // Swap the reordered cache into input, retaining its old buffer in scratch.
+    void gather_compact_kv_inplace(StorageView& input, const StorageView& indices,
+                                   dim_t valid, StorageView& scratch);
+
+    // Compact cache layout [B,capacity,Hkv,D]. Copy old valid rows only on
+    // growth; ordinary decoding writes the new rows in place.
+    void append_compact_kv(const void* keys, const void* values,
+                           const void* old_keys, const void* old_values,
+                           void* cached_keys, void* cached_values,
+                           dim_t batch, dim_t queries, dim_t heads, dim_t depth,
+                           dim_t offset, dim_t old_capacity, dim_t capacity,
+                           bool copy_past);
+
+    inline dim_t packed_kv_row_bytes(dim_t depth, unsigned bits) {
+      if (depth <= 0 || depth > 256 || (bits != 4 && bits != 5 && bits != 8))
+        throw std::invalid_argument("invalid quantized KV cache format");
+      return ((depth + 31) / 32) * (4 + 4 * bits);
+    }
+    void append_quantized_kv(const void* keys, const void* values,
+                             const void* old_keys, const void* old_values,
+                             void* cached_keys, void* cached_values,
+                             dim_t batch, dim_t queries, dim_t heads,
+                             dim_t depth, dim_t offset, dim_t old_capacity,
+                             dim_t capacity, bool copy_past, unsigned bits);
+    void unpack_quantized_kv(const void* input, void* output, dim_t batch,
+                             dim_t tokens, dim_t heads, dim_t depth,
+                             dim_t capacity, unsigned bits);
+
+    // Split-K decode/small-query online-softmax attention. Workspace, when needed,
+    // contains B*Hq*Q*ceil(K/256)*(D+2) floats, never a Q-by-K matrix.
+    bool flash_decode(DataType dtype, const void* queries, const void* keys,
+                      const void* values, const int32_t* lengths, void* output,
+                      float* workspace, size_t workspace_floats, dim_t batch,
+                      dim_t heads, dim_t kv_heads, dim_t keys_length,
+                      dim_t capacity, dim_t depth, float scale, dim_t offset,
+                      dim_t window = 0, bool causal = true,
+                      dim_t query_length = 1, bool kv_interleaved = true,
+                      bool queries_interleaved = true, unsigned cache_bits = 0);
+
+    void mask_flash_scores(DataType dtype, void* scores, const int32_t* lengths,
+                           int32_t* bounds, dim_t rows, dim_t heads, dim_t queries, dim_t keys,
+                           dim_t offset, dim_t window, bool causal, bool interleaved_lengths = false);
+
+    bool flash_prefill(DataType dtype, const void* queries, const void* keys,
+                       const void* values, const int32_t* lengths, void* output,
+                       dim_t batch, dim_t heads, dim_t kv_heads,
+                       dim_t queries_length, dim_t keys_length, dim_t capacity,
+                       dim_t depth, float scale, dim_t offset, dim_t window,
+                       bool causal, bool interleaved_lengths,
+                       unsigned cache_bits = 0);
     void mean(DataType dtype,
               const void* input,
               void* output,
@@ -463,7 +520,8 @@ namespace ctranslate2 {
                 dim_t ndims,
                 dim_t depth,
                 bool interleave,
-                bool round_products = false);
+                bool round_products = false,
+                dim_t interleaved_heads = 1);
 
     void im2col_conv1d(DataType dtype,
                        const void* input,

@@ -39,19 +39,27 @@ namespace ctranslate2 {
     void Decoder::update_state(DecoderState& state,
                                StorageView beam_indices,
                                const dim_t beam_size,
-                               const StorageView* alive_batches) const {
+                               const StorageView* alive_batches,
+                               dim_t cache_length) const {
       if (alive_batches) {
         split_batch_beam(beam_indices, beam_size);
         ops::Gather()(beam_indices, *alive_batches);
         merge_batch_beam(beam_indices);
       }
 
+      StorageView scratch;
       for (auto& [name, value] : state) {
         if (replicate_state(name))
-          ops::Gather()(value, beam_indices);
+          gather_state(name, value, beam_indices, cache_length, scratch);
         else if (alive_batches)
           ops::Gather()(value, *alive_batches);
       }
+    }
+
+    void Decoder::gather_state(const std::string&, StorageView& value,
+                               const StorageView& indices, dim_t,
+                               StorageView&) const {
+      ops::Gather()(value, indices);
     }
 
     void Decoder::replicate_state(DecoderState& state, const dim_t beam_size) const {
@@ -93,6 +101,7 @@ namespace ctranslate2 {
         // Reset the output layer if the output size is the vocabulary size.
         if (new_output_size == _vocabulary_size && padding_size == 0) {
           output_layer().select_weights(nullptr);
+          _output_padding_mask.clear();
           _to_output_word_id.clear();
           _to_original_word_id.clear();
           return;
@@ -131,6 +140,7 @@ namespace ctranslate2 {
         index = index.to(_device);
 
       output_layer().select_weights(&index, extra_bias.get());
+      _output_padding_mask = extra_bias ? extra_bias->to(logits_type()) : StorageView();
 
       _to_original_word_id = std::move(ids);
       _to_output_word_id.reserve(_to_original_word_id.size());
@@ -138,6 +148,11 @@ namespace ctranslate2 {
         _to_output_word_id.emplace(_to_original_word_id[i], i);
     }
 
+
+    void Decoder::mask_padded_logits(StorageView& logits) const {
+      if (_output_padding_mask)
+        ops::BiasAdd()(logits, _output_padding_mask, logits);
+    }
 
     void DecoderStateCache::save(std::vector<size_t> prompt, DecoderState state) {
       const std::lock_guard<std::mutex> lock(_mutex);

@@ -94,3 +94,24 @@ def test_output_projection_preserves_untied_weights(source_model, wrapped):
     expected = head.weight.detach().clone()
     spec = T5Gemma2Loader().get_model_spec(source)
     torch.testing.assert_close(spec.decoder.projection.weight, expected, rtol=0, atol=0)
+
+
+def test_half_conversion_preserves_large_norm_offset(source_model):
+    torch = pytest.importorskip("torch")
+    from ctranslate2.converters.transformers import T5Gemma2Loader
+
+    source = copy.deepcopy(source_model).half()
+    with torch.no_grad():
+        source.model.encoder.text_model.layers[
+            0
+        ].post_feedforward_layernorm.weight.fill_(4096)
+    spec = T5Gemma2Loader().get_model_spec(source)
+    vocabulary = [f"t{i}" for i in range(64)]
+    spec.register_source_vocabulary(vocabulary)
+    spec.register_target_vocabulary(vocabulary)
+    spec.validate()
+    spec.optimize(quantization="float16")
+    gamma = spec.encoder.layer[0].post_feedforward_layer_norm.gamma
+    assert gamma.dtype == "float32"
+    assert (gamma.numpy() == 4097).all()
+    assert spec.encoder.layer[0].self_attention.linear[0].weight.dtype == "float16"

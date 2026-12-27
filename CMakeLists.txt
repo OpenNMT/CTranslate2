@@ -875,6 +875,8 @@ if(WITH_MPS)
     src/ops/bias_add_mps.mm
     src/ops/causal_depthwise_conv1d_mps.mm
     src/ops/concat_mps.mm
+    src/ops/flash_attention_mps.mm
+    src/layers/flash_attention_mps.cc
     src/ops/conv1d_mps.mm
     src/ops/dequantize_mps.mm
     src/ops/gather_mps.mm

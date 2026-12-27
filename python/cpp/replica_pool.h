@@ -47,7 +47,8 @@ namespace ctranslate2 {
                         long max_queued_batches,
                         bool flash_attention,
                         bool tensor_parallel,
-                        py::object files)
+                        py::object files,
+                        const std::string& kv_cache_type = "auto")
         : _model_loader(create_model_reader(model_path, files))
         , _device(str_to_device(device))
         , _num_replicas_per_device(inter_threads)
@@ -63,6 +64,7 @@ namespace ctranslate2 {
         _model_loader.num_replicas_per_device = inter_threads;
         _model_loader.use_flash_attention = flash_attention;
         _model_loader.tensor_parallel = tensor_parallel;
+        _model_loader.kv_cache_type = kv_cache_type;
 
         _pool_config.num_threads_per_replica = intra_threads;
         _pool_config.max_queued_batches = max_queued_batches;
@@ -87,6 +89,17 @@ namespace ctranslate2 {
 
       std::string compute_type() const {
         return compute_type_to_str(model()->effective_compute_type());
+      }
+
+      std::string kv_cache_type() const {
+        const auto& type = model()->kv_cache_type();
+        if (type == "auto" && model()->use_float32_activations())
+          return "float32";
+        return type == "auto"
+                   ? dtype_name(compute_type_to_data_type(
+                                    model()->effective_compute_type())
+                                    .second)
+                   : type;
       }
 
       bool tensor_parallel() const {
