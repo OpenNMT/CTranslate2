@@ -190,8 +190,9 @@ BF16.
 **Supported on:**
 
 * NVIDIA GPU with Compute Capability >= 7.5
+* AMD GPU with ROCm
 
-AWQ quantization is only supported on CUDA.
+AWQ quantization is only supported on CUDA and ROCm.
 
 Currently, CTranslate2 only supports the GEMM and GEMV kernels for AWQ quantization.
 
