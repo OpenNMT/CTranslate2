@@ -16,13 +16,12 @@ namespace ctranslate2 {
 
     constexpr dim_t num_threads = 256;
 
-#ifndef CT2_USE_HIP
     __global__ void sum_eight_half_slices(const half* input, half* output, dim_t slice_size) {
       const dim_t index = dim_t(blockIdx.x) * blockDim.x + threadIdx.x;
       if (index >= slice_size)
         return;
 
-      // Read adjacent outputs together and preserve the block reduction's FP32 sum order.
+      // Sum each output in FP32 while adjacent threads read adjacent elements.
       float pairs[4];
       #pragma unroll
       for (int i = 0; i < 4; ++i)
@@ -30,7 +29,6 @@ namespace ctranslate2 {
           + __half2float(input[(2 * i + 1) * slice_size + index]);
       output[index] = __float2half((pairs[0] + pairs[1]) + (pairs[2] + pairs[3]));
     }
-#endif
 
     template <typename T, typename AccumT>
     __global__ void mean_kernel(const T* input,
@@ -66,7 +64,6 @@ namespace ctranslate2 {
                        const dim_t inner_size,
                        const bool get_sum,
                        StorageView& output) const {
-#ifndef CT2_USE_HIP
       // AWQ split-K produces eight contiguous slices along the leading axis.
       if constexpr (std::is_same_v<T, float16_t>) {
         if (get_sum && outer_size == 1 && axis_size == 8 && inner_size > 0) {
@@ -76,7 +73,6 @@ namespace ctranslate2 {
           return;
         }
       }
-#endif
       const dim_t blocks = std::min(outer_size * inner_size, cuda::max_blocks);
       mean_kernel<cuda::device_type<T>, float><<<blocks, num_threads, 0, cuda::get_cuda_stream()>>>(
         cuda::device_cast(input.data<T>()),
