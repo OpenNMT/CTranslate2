@@ -93,7 +93,7 @@ namespace ctranslate2 {
 
       // preload s.f. and zeros
       int k_bound = make_divisible(IC / 32, split_k_iters); // (IC / 32 + split_k_iters - 1) / split_k_iters;
-      if ((k_bound - 1) * 32 + blockIdx_z >= IC) k_bound -= 1;
+      if (((k_bound - 1) * split_k_iters + blockIdx_z) * 32 >= IC) k_bound -= 1;
 
       // TODO (Haotian): load scales and zero points to smem
 
@@ -288,8 +288,8 @@ namespace ctranslate2 {
 #pragma unroll
       for(int i = 4; i >= 0; i--){
 #ifdef CT2_USE_HIP
-        // HIP requires a 64-bit lane mask.
-        sum += __shfl_down_sync(0xffffffffULL, sum, 1<<i);
+        // Each 32-lane row reduces independently, including on wave64.
+        sum += __shfl_down_sync(~0ULL, sum, 1<<i, WARP_SIZE);
 #else
         sum += __shfl_down_sync(0xffffffff, sum, 1<<i);
 #endif
@@ -344,6 +344,8 @@ Notes:
       for(int packed_group_idx = 0; packed_group_idx < num_groups_packed / 2; packed_group_idx++){
         // 1024 numbers in one iteration across warp. Need 1024 / group_size zeros.
         uint64_t packed_zeros = *reinterpret_cast<const uint64_t*>(zeros + oc_idx * zeros_w + packed_group_idx * 2);
+        if (packed_group_idx * 1024 + threadIdx.x * 32 >= IC)
+          break;
         uint32_t packed_weights[4];
         // use float4 to load weights, each thread load 32 int4 numbers (1 x float4)
         *((float4*)(packed_weights)) = *((float4*)(weight + oc_idx * weight_w + packed_group_idx * (WARP_SIZE * 4) + threadIdx.x * 4));
@@ -419,6 +421,8 @@ Notes:
       for(int packed_group_idx = 0; packed_group_idx < num_groups_packed; packed_group_idx++){
         // 1024 numbers in one iteration across warp. Need 1024 / group_size zeros.
         uint32_t packed_zeros = *(zeros + oc_idx * zeros_w + packed_group_idx);
+        if (packed_group_idx * 1024 + threadIdx.x * 32 >= IC)
+          break;
         uint32_t packed_weights[4];
         // use float4 to load weights, each thread load 32 int4 numbers (1 x float4)
         *((float4*)(packed_weights)) = *((float4*)(weight + oc_idx * weight_w + packed_group_idx * (WARP_SIZE * 4) + threadIdx.x * 4));
@@ -477,7 +481,7 @@ Notes:
       auto output_data = reinterpret_cast<half*>(c.data<In>());
       const auto scale_data = reinterpret_cast<const half*>(scale.data<In>());
       const auto zero_data = reinterpret_cast<const uint32_t*>(zero.data<int>());
-      dim_t group_size = num_in_channels / scale.dim(-1);
+      const dim_t group_size = _group_size;
 
       dim_t num_out_feats = num_in_feats;
       dim_t num_out_channels = c.dim(-1);
@@ -530,7 +534,7 @@ Notes:
       auto output_data = reinterpret_cast<half*>(c.data<In>());
       const auto scale_data = reinterpret_cast<const half*>(scale.data<In>());
       const auto zero_data = reinterpret_cast<const int*>(zero.data<int>());
-      dim_t group_size = num_in_channels / scale.dim(-1);
+      const dim_t group_size = _group_size;
 
       if (num_out_channels % 64 != 0)
         throw std::invalid_argument("OC is not multiple of cta_N = 64");

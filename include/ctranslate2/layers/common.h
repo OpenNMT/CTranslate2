@@ -170,6 +170,7 @@ namespace ctranslate2 {
       StorageView _partial_u8_shift_compensation;
       const DataType _output_type;
       const models::QUANTIZATION_TYPE _quant_method;
+      const dim_t _quant_group_size;
       const bool _quantized_gemm;
       const ops::Gemm _gemm_op;
       const ops::Quantize _quantize_op;
