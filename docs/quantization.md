@@ -224,7 +224,7 @@ ct2-transformers-converter --model my-model-awq --output_dir ct2_model \
     --copy_files tokenizer.json tokenizer_config.json
 ```
 
-Run inference on CUDA with the copied tokenizer:
+Run inference on CUDA or ROCm with the copied tokenizer. Both backends use `device="cuda"`.
 
 ```python
 import ctranslate2
