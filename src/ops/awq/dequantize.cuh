@@ -12,7 +12,8 @@ namespace ctranslate2 {
     }
 
     // Packed half2 helpers: PTX on NVIDIA, HIP intrinsics on AMD.
-    __device__ __forceinline__ uint32_t awq_and_or(uint32_t a, uint32_t mask, uint32_t bits) {
+    template <uint32_t mask, uint32_t bits>
+    __device__ __forceinline__ uint32_t awq_and_or(uint32_t a) {
 #ifdef CT2_USE_HIP
       return (a & mask) | bits;
 #else
@@ -73,13 +74,13 @@ namespace ctranslate2 {
       // immediately before required.
       const uint32_t top_i4s = i4s >> 8;
       // Extract elt_01 - (i4s & 0x000f000f) | 0x64006400
-      h[0] = awq_and_or(i4s, BOTTOM_MASK, I4s_TO_F16s_MAGIC_NUM);
+      h[0] = awq_and_or<BOTTOM_MASK, I4s_TO_F16s_MAGIC_NUM>(i4s);
       // Extract elt_23 (i4s & 0x00f000f0) | 0x64006400
-      h[1] = awq_and_or(i4s, TOP_MASK, I4s_TO_F16s_MAGIC_NUM);
+      h[1] = awq_and_or<TOP_MASK, I4s_TO_F16s_MAGIC_NUM>(i4s);
       // Extract elt_45 (top_i4s & 0x000f000f) | 0x64006400
-      h[2] = awq_and_or(top_i4s, BOTTOM_MASK, I4s_TO_F16s_MAGIC_NUM);
+      h[2] = awq_and_or<BOTTOM_MASK, I4s_TO_F16s_MAGIC_NUM>(top_i4s);
       // Extract elt_67 (top_i4s & 0x00f000f0) | 0x64006400
-      h[3] = awq_and_or(top_i4s, TOP_MASK, I4s_TO_F16s_MAGIC_NUM);
+      h[3] = awq_and_or<TOP_MASK, I4s_TO_F16s_MAGIC_NUM>(top_i4s);
 
       // I use inline PTX below because I am not sure if the compiler will emit float2half instructions if I use the
       // half2 ctor. In this case, I chose performance reliability over code readability.
