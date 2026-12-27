@@ -414,6 +414,7 @@ TEST(GPULayerTest, ConfigFlagKeepsActivationsInFloat32) {
 class T5GemmaPrecisionModel : public models::Model {
 public:
   T5GemmaPrecisionModel(DataType saved_dtype, Device device, bool merged) {
+    config["requires_float32_activations"] = merged;
     register_variable("decoder/layer_0/self_attention/merged_encoder_attention",
                       StorageView(int8_t(merged)));
     register_variable("embeddings/weight", StorageView({4, 4}, std::vector<float>{

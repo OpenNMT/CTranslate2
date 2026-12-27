@@ -24,8 +24,8 @@ and KV cache entries use four bytes each. This mode is incompatible with
 FlashAttention.
 
 The converter sets `"requires_float32_activations": true` in the `config.json` of these
-models, currently Pegasus and T5Gemma2. For a Pegasus model converted with an earlier
-version, convert it again or add this entry to its `config.json`.
+models, currently Pegasus and T5Gemma2. For a model converted with an earlier version,
+convert it again or add this entry to its `config.json`.
 
 ### NVIDIA
 

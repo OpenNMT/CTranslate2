@@ -690,6 +690,8 @@ print(final_translation)
 
 ```{note}
 T5Gemma2 conversion (RMSNorm, decoder embedding scale, wrapped output projections) was fixed in 4.9.x. Use files converted with CTranslate2 4.9.4 or higher. Models converted with an earlier version should be reconverted.
+
+To run in `float16` on a GPU, the `config.json` of the converted model must also contain `"requires_float32_activations": true`. CTranslate2 4.9.5 and earlier did not write it: add this entry or convert the model again.
 ```
 
 [T5Gemma2](https://huggingface.co/collections/google/t5gemma2-686038abe6c47de48d6d3aa4) is a collection of Google encoder-decoder models that combines the T5 encoder-decoder architecture with Gemma 2 decoder components, featuring sliding-window and full attention layers.
