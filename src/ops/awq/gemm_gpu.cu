@@ -1,6 +1,5 @@
 #include "cuda/utils.h"
 #include "dequantize.cuh"
-#include <cublas_v2.h>
 #include <ctranslate2/ops/awq/gemm.h>
 
 namespace ctranslate2 {
@@ -112,14 +111,14 @@ namespace ctranslate2 {
           // uint4 B_loaded_scale = *(uint4*)(scaling_factors_shared + (threadIdx.x % (cta_N / 8)) * 8);
           // - zero and * scale
           // TODO (Haotian): can save 4 assembly instructions if sormulate as deq = q * scale - zero * scale.
-          asm volatile("sub.f16x2 %0, %1, %2;\n" : "=r"(B_loaded_fp16.x) : "r"(B_loaded_fp16.x), "r"(B_loaded_zero.x));
-          asm volatile("fma.rn.f16x2 %0, %1, %2, %3;\n" : "=r"(B_loaded_fp16.x) : "r"(B_loaded_fp16.x), "r"(B_loaded_scale.x), "r"(ZERO));
-          asm volatile("sub.f16x2 %0, %1, %2;\n" : "=r"(B_loaded_fp16.y) : "r"(B_loaded_fp16.y), "r"(B_loaded_zero.y));
-          asm volatile("fma.rn.f16x2 %0, %1, %2, %3;\n" : "=r"(B_loaded_fp16.y) : "r"(B_loaded_fp16.y), "r"(B_loaded_scale.y), "r"(ZERO));
-          asm volatile("sub.f16x2 %0, %1, %2;\n" : "=r"(B_loaded_fp16.z) : "r"(B_loaded_fp16.z), "r"(B_loaded_zero.z));
-          asm volatile("fma.rn.f16x2 %0, %1, %2, %3;\n" : "=r"(B_loaded_fp16.z) : "r"(B_loaded_fp16.z), "r"(B_loaded_scale.z), "r"(ZERO));
-          asm volatile("sub.f16x2 %0, %1, %2;\n" : "=r"(B_loaded_fp16.w) : "r"(B_loaded_fp16.w), "r"(B_loaded_zero.w));
-          asm volatile("fma.rn.f16x2 %0, %1, %2, %3;\n" : "=r"(B_loaded_fp16.w) : "r"(B_loaded_fp16.w), "r"(B_loaded_scale.w), "r"(ZERO));
+          B_loaded_fp16.x = awq_sub_f16x2(B_loaded_fp16.x, B_loaded_zero.x);
+          B_loaded_fp16.x = awq_fma_f16x2(B_loaded_fp16.x, B_loaded_scale.x, ZERO);
+          B_loaded_fp16.y = awq_sub_f16x2(B_loaded_fp16.y, B_loaded_zero.y);
+          B_loaded_fp16.y = awq_fma_f16x2(B_loaded_fp16.y, B_loaded_scale.y, ZERO);
+          B_loaded_fp16.z = awq_sub_f16x2(B_loaded_fp16.z, B_loaded_zero.z);
+          B_loaded_fp16.z = awq_fma_f16x2(B_loaded_fp16.z, B_loaded_scale.z, ZERO);
+          B_loaded_fp16.w = awq_sub_f16x2(B_loaded_fp16.w, B_loaded_zero.w);
+          B_loaded_fp16.w = awq_fma_f16x2(B_loaded_fp16.w, B_loaded_scale.w, ZERO);
           /*
           if (ax0_ax1_fused_0 == 0 && blockIdx_z == 0 && blockIdx_y == 0 && k_0_0 == 0 && threadIdx.x == 17 && threadIdx.y == 0){
             printf("[x] %X %X %X %X\n", B_loaded_fp16.x, B_loaded_fp16.y, B_loaded_fp16.z, B_loaded_fp16.w);
@@ -131,6 +130,30 @@ namespace ctranslate2 {
         }
         __syncthreads();
 
+#ifdef CT2_USE_HIP
+        // C[m][n] += A[m][k] * B[k][n] for this thread's part of the m16n128 tile.
+        {
+          const int g = threadIdx.x / 4;
+          const int t = threadIdx.x % 4;
+          const int n_base = threadIdx.y * 64 + 2 * t;
+          for (int k = 0; k < 32; ++k) {
+            const float a0 = __half2float(A_shared[g * 40 + k]);
+            const float a1 = __half2float(A_shared[(g + 8) * 40 + k]);
+            const half* b = B_shared + k * (128 + 8) + n_base;
+            for (int chunk = 0; chunk < 4; ++chunk) {
+              for (int h = 0; h < 2; ++h) {
+                const float b0 = __half2float(b[chunk * 16 + h * 8]);
+                const float b1 = __half2float(b[chunk * 16 + h * 8 + 1]);
+                float* c = C_warp + chunk * 8 + h * 4;
+                c[0] += a0 * b0;
+                c[1] += a0 * b1;
+                c[2] += a1 * b0;
+                c[3] += a1 * b1;
+              }
+            }
+          }
+        }
+#else
         for (int k_0_1 = 0; k_0_1 < 2; ++k_0_1) {
           {
             unsigned int addr;
@@ -217,6 +240,7 @@ namespace ctranslate2 {
 #endif
           }
         }
+#endif
       }
 
 // TODO: Shang: Hoist loop invariance.
@@ -344,14 +368,14 @@ namespace ctranslate2 {
           // uint4 B_loaded_scale = *(uint4*)(scaling_factors_shared + (threadIdx.x % (cta_N / 8)) * 8);
           // - zero and * scale
           // TODO (Haotian): can save 4 assembly instructions if sormulate as deq = q * scale - zero * scale.
-          asm volatile("sub.f16x2 %0, %1, %2;\n" : "=r"(B_loaded_fp16.x) : "r"(B_loaded_fp16.x), "r"(B_loaded_zero.x));
-          asm volatile("fma.rn.f16x2 %0, %1, %2, %3;\n" : "=r"(B_loaded_fp16.x) : "r"(B_loaded_fp16.x), "r"(B_loaded_scale.x), "r"(ZERO));
-          asm volatile("sub.f16x2 %0, %1, %2;\n" : "=r"(B_loaded_fp16.y) : "r"(B_loaded_fp16.y), "r"(B_loaded_zero.y));
-          asm volatile("fma.rn.f16x2 %0, %1, %2, %3;\n" : "=r"(B_loaded_fp16.y) : "r"(B_loaded_fp16.y), "r"(B_loaded_scale.y), "r"(ZERO));
-          asm volatile("sub.f16x2 %0, %1, %2;\n" : "=r"(B_loaded_fp16.z) : "r"(B_loaded_fp16.z), "r"(B_loaded_zero.z));
-          asm volatile("fma.rn.f16x2 %0, %1, %2, %3;\n" : "=r"(B_loaded_fp16.z) : "r"(B_loaded_fp16.z), "r"(B_loaded_scale.z), "r"(ZERO));
-          asm volatile("sub.f16x2 %0, %1, %2;\n" : "=r"(B_loaded_fp16.w) : "r"(B_loaded_fp16.w), "r"(B_loaded_zero.w));
-          asm volatile("fma.rn.f16x2 %0, %1, %2, %3;\n" : "=r"(B_loaded_fp16.w) : "r"(B_loaded_fp16.w), "r"(B_loaded_scale.w), "r"(ZERO));
+          B_loaded_fp16.x = awq_sub_f16x2(B_loaded_fp16.x, B_loaded_zero.x);
+          B_loaded_fp16.x = awq_fma_f16x2(B_loaded_fp16.x, B_loaded_scale.x, ZERO);
+          B_loaded_fp16.y = awq_sub_f16x2(B_loaded_fp16.y, B_loaded_zero.y);
+          B_loaded_fp16.y = awq_fma_f16x2(B_loaded_fp16.y, B_loaded_scale.y, ZERO);
+          B_loaded_fp16.z = awq_sub_f16x2(B_loaded_fp16.z, B_loaded_zero.z);
+          B_loaded_fp16.z = awq_fma_f16x2(B_loaded_fp16.z, B_loaded_scale.z, ZERO);
+          B_loaded_fp16.w = awq_sub_f16x2(B_loaded_fp16.w, B_loaded_zero.w);
+          B_loaded_fp16.w = awq_fma_f16x2(B_loaded_fp16.w, B_loaded_scale.w, ZERO);
           /*
           if (ax0_ax1_fused_0 == 0 && blockIdx_z == 0 && blockIdx_y == 0 && k_0_0 == 0 && threadIdx.x == 17 && threadIdx.y == 0){
             printf("[x] %X %X %X %X\n", B_loaded_fp16.x, B_loaded_fp16.y, B_loaded_fp16.z, B_loaded_fp16.w);
@@ -363,6 +387,30 @@ namespace ctranslate2 {
         }
         __syncthreads();
 
+#ifdef CT2_USE_HIP
+        // C[m][n] += A[m][k] * B[k][n] for this thread's part of the m16n64 tile.
+        {
+          const int g = threadIdx.x / 4;
+          const int t = threadIdx.x % 4;
+          const int n_base = threadIdx.y * 32 + 2 * t;
+          for (int k = 0; k < 32; ++k) {
+            const float a0 = __half2float(A_shared[g * 40 + k]);
+            const float a1 = __half2float(A_shared[(g + 8) * 40 + k]);
+            const half* b = B_shared + k * (64 + 8) + n_base;
+            for (int chunk = 0; chunk < 2; ++chunk) {
+              for (int h = 0; h < 2; ++h) {
+                const float b0 = __half2float(b[chunk * 16 + h * 8]);
+                const float b1 = __half2float(b[chunk * 16 + h * 8 + 1]);
+                float* c = C_warp + chunk * 8 + h * 4;
+                c[0] += a0 * b0;
+                c[1] += a0 * b1;
+                c[2] += a1 * b0;
+                c[3] += a1 * b1;
+              }
+            }
+          }
+        }
+#else
         for (int k_0_1 = 0; k_0_1 < 2; ++k_0_1)
         {
           {
@@ -452,6 +500,7 @@ namespace ctranslate2 {
 #endif
           }
         }
+#endif
       }
 
 // TODO: Shang: Hoist loop invariance.
