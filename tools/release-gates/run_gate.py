@@ -11,6 +11,7 @@ import json
 import math
 import os
 import pathlib
+import platform
 import statistics
 import subprocess
 import sys
@@ -46,6 +47,34 @@ MetricResult = namedtuple("MetricResult", "baseline candidate failed performance
 
 MEASUREMENT_PAIRS = 3
 CONFIRMATION_PAIRS = 5
+MAX_SPREAD_THRESHOLD = 0.25
+
+
+def measurement_passes(task):
+    """Timed passes per measurement process.
+
+    On Linux x86-64 runners a t5gemma process often runs a pass 10-20% slow
+    (30% of int8 processes on 10 runners) and usually recovers in the next one,
+    so timing two passes in the same process dilutes it (#2209).
+    """
+    if (task == "t5gemma_generation" and sys.platform.startswith("linux")
+            and platform.machine().lower() in ("x86_64", "amd64")):
+        return 2
+    return 1
+
+
+def uses_baseline_spread():
+    """macOS runners drift both ways by more than 10% (#2209), so there a
+    throughput drop must also exceed the spread of the baseline runs in the round
+    (capped, so one outlier cannot hide a large regression)."""
+    return sys.platform == "darwin"
+
+
+def baseline_spread(values):
+    """Range of the baseline measurements relative to their median."""
+    median = statistics.median(values)
+    spread = (max(values) - min(values)) / median if median > 0 else 0.0
+    return min(spread, MAX_SPREAD_THRESHOLD)
 
 
 def latest_version(pkg="ctranslate2"):
@@ -90,8 +119,12 @@ def call_worker(py, args, model_dir=None):
 
 def run_task(py, task, limit, device, model_dir=None, compute_type="default"):
     """Run a task in a venv; limit 0 means the full task set."""
-    return call_worker(py, ["run", task, "--device", device, "--limit", str(limit),
-                            "--compute-type", compute_type], model_dir)
+    args = ["run", task, "--device", device, "--limit", str(limit),
+            "--compute-type", compute_type]
+    passes = measurement_passes(task)
+    if passes != 1:
+        args += ["--passes", str(passes)]
+    return call_worker(py, args, model_dir)
 
 
 def select_compute_types(base_py, cand_py, task, device, model_dirs):
@@ -121,13 +154,16 @@ def validate_metrics(task, result, label):
                 f"is missing or invalid: {value!r}")
 
 
-def judge(task, base, cand):
+def judge(task, base, cand, spreads=None):
+    """Compare metrics; spreads optionally raise relative thresholds per metric."""
     validate_metrics(task, base, "baseline")
     validate_metrics(task, cand, "candidate")
     results = {}
     for metric, (threshold, higher_is_better, relative) in RULES[task].items():
         b, c = base[metric], cand[metric]
         regression = (b - c) if higher_is_better else (c - b)
+        if relative:
+            threshold = max(threshold, (spreads or {}).get(metric, 0.0))
         limit = threshold * abs(b) if relative else threshold
         results[metric] = MetricResult(b, c, regression > limit, relative)
     return results
@@ -159,7 +195,14 @@ def measure_round(base_py, cand_py, task, limit, device, model_dirs, confirmatio
             for metric in RULES[task]
         }
         print(f"[gate] {task}: {label} measurements={results}")
-    results = judge(task, medians["baseline"], medians["candidate"])
+    spreads = None
+    if uses_baseline_spread():
+        spreads = {metric: baseline_spread([result[metric] for result in samples["baseline"]])
+                   for metric, (_, _, relative) in RULES[task].items() if relative}
+        for metric, spread in spreads.items():
+            print(f"  {task}.{metric} baseline spread {spread:.1%}, "
+                  f"threshold {max(RULES[task][metric][0], spread):.1%}")
+    results = judge(task, medians["baseline"], medians["candidate"], spreads)
     for metric, result in results.items():
         print(f"  {task}.{metric} median: {result.baseline:.4f} -> {result.candidate:.4f} "
               f"({result.candidate - result.baseline:+.4f}) {'FAIL' if result.failed else 'ok'}")
