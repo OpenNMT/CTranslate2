@@ -14,7 +14,7 @@ TEST(LayerTest, AwqGemvRejectsUnsupportedGroupSize) {
 TEST(LayerTest, AwqGemvPaddedGroups) {
   SKIP_IF_NO_DEVICE(Device::CUDA);
 #ifndef CT2_USE_HIP
-  const auto& props = cuda::get_device_properties();
+  const auto& props = ctranslate2::cuda::get_device_properties();
   if (props.major * 10 + props.minor < 75)
     GTEST_SKIP() << "AWQ requires compute capability 7.5";
 #endif
