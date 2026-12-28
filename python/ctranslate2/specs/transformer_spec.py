@@ -457,6 +457,13 @@ class MoERouterSpec(model_spec.LayerSpec):
         self.weight = None
 
 
+class MoEExpertSpec(model_spec.LayerSpec):
+    def __init__(self):
+        self.linear_0 = common_spec.LinearSpec()
+        self.linear_1 = common_spec.LinearSpec()
+        self.linear_0_noact = common_spec.LinearSpec()
+
+
 class MoEFeedForwardSpec(model_spec.LayerSpec):
     def __init__(self, num_experts, topk, normalize_topk=True):
         if num_experts <= 0 or not 0 < topk <= num_experts:
@@ -467,9 +474,7 @@ class MoEFeedForwardSpec(model_spec.LayerSpec):
         self.shared_expert_gate = model_spec.OPTIONAL
         self.num_experts_per_token = np.int32(topk)
         self.normalize_topk = np.int8(normalize_topk)
-        self.experts = [FeedForwardSpec(glu=True) for _ in range(num_experts)]
-        for expert in self.experts:
-            delattr(expert, "layer_norm")
+        self.experts = [MoEExpertSpec() for _ in range(num_experts)]
 
 
 class PositionEncoderSpec(model_spec.LayerSpec):

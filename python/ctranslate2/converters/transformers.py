@@ -394,8 +394,7 @@ class ModelLoader(abc.ABC):
                         quant_type=quant_type,
                     )
         if hasattr(module, "shared_expert"):
-            sparse.shared_expert = transformer_spec.FeedForwardSpec(glu=True)
-            del sparse.shared_expert.layer_norm
+            sparse.shared_expert = transformer_spec.MoEExpertSpec()
             for target, source in zip(
                 ("linear_0", "linear_0_noact", "linear_1"),
                 ("gate_proj", "up_proj", "down_proj"),
