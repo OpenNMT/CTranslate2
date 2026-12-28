@@ -677,6 +677,17 @@ namespace ctranslate2 {
       if (model->config.contains("quantization_type"))
         model->set_quant_method(model->config["quantization_type"]);
 
+#if defined(CT2_WITH_CUDA) && !defined(CT2_USE_HIP)
+      if (device == Device::CUDA && (model->quant_method() == QUANTIZATION_TYPE::AWQ_GEMM
+                                     || model->quant_method() == QUANTIZATION_TYPE::AWQ_GEMV)) {
+        const auto& properties = cuda::get_device_properties(device_index);
+        if (properties.major < 7 || (properties.major == 7 && properties.minor < 5))
+          throw std::runtime_error(spdlog::fmt_lib::format(
+            "AWQ requires CUDA compute capability 7.5 or higher; device {} ({}) has {}.{}.",
+            device_index, properties.name, properties.major, properties.minor));
+      }
+#endif
+
       for (uint32_t i = 0; i < num_variables; ++i) {
         auto name = consume<std::string>(model_file);
         const size_t rank = consume<uint8_t>(model_file);

@@ -190,24 +190,48 @@ BF16.
 **Supported on:**
 
 * NVIDIA GPU with Compute Capability >= 7.5
+* AMD GPU with ROCm
 
-CTranslate2 internally handles the compute type for AWQ quantization. AWQ is
-not currently supported by the MPS backend.
-In this mode, all model weights are stored in half precision and all layers are run in half precision. Other parameters like scale and zero are stored in ``int32``.
-
-**Steps to use AWQ Quantization:**
-
-* Download a AWQ quantized model from Hugging Face for example (TheBloke/Llama-2-7B-AWQ){https://huggingface.co/TheBloke/Llama-2-7B-AWQ} or quantize your own model with using this (AutoAWQ example){https://casper-hansen.github.io/AutoAWQ/examples/}.
-
-* Convert AWQ Quantized model to Ctranslate2 model:
-```bash
- ct2-transformers-converter --model TheBloke/Llama-2-7B-AWQ --copy_files tokenizer.model --output_dir ct2_model
-```
-
-* Run inference as usual with Ctranslate2:
-```bash
-model = ctranslate2.Generator('ct2_model', device='cuda')
-outputs = model.generate_batch([tokens])
-```
+AWQ quantization is only supported on CUDA and ROCm.
 
 Currently, CTranslate2 only supports the GEMM and GEMV kernels for AWQ quantization.
+
+#### Checkpoint compatibility
+
+Use a 4-bit AWQ GEMM checkpoint.
+In `config.json`, look for `"quant_method": "awq"`, `"bits": 4`, and
+`"format": "gemm"` (or the legacy `"version": "gemm"`) under
+`quantization_config`. The converter also reads legacy GEMM and GEMV AWQ
+checkpoints. Packed GPTQ and `compressed-tensors` require a different importer.
+
+AWQ conversion is available for the Gemma 3, Gemma 4, Llama, Mistral, Phi-3,
+Qwen2 and Qwen3 model families.
+
+#### Quantizing your own model
+
+Follow [GPTQModel’s AWQ tutorial](https://github.com/ModelCloud/GPTQModel/wiki/AWQ#quantize-and-save)
+to quantize and save your model. Use the example’s 4-bit GEMM format with
+a group size of 128. Replace `my-model-awq` below with the directory where
+you saved the checkpoint and tokenizer.
+
+#### Converting and running
+
+Convert the AWQ checkpoint without `--quantization`, since the weights are
+already quantized:
+
+```bash
+ct2-transformers-converter --model my-model-awq --output_dir ct2_model \
+    --copy_files tokenizer.json tokenizer_config.json
+```
+
+Run inference on CUDA or ROCm with the copied tokenizer. Both backends use `device="cuda"`.
+
+```python
+import ctranslate2
+from transformers import AutoTokenizer
+
+tokenizer = AutoTokenizer.from_pretrained("ct2_model")
+tokens = tokenizer.convert_ids_to_tokens(tokenizer.encode("The capital of France is"))
+generator = ctranslate2.Generator("ct2_model", device="cuda")
+outputs = generator.generate_batch([tokens])
+```

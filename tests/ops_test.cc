@@ -579,6 +579,25 @@ TEST_P(OpDeviceTest, SplitNoCopyEqualParts) {
   EXPECT_EQ(z.data<float>(), x.data<float>() + 4);
 }
 
+#ifdef CT2_WITH_CUDA
+TEST(GPUPrimitiveTest, SumEightHalfSlices) {
+  SKIP_IF_NO_DEVICE(Device::CUDA);
+  constexpr dim_t width = 257;  // Exercise a partial final block.
+  StorageView input({8, width}, DataType::FLOAT16);
+  StorageView expected({1, width}, DataType::FLOAT16);
+  for (dim_t i = 0; i < width; ++i) {
+    // Adding 1 to 4096 in FP16 would lose the unit before cancellation.
+    const int values[] = {4096, 1, -4096, 2, 3, 4, 5, int(i)};
+    for (dim_t j = 0; j < 8; ++j)
+      input.data<float16_t>()[j * width + i] = float16_t(values[j]);
+    expected.data<float16_t>()[i] = float16_t(15 + i);
+  }
+  StorageView output(DataType::FLOAT16, Device::CUDA);
+  ops::Sum(0)(input.to(Device::CUDA), output);
+  expect_storage_eq(output, expected);
+}
+#endif
+
 TEST_P(OpDeviceTest, Mean) {
   const Device device = GetParam();
   const StorageView input({2, 3, 2}, std::vector<float>{

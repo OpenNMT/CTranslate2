@@ -787,19 +787,6 @@ elseif(WITH_HIP)
   find_package(rocthrust REQUIRED)
   find_package(hipcub REQUIRED)
 
-  list(REMOVE_ITEM SOURCES
-    src/ops/awq/dequantize.cc
-    src/ops/awq/dequantize_cpu.cc
-    src/ops/awq/gemm.cc
-    src/ops/awq/gemm_cpu.cc
-    src/ops/awq/gemv.cc
-    src/ops/awq/gemv_cpu.cc
-  )
-  list(REMOVE_ITEM CUDA_SOURCES
-    src/ops/awq/gemm_gpu.cu
-    src/ops/awq/gemv_gpu.cu
-    src/ops/awq/dequantize_gpu.cu
-  )
   if(WITH_FLASH_ATTN)
     message(FATAL_ERROR "WITH_HIP=ON incompatible with WITH_FLASH_ATTN=ON")
   endif()

@@ -282,5 +282,4 @@ The following features are currently not available when building with `-DWITH_HI
 
 - **Flash Attention** (`-DWITH_FLASH_ATTN=ON`) — mutually exclusive with `WITH_HIP`
 - **Tensor parallelism** (`-DWITH_TENSOR_PARALLEL=ON`) — mutually exclusive with `WITH_HIP`
-- **AWQ quantization** — GPU kernels are not yet ported to HIP; AWQ models fall back to CPU execution
 - **Asynchronous memory allocator** — disabled on Windows/HIP builds due to instability; synchronous allocation is used instead
