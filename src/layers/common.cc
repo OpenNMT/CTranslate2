@@ -6,6 +6,9 @@
 #include "ctranslate2/ops/activation.h"
 #include "cpu/backend.h"
 #include "dispatch.h"
+#ifdef CT2_WITH_MPS
+#include "mps/awq.h"
+#endif
 
 namespace ctranslate2 {
   namespace layers {
@@ -298,6 +301,8 @@ namespace ctranslate2 {
       , _bias(model.get_variable_if_exists(scope + "/bias"))
       , _qscale(model.get_variable_if_exists(scope + "/weight_scale"))
       , _qzero(model.get_variable_if_exists(scope + "/weight_zero"))
+      , _awq_group_size(_qzero && model.config.contains("quantization_group_size")
+                         ? model.config.at("quantization_group_size").get<dim_t>() : 0)
       , _u8_shift_compensation((_weight.device() == Device::CPU
                                 && _weight.dtype() == DataType::INT8
                                 && cpu::prefer_u8s8s32_gemm())
@@ -336,7 +341,9 @@ namespace ctranslate2 {
     }
 
     dim_t Dense::output_size() const {
-      return _partial_weight ? _partial_weight.dim(0) : _weight.dim(0);
+      const auto& weight = _partial_weight ? _partial_weight : _weight;
+      return _qzero && _quant_method == models::QUANTIZATION_TYPE::AWQ_GEMM
+        ? weight.dim(1) * 8 : weight.dim(0);
     }
 
     void Dense::select_weights(const StorageView* index, const StorageView* extra_bias) {
@@ -379,6 +386,17 @@ namespace ctranslate2 {
         bias = nullptr;
         residual = nullptr;
       }
+#ifdef CT2_WITH_MPS
+      if (input.device() == Device::MPS && _qzero && qscale) {
+        StorageView temporary(output.dtype(), output.device());
+        StorageView& result = &input == &output ? temporary : output;
+        mps::awq_gemm(input, *weight, *qscale, *_qzero, result, _awq_group_size,
+                       _quant_method == models::QUANTIZATION_TYPE::AWQ_GEMV);
+        ops::apply_bias_and_activation(result, bias, _activation_type, residual);
+        if (&result != &output) output = std::move(temporary);
+        return;
+      }
+#endif
       if (_quantized_gemm) {
         const auto device = input.device();
 

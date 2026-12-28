@@ -163,6 +163,7 @@ namespace ctranslate2 {
       const StorageView* _bias;
       const StorageView* _qscale;
       const StorageView* _qzero;
+      const dim_t _awq_group_size;
       const StorageView* _u8_shift_compensation;
       StorageView _partial_weight;
       StorageView _partial_bias;

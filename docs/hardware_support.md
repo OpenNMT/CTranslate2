@@ -59,5 +59,8 @@ the experimental native INT8 path. See [Quantization](quantization.md) for the
 exact type conversions and [Installation](installation.md) for a build example.
 
 The MPS backend cannot be enabled together with CUDA or HIP in the same build.
-FlashAttention, AWQ INT4, INT16 GEMM, distributed collectives, and
+FlashAttention, INT16 GEMM, distributed collectives, and
 packed/shifted-u8 INT8 GEMM are not currently implemented on MPS.
+
+Native Metal INT4 inference accepts the existing AWQ GEMM/GEMV formats. See
+[INT4 on Metal](mps_int4.md) for conversion, precision and validation limits.

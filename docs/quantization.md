@@ -191,8 +191,11 @@ BF16.
 
 * NVIDIA GPU with Compute Capability >= 7.5
 * AMD GPU with ROCm
+* Apple Silicon GPU with Metal (MPS)
 
-AWQ quantization is only supported on CUDA and ROCm.
+Metal also reads the existing AWQ GEMM and GEMV layouts with FP16 computation.
+See [INT4 inference on Metal](mps_int4.md) for supported groups, conversion of
+floating-point checkpoints with `int4_float16`, and quality limitations.
 
 Currently, CTranslate2 only supports the GEMM and GEMV kernels for AWQ quantization.
 

@@ -25,6 +25,7 @@ OPTIONAL = "__optional"
 CURRENT_BINARY_VERSION = 6
 
 ACCEPTED_MODEL_TYPES = (
+    "int4_float16",
     "int8",
     "int8_float32",
     "int8_float16",
@@ -196,6 +197,55 @@ class LayerSpec(FrozenAttr, metaclass=FrozenMeta):
                 % (quantization, ", ".join(ACCEPTED_MODEL_TYPES))
             )
 
+        if quantization == "int4_float16":
+            from ctranslate2.specs.awq import pack_gemm
+            from ctranslate2.specs.common_spec import Quantization
+
+            if getattr(self, "name", None) != "TransformerDecoderSpec":
+                raise ValueError("INT4 conversion supports decoder-only Transformers")
+            if getattr(self.config, "quantization_type", 0):
+                raise ValueError("INT4 conversion requires unquantized source weights")
+            group_size = getattr(self.config, "quantization_group_size", 64)
+            if not isinstance(group_size, (int, np.integer)) or group_size not in (
+                32,
+                64,
+                128,
+            ):
+                raise ValueError("INT4 group size must be 32, 64, or 128")
+
+            group_size = int(group_size)
+
+            def pack(spec, name, value):
+                if (
+                    not name.endswith("/weight")
+                    or not isinstance(value, Variable)
+                    or len(value.shape) != 2
+                    or not hasattr(spec, "weight_zero")
+                    or any(
+                        part in name
+                        for part in ("/projection/", "/router/", "/shared_expert_gate/")
+                    )
+                ):
+                    return
+                if value.dtype not in ("float32", "float16", "bfloat16"):
+                    raise ValueError("INT4 requires floating-point source weights")
+                n, k = value.shape
+                # Keep unsupported CUDA AWQ tile shapes in FP16, preserving a
+                # portable file and the ordinary Dense fallback on every GPU.
+                if n % 64 or n % group_size or k % group_size:
+                    return
+                weight, scale, zero = pack_gemm(value.to("float32").numpy(), group_size)
+                spec.weight = NumpyVariable(weight)
+                spec.weight_scale = NumpyVariable(scale)
+                spec.weight_zero = NumpyVariable(zero)
+
+            self._visit(pack)
+            self.config.add_attribute("quantization_type", Quantization.AWQ_GEMM)
+            self.config.add_attribute("quantization_bits", 4)
+            self.config.add_attribute("quantization_group_size", group_size)
+            # Canonical int32 weights remain untouched by float conversion.
+            quantization = "float16"
+
         def _quantize(spec, name, value):
             if variable_filter is not None and not variable_filter(name):
                 return
@@ -203,6 +253,11 @@ class LayerSpec(FrozenAttr, metaclass=FrozenMeta):
                 return
 
             key = _split_scope(name)[-1]
+            if key == "weight" and value.dtype == "int32":
+                # Packed words stay intact even when zero points are aliases.
+                weight_zero = getattr(spec, "weight_zero", OPTIONAL)
+                if not isinstance(weight_zero, str) or weight_zero != OPTIONAL:
+                    return
             scale = None
             is_quantizable = hasattr(spec, "%s_scale" % key)
             is_convertible = value.dtype in ("float32", "float16", "bfloat16")
@@ -270,11 +325,16 @@ class LayerSpec(FrozenAttr, metaclass=FrozenMeta):
         * Quantize weights.
 
         Arguments:
-          quantization: Weight quantization scheme (possible values are: int8, int8_float32,
+          quantization: Weight quantization scheme (possible values are: int4_float16, int8,
+            int8_float32,
             int8_float16, int8_bfloat16, int16, float16, bfloat16, float32).
         """
-        self._alias_variables()
-        self._quantize(quantization)
+        if quantization == "int4_float16":
+            self._quantize(quantization)
+            self._alias_variables()
+        else:
+            self._alias_variables()
+            self._quantize(quantization)
 
     def _visit(self, fn):
         """Recursively visits this layer and its children."""
