@@ -174,6 +174,12 @@ def test_transformers_translation(
 
 _TRANSFORMERS_GENERATION_TESTS = [
     (
+        "tiny-random/qwen3-moe",
+        "The Ġcapital Ġof ĠFrance Ġis",
+        8,
+        "The Ġcapital Ġof ĠFrance Ġis Ġpractitioner éĨ« ris åī¯æł¡éķ¿",
+    ),
+    (
         "bigcode/tiny_starcoder_py",
         (
             "<fim_prefix> def Ġprint _ one _ two _ three (): ĊĠĠĠ Ġprint (' one ') "
@@ -269,6 +275,8 @@ def test_transformers_generation(
 ):
     if model.startswith("Qwen/Qwen3.5"):
         pytest.importorskip("transformers", minversion="5.22")
+    elif model == "tiny-random/qwen3-moe":
+        pytest.importorskip("transformers", minversion="4.51.3")
 
     converter = ctranslate2.converters.TransformersConverter(model)
     output_dir = str(tmp_dir.join("ctranslate2_model"))
