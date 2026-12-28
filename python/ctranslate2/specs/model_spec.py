@@ -203,6 +203,11 @@ class LayerSpec(FrozenAttr, metaclass=FrozenMeta):
                 return
 
             key = _split_scope(name)[-1]
+            if key == "weight" and value.dtype == "int32":
+                # Packed words stay intact even when zero points are aliases.
+                weight_zero = getattr(spec, "weight_zero", OPTIONAL)
+                if not isinstance(weight_zero, str) or weight_zero != OPTIONAL:
+                    return
             scale = None
             is_quantizable = hasattr(spec, "%s_scale" % key)
             is_convertible = value.dtype in ("float32", "float16", "bfloat16")

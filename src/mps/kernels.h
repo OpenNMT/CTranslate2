@@ -1,4 +1,6 @@
 #pragma once
+#include <array>
+#include <vector>
 
 #ifdef __APPLE__
 
@@ -8,6 +10,7 @@ namespace ctranslate2 {
   class StorageView;
 
   namespace mps {
+    struct ExpertQuantization;
     void snake(const float* x, const float* alpha, float* y,
                dim_t size, dim_t channels, dim_t time);
     void convtranspose_pack(const float* x, float* y, dim_t channels, dim_t time,
@@ -397,6 +400,30 @@ namespace ctranslate2 {
                          dim_t depth,
                          float scale,
                          dim_t interleaved_num_heads = 0);
+
+    // FP32 router TopK, sorted by decreasing score and then increasing expert
+    // index, followed by softmax over the selected experts. Entirely on GPU.
+    void moe_topk(const float* logits, int32_t* indices, float* weights,
+                  dim_t rows, dim_t experts, dim_t k, bool normalize_selected = true);
+
+    bool moe_use_gemv(dim_t rows);
+    void moe_add_shared(DataType dtype, const void* shared, const void* gates,
+                        void* output, dim_t rows, dim_t hidden);
+    void moe_router(DataType dtype, const void* input, const float* router,
+                    float* logits, dim_t rows, dim_t experts, dim_t hidden);
+    void moe_dispatch_plan(const int32_t* ids, int32_t* offsets, int32_t* permutation,
+                           int32_t* inverse, int32_t* indirect, dim_t rows, dim_t experts,
+                           dim_t topk, dim_t hidden, dim_t intermediate, bool decode,
+                           bool wide = false, bool force_generic = false);
+    void moe_expert_project(DataType dtype, const void* input, const void* gate,
+                            const void* up, void* output, const int32_t* offsets,
+                            const int32_t* permutation, const int32_t* indirect,
+                            dim_t rows, dim_t experts, dim_t expert, dim_t topk,
+                            dim_t n, dim_t k, bool gated, bool decode, bool wide = false,
+                            const ExpertQuantization* quantization = nullptr, dim_t projection = 0);
+    void moe_aggregate(DataType dtype, const void* expert_output, const int32_t* inverse,
+                       const int32_t* ids, const float* weights, void* output,
+                       dim_t rows, dim_t experts, dim_t topk, dim_t hidden);
 
     void mean(DataType dtype,
               const void* input,
