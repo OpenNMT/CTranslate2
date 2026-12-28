@@ -231,7 +231,7 @@ import ctranslate2
 from transformers import AutoTokenizer
 
 tokenizer = AutoTokenizer.from_pretrained("ct2_model")
-tokens = tokenizer.tokenize("The capital of France is")
+tokens = tokenizer.convert_ids_to_tokens(tokenizer.encode("The capital of France is"))
 generator = ctranslate2.Generator("ct2_model", device="cuda")
 outputs = generator.generate_batch([tokens])
 ```

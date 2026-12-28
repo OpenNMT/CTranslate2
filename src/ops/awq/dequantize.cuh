@@ -27,14 +27,14 @@ namespace ctranslate2 {
 
 #ifdef CT2_USE_HIP
     __device__ __forceinline__ __half2 awq_as_half2(uint32_t bits) {
-      return *reinterpret_cast<const __half2*>(&bits);
+      return __builtin_bit_cast(__half2, bits);
     }
 #endif
 
     __device__ __forceinline__ uint32_t awq_sub_f16x2(uint32_t a, uint32_t b) {
 #ifdef CT2_USE_HIP
       const __half2 result = __hsub2(awq_as_half2(a), awq_as_half2(b));
-      return *reinterpret_cast<const uint32_t*>(&result);
+      return __builtin_bit_cast(uint32_t, result);
 #else
       uint32_t result;
       asm volatile("sub.f16x2 %0, %1, %2;\n" : "=r"(result) : "r"(a), "r"(b));
@@ -45,7 +45,7 @@ namespace ctranslate2 {
     __device__ __forceinline__ uint32_t awq_fma_f16x2(uint32_t a, uint32_t b, uint32_t c) {
 #ifdef CT2_USE_HIP
       const __half2 result = __hfma2(awq_as_half2(a), awq_as_half2(b), awq_as_half2(c));
-      return *reinterpret_cast<const uint32_t*>(&result);
+      return __builtin_bit_cast(uint32_t, result);
 #else
       uint32_t result;
       asm volatile("fma.rn.f16x2 %0, %1, %2, %3;\n" : "=r"(result) : "r"(a), "r"(b), "r"(c));

@@ -26,8 +26,10 @@ namespace ctranslate2 {
       int blockIdx_y = blockIdx.x % ((M + 128 - 1) / 128 * j_factors1);
       int blockIdx_z = blockIdx.x / ((M + 128 - 1) / 128 * j_factors1);
 
+#ifndef CT2_USE_HIP
       half A_shared_warp[32];
       half B_shared_warp[16];
+#endif
       for (int i_0_3_init = 0; i_0_3_init < 4; ++i_0_3_init) {
         for (int j_0_4_init = 0; j_0_4_init < 2; ++j_0_4_init) {
           for (int i = 0; i < 8; ++i) {
