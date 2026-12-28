@@ -12,6 +12,12 @@ void awq_gemm(const StorageView &input, const StorageView &weight, const Storage
     throw std::invalid_argument("Invalid MPS AWQ dtypes, devices or ranks");
   const dim_t k = input.dim(-1), rows = k > 0 ? input.size() / k : 0;
   const dim_t n = gemv_layout ? weight.dim(0) : weight.dim(1) * 8;
+  if (profile_enabled()) {
+    const auto detail = "awq m=" + std::to_string(rows) + " n=" + std::to_string(n)
+      + " k=" + std::to_string(k) + " group=" + std::to_string(group_size)
+      + " layout=" + (gemv_layout ? "gemv" : "gemm");
+    record_profile_detail(detail.c_str());
+  }
   if (k <= 0 || n <= 0 || group_size <= 0 || k % group_size || !fits_u32(k) || !fits_u32(n) ||
       !fits_u32(rows) || !fits_u32(group_size) ||
       uint64_t(rows) > SIZE_MAX / uint64_t(n) / input.item_size())
@@ -33,7 +39,18 @@ void awq_gemm(const StorageView &input, const StorageView &weight, const Storage
     return;
   id<MTLDevice> device = (__bridge id<MTLDevice>)get_device();
   const bool gemv = rows <= 8 || ![device supportsFamily:MTLGPUFamilyApple7];
-  const char *kernel = input.dtype() == DataType::FLOAT32
+  static const bool disable_fast = [] {
+    const char* value = std::getenv("CT2_MPS_DISABLE_FAST_AWQ");
+    return value && value[0] && value[0] != '0';
+  }();
+  const bool coalesced = !disable_fast && !gemv_layout && input.dtype() == DataType::FLOAT16
+    && (group_size == 32 || group_size == 64 || group_size == 128)
+    && (gemv || rows >= 16);
+  const char *kernel = coalesced
+                           ? (gemv ? "gemv_awq_gemm_coalesced_f16"
+                              : rows >= 64 ? "gemm_awq_gemm_coalesced_f16_64"
+                                           : "gemm_awq_gemm_coalesced_f16_32")
+                           : input.dtype() == DataType::FLOAT32
                            ? (gemv ? "gemv_awq_f32" : "gemm_awq_f32")
                            : (gemv ? "gemv_awq_f16" : "gemm_awq_f16");
   auto state = pipeline(kernel);
@@ -68,8 +85,10 @@ void awq_gemm(const StorageView &input, const StorageView &weight, const Storage
   [encoder setBytes:&args length:sizeof(args) atIndex:4];
   [encoder setBuffer:buffers[4] offset:offsets[4] atIndex:5];
   [encoder setBuffer:buffers[5] offset:offsets[5] atIndex:6];
-  [encoder dispatchThreadgroups:MTLSizeMake(gemv ? (n + 15) / 16 : (n + 31) / 32,
-                                            gemv ? rows : (rows + 15) / 16, 1)
+  const dim_t tile_n = coalesced ? 64 : gemv ? 16 : 32;
+  const dim_t tile_m = coalesced ? (rows >= 64 ? 64 : 32) : 16;
+  [encoder dispatchThreadgroups:MTLSizeMake((n + tile_n - 1) / tile_n,
+                                            gemv ? rows : (rows + tile_m - 1) / tile_m, 1)
           threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
   [encoder memoryBarrierWithScope:MTLBarrierScopeBuffers];
   record_compute_dispatch(kernel);

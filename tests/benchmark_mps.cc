@@ -4,10 +4,12 @@
 #include <iostream>
 #include <limits>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "ctranslate2/devices.h"
 #include "ctranslate2/ops/ops.h"
+#include "mps/awq.h"
 
 using namespace ctranslate2;
 
@@ -87,6 +89,38 @@ void benchmark_prefill_gemm() {
   print_result("fp16_prefill_gemm",
                benchmark([&]() { gemm(input, weight, output); }, samples),
                samples);
+}
+
+void benchmark_awq() {
+  const size_t samples = samples_from_env(30);
+  // Fused QKV, attention output, up/gate and down projections in Qwen3-0.6B.
+  for (const auto& shape : {std::pair<dim_t, dim_t>{4096, 1024},
+                           {1024, 2048}, {3072, 1024}, {1024, 3072}}) {
+    const dim_t n = shape.first, k = shape.second;
+    StorageView packed({k, n / 8}, int32_t(0x76543210), Device::MPS);
+    StorageView zeros({k / 64, n / 8}, int32_t(0x22222222), Device::MPS);
+    StorageView scales({k / 64, n}, float16_t(.0078125f), Device::MPS);
+    StorageView host_weight({n, k}, DataType::FLOAT16);
+    for (dim_t c = 0; c < n; ++c) {
+      const int code = (c % 8) / 2 + (c % 2) * 4;
+      for (dim_t d = 0; d < k; ++d)
+        host_weight.data<float16_t>()[c * k + d] = float16_t((code - 2) * .0078125f);
+    }
+    auto weight = host_weight.to(Device::MPS);
+    for (const dim_t m : {dim_t(1), dim_t(32), dim_t(128), dim_t(512)}) {
+      StorageView input({m, k}, float16_t(.01f), Device::MPS);
+      StorageView output(DataType::FLOAT16, Device::MPS);
+      const auto suffix = "_m" + std::to_string(m) + "_n" + std::to_string(n)
+        + "_k" + std::to_string(k);
+      const ops::Gemm gemm(1, 0, false, true);
+      print_result("fp16" + suffix, benchmark([&]() {
+        gemm(input, weight, output);
+      }, samples), samples);
+      print_result("awq" + suffix, benchmark([&]() {
+        mps::awq_gemm(input, packed, scales, zeros, output, 64, false);
+      }, samples), samples);
+    }
+  }
 }
 
 void benchmark_marian_batch_gemms() {
@@ -268,6 +302,8 @@ int main(int argc, char* argv[]) {
     benchmark_whisper_decode_gemms();
   if (requested == "all" || requested == "prefill")
     benchmark_prefill_gemm();
+  if (requested == "awq")
+    benchmark_awq();
   if (requested == "all" || requested == "marian-batch")
     benchmark_marian_batch_gemms();
   if (requested == "all" || requested == "topk")

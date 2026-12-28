@@ -14,6 +14,16 @@ the ordinary Dense implementation. Empty batches and incompatible layouts are
 checked before dispatch, and devices without SIMD-group matrix support use the
 reduction implementation.
 
+For canonical GEMM weights, FP16 kernels coalesce adjacent packed words across
+SIMD lanes and reuse each word's eight codes. Decode hoists scales and zero
+points out of the group reduction. Prefill uses 32- or 64-row tiles, FP16 matrix
+operands and FP32 accumulators; dequantized weights still round to FP16 before
+the product. GEMV-layout weights, FP32 activations and unsupported groups keep
+the generic implementation. Set `CT2_MPS_DISABLE_FAST_AWQ=1` before starting the
+process to compare that path. `benchmark_mps awq` measures the Qwen3-0.6B QKV,
+attention-output and MLP shapes against FP16; `CT2_MPS_BENCH_SAMPLES` selects the
+sample count. Kernel measurements do not replace end-to-end model benchmarks.
+
 `--quantization int4_float16` converts an unquantized decoder-only Transformer
 into the same AWQ GEMM layout. This is asymmetric groupwise round-to-nearest
 quantization, **without activation-aware AWQ calibration**. The default group

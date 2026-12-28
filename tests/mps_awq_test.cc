@@ -2,17 +2,22 @@
 #include "test_utils.h"
 
 #include <cmath>
+#include <utility>
 
 TEST(MPSBackendTest, AwqCanonicalLayoutsGroupsZerosAndTiledTails) {
   for (bool gemv_layout : {false, true})
     for (dim_t group_size : {32, 64, 128})
       for (auto dtype : {DataType::FLOAT16, DataType::FLOAT32})
-        for (dim_t rows : {1, 7, 9, 33, 65}) {
-          const dim_t k = group_size * 3, n = gemv_layout ? 19 : 80, groups = 3;
+        for (const auto& shape : {std::pair<dim_t, dim_t>{1, 3}, {7, 3}, {8, 3},
+                                 {9, 3}, {15, 3}, {16, 3}, {31, 3}, {32, 3},
+                                 {33, 3}, {63, 3}, {64, 3}, {65, 3}, {257, 3}, {1, 17}, {33, 17}}) {
+          const dim_t rows = shape.first, groups = shape.second;
+          const dim_t k = group_size * groups, n = gemv_layout ? 19 : 80;
           SCOPED_TRACE(::testing::Message()
-                       << gemv_layout << ' ' << group_size << ' ' << int(dtype) << ' ' << rows);
-          const dim_t scale_stride = gemv_layout ? 16 : n;
-          const dim_t zero_stride = gemv_layout ? 2 : n / 8;
+                       << gemv_layout << ' ' << group_size << ' ' << int(dtype) << ' ' << rows
+                       << " groups=" << groups);
+          const dim_t scale_stride = gemv_layout ? std::max<dim_t>(16, (groups + 7) / 8 * 8) : n;
+          const dim_t zero_stride = gemv_layout ? scale_stride / 8 : n / 8;
           StorageView weight(gemv_layout ? Shape{n, k / 8} : Shape{k, n / 8}, int32_t(0));
           StorageView zeros(gemv_layout ? Shape{n, zero_stride} : Shape{groups, zero_stride},
                             int32_t(0));

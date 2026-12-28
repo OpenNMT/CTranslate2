@@ -79,6 +79,7 @@ if(WITH_MPS)
   add_executable(benchmark_mps
     benchmark_mps.cc
     )
+  target_include_directories(benchmark_mps PRIVATE ../src)
   target_link_libraries(benchmark_mps
     ${PROJECT_NAME}
     )
