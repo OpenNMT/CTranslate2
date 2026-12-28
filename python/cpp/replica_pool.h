@@ -1,6 +1,7 @@
 #pragma once
 
 #include <shared_mutex>
+#include <ctranslate2/allocator.h>
 #include <ctranslate2/replica_pool.h>
 
 #include "utils.h"
@@ -128,11 +129,16 @@ namespace ctranslate2 {
         if (_model_is_loaded)
           loaded_models = _pool->detach_models();
 
+        const bool releasing_model = !loaded_models.empty() || (!to_cpu && !_cached_models.empty());
         if (to_cpu && _cached_models.empty())
           _cached_models = clone_models(Device::CPU, std::vector<int>(loaded_models.size(), 0), loaded_models);
         else if (!to_cpu)
           _cached_models.clear();
         loaded_models.clear();
+
+        // The CPU cache is process-wide. Clear only unused blocks after releasing the model.
+        if (releasing_model)
+          clear_cpu_allocator_cache();
 
         // We clear the CUDA allocator cache to further reduce the memory after unloading the model.
         if (_device == Device::CUDA)
