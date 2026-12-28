@@ -11,6 +11,46 @@ TEST(LayerTest, AwqGemvRejectsUnsupportedGroupSize) {
 }
 
 #ifdef CT2_WITH_CUDA
+TEST(LayerTest, AwqGemmPackedWeights) {
+  SKIP_IF_NO_DEVICE(Device::CUDA);
+#ifndef CT2_USE_HIP
+  const auto& props = ctranslate2::cuda::get_device_properties();
+  if (props.major * 10 + props.minor < 75)
+    GTEST_SKIP() << "AWQ requires compute capability 7.5";
+#endif
+  class AwqModel : public models::Model {
+  public:
+    explicit AwqModel(dim_t channels) {
+      set_quant_method(models::QUANTIZATION_TYPE::AWQ_GEMM);
+      // Each packed word decodes to 0..7 before subtracting the zero point.
+      register_variable("dense/weight", StorageView({256, channels / 8}, 0x75316420));
+      register_variable("dense/weight_zero", StorageView({4, channels / 8}, 0x11111111));
+      StorageView scales({4, channels}, float16_t(1));
+      for (dim_t i = 0; i < channels; ++i)
+        scales.data<float16_t>()[3 * channels + i] = float16_t(0.5);
+      register_variable("dense/weight_scale", std::move(scales));
+      set_compute_type(ComputeType::FLOAT16, Device::CUDA, 0, false);
+      set_device(Device::CUDA);
+    }
+    std::unique_ptr<Model> clone() const override { return nullptr; }
+  };
+
+  for (dim_t channels : {64, 128}) {
+    AwqModel model(channels);
+    layers::Dense dense(model, "dense");
+    // Cross the 1024-element threshold from split-K to dequantization plus GEMM.
+    for (dim_t rows : {3, 4}) {
+      StorageView input({rows, 256}, float16_t(1), Device::CUDA);
+      StorageView output(DataType::FLOAT16, Device::CUDA);
+      dense(input, output);
+      StorageView expected({rows, channels}, DataType::FLOAT16);
+      for (dim_t i = 0; i < expected.size(); ++i)
+        expected.data<float16_t>()[i] = float16_t((3 * 64 + 32) * (i % 8 - 1));
+      expect_storage_eq(output, expected);
+    }
+  }
+}
+
 TEST(LayerTest, AwqGemvPaddedGroups) {
   SKIP_IF_NO_DEVICE(Device::CUDA);
 #ifndef CT2_USE_HIP
