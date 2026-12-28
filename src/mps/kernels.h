@@ -7,10 +7,13 @@
 #include "ctranslate2/types.h"
 
 namespace ctranslate2 {
+  namespace ops {
+    struct MoeExpertQuantization;
+  }
   class StorageView;
 
   namespace mps {
-    struct ExpertQuantization;
+    using ExpertQuantization = ops::MoeExpertQuantization;
     void snake(const float* x, const float* alpha, float* y,
                dim_t size, dim_t channels, dim_t time);
     void convtranspose_pack(const float* x, float* y, dim_t channels, dim_t time,

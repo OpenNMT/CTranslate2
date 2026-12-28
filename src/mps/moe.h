@@ -1,14 +1,11 @@
 #pragma once
 #include "ctranslate2/storage_view.h"
+#include "ctranslate2/ops/moe_experts.h"
 #include <array>
 #include <vector>
 namespace ctranslate2 {
   namespace mps {
-    struct ExpertQuantization {
-      std::array<const StorageView *, 3> scales{}, zeros{};
-      dim_t group_size = 0;
-      bool gemv_layout = false;
-    };
+    using ExpertQuantization = ops::MoeExpertQuantization;
 
     void moe_forward(const StorageView &input, const StorageView &ids, const StorageView &weights,
                      const std::vector<std::array<const StorageView *, 3>> &experts,

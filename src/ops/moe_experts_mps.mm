@@ -57,3 +57,27 @@ namespace ctranslate2 {
     }
   } // namespace mps
 } // namespace ctranslate2
+
+namespace ctranslate2 {
+  namespace ops {
+    template <>
+    void MoeExperts::compute<Device::MPS>(const StorageView& input, const StorageView& ids,
+                                          const StorageView& weights, StorageView& output) const {
+      mps::moe_forward(input, ids, weights, _weights, output, false, false, &_quantization);
+    }
+
+    template <>
+    void MoeRouter::compute<Device::MPS>(const StorageView& input, const StorageView& router,
+                                         StorageView& logits) const {
+      mps::moe_router(input.dtype(), input.buffer(), router.data<float>(), logits.data<float>(),
+                       input.dim(0), router.dim(0), input.dim(1));
+    }
+
+    template <>
+    void MoeAddShared::compute<Device::MPS>(const StorageView& shared, const StorageView& gate,
+                                            StorageView& output) const {
+      mps::moe_add_shared(shared.dtype(), shared.buffer(), gate.buffer(), output.buffer(),
+                           shared.size() / shared.dim(-1), shared.dim(-1));
+    }
+  }
+}

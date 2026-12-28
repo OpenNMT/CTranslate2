@@ -195,6 +195,8 @@ set(SOURCES
   src/ops/dequantize_fp8_cpu.cc
   src/ops/gated_delta_net.cc
   src/ops/gated_delta_net_cpu.cc
+  src/ops/moe_experts.cc
+  src/ops/moe_experts_cpu.cc
   src/ops/moe_topk.cc
   src/ops/moe_topk_cpu.cc
   src/ops/snake.cc
@@ -876,7 +878,7 @@ if(WITH_MPS)
     src/ops/bias_add_mps.mm
     src/ops/causal_depthwise_conv1d_mps.mm
     src/ops/concat_mps.mm
-    src/layers/moe_mps.mm
+    src/ops/moe_experts_mps.mm
     src/ops/moe_topk_mps.mm
     src/ops/conv1d_mps.mm
     src/ops/dequantize_mps.mm

@@ -1,11 +1,8 @@
 #pragma once
 #include "ctranslate2/layers/common.h"
-#include <array>
+#include "ctranslate2/ops/moe_experts.h"
 
 namespace ctranslate2 {
-  namespace mps {
-    struct ExpertQuantization;
-  }
   namespace layers {
     // Standard decoder SwiGLU MoE. Routing uses FP32 logits; expert projections
     // retain the model's compute type. CPU provides the grouped reference path.
@@ -18,8 +15,7 @@ namespace ctranslate2 {
       dim_t output_size() const override { return _hidden; }
 
     private:
-      struct Expert;
-      const ops::ActivationType _activation = ops::ActivationType::Swish;
+      using Expert = ops::MoeExperts::Expert;
       const DataType _dtype;
       const dim_t _hidden, _topk;
       const bool _normalize_topk;
@@ -28,9 +24,7 @@ namespace ctranslate2 {
       std::unique_ptr<Dense> _shared_gate;
       void add_shared(const StorageView &input, StorageView &output) const;
       StorageView _router;
-      std::vector<std::unique_ptr<Expert>> _experts;
-      std::vector<std::array<const StorageView *, 3>> _metal_weights, _metal_shared_weights;
-      std::vector<mps::ExpertQuantization> _metal_quantization, _metal_shared_quantization;
+      std::unique_ptr<ops::MoeExperts> _experts, _shared_experts;
     };
   } // namespace layers
 } // namespace ctranslate2
