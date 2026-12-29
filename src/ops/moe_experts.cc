@@ -17,6 +17,8 @@ namespace ctranslate2 {
     void MoeExperts::compute<Device::CUDA>(const StorageView&, const StorageView&,
                                            const StorageView&, StorageView&) const;
     template <>
+    void MoeExperts::compute_shared<Device::CUDA>(const StorageView&, StorageView&) const;
+    template <>
     void MoeRouter::compute<Device::CUDA>(const StorageView&, const StorageView&,
                                           StorageView&) const;
     template <>
@@ -67,8 +69,7 @@ namespace ctranslate2 {
       const dim_t intermediate = logical[0][0];
       if (hidden <= 0 || intermediate <= 0 || logical[0] != Shape{intermediate, hidden}
           || logical[1] != logical[0] || logical[2] != Shape{hidden, intermediate}
-          || bool(quantization.zeros[0]) != bool(quantization.zeros[1])
-          || (quantization.zeros[0]
+          || (quantization.zeros[0] && quantization.zeros[1]
               && (quantization.scales[0]->shape() != quantization.scales[1]->shape()
                   || quantization.zeros[0]->shape() != quantization.zeros[1]->shape())))
         throw std::invalid_argument("Incompatible MoE expert projections");
@@ -173,6 +174,22 @@ namespace ctranslate2 {
       DEVICE_DISPATCH(input.device(), compute<D>(input, ids, weights, output));
     }
 
+    void MoeExperts::operator()(const StorageView& input, StorageView& output) const {
+      PROFILE("MoeSharedExpert");
+      if (_experts.size() != 1 || input.rank() != 2 || input.dim(1) != _hidden
+          || input.dim(0) > INT32_MAX || input.dtype() != _dtype
+          || output.dtype() != _dtype || input.device() != _weights[0][0]->device()
+          || input.device_index() != _weights[0][0]->device_index()
+          || output.device() != input.device() || output.device_index() != input.device_index()
+          || input_aliases_output(input, output))
+        throw std::invalid_argument("Invalid shared MoE expert input or output");
+      output.resize_as(input);
+      if (input.empty())
+        return;
+      const ScopedDeviceSetter setter(input.device(), input.device_index());
+      DEVICE_DISPATCH(input.device(), compute_shared<D>(input, output));
+    }
+
     void MoeRouter::operator()(const StorageView& input, const StorageView& router,
                                StorageView& logits) const {
       PROFILE("MoeRouter");
@@ -212,6 +229,10 @@ namespace ctranslate2 {
     template <>
     void MoeExperts::compute<Device::CUDA>(const StorageView&, const StorageView&,
                                            const StorageView&, StorageView&) const {
+      throw std::invalid_argument("Decoder MoE currently supports CPU and MPS devices");
+    }
+    template <>
+    void MoeExperts::compute_shared<Device::CUDA>(const StorageView&, StorageView&) const {
       throw std::invalid_argument("Decoder MoE currently supports CPU and MPS devices");
     }
     template <>

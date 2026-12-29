@@ -10,7 +10,8 @@ inline void moe_wide_f16(
     constant MoeGemmArgs& a, uint2 group, uint lane, uint simd,
     threadgroup half* as, threadgroup half* gs, threadgroup half* us) {
   constexpr uint BN = 64, BK = 32, LD = 40, RN = BM/16;
-  const uint first = offsets[a.expert], count = offsets[a.expert+1]-first;
+  const uint first = a.shared ? 0 : offsets[a.expert];
+  const uint count = a.shared ? a.rows : offsets[a.expert+1]-first;
   const uint tile_row = group.y*BM, tile_col = group.x*BN;
   if (tile_row >= count) return;
   struct alignas(16) Half8Bytes { uchar bytes[16]; };
@@ -30,7 +31,7 @@ inline void moe_wide_f16(
       const uint row = tile_row+index/4, kk = start+(index%4)*8;
       threadgroup half* dst = as+(index/4)*LD+(index%4)*8;
       if (row < count) {
-        const uint token = GATED ? permutation[first+row]/a.topk : first+row;
+        const uint token = GATED && !a.shared ? permutation[first+row]/a.topk : first+row;
         const ulong at = ulong(token)*a.k+kk;
         if (a.vector_loads && kk+8 <= a.k)
           *(threadgroup Half8Bytes*)dst = *(device const Half8Bytes*)(input+at);
@@ -48,14 +49,14 @@ inline void moe_wide_f16(
       threadgroup half* gdst = gs+(index/4)*LD+(index%4)*8;
       threadgroup half* udst = us+(index/4)*LD+(index%4)*8;
       const ulong at = ulong(col)*a.k+kk;
-      if (!a.int4 && a.vector_loads && col < a.n && kk+8 <= a.k) {
+      if (!a.int4 && (!GATED || !a.up_int4) && a.vector_loads && col < a.n && kk+8 <= a.k) {
         *(threadgroup Half8Bytes*)gdst = *(device const Half8Bytes*)(gate+at);
         if (GATED) *(threadgroup Half8Bytes*)udst = *(device const Half8Bytes*)(up+at);
       } else {
         #pragma clang loop unroll(full)
         for (uint el = 0; el < 8; ++el) {
           gdst[el] = col < a.n && kk+el < a.k ? half(moe_weight((device const uchar*)gate,gate_scale,gate_zero,col,kk+el,a)) : half(0);
-          if (GATED) udst[el] = col < a.n && kk+el < a.k ? half(moe_weight((device const uchar*)up,up_scale,up_zero,col,kk+el,a)) : half(0);
+          if (GATED) udst[el] = col < a.n && kk+el < a.k ? half(moe_weight((device const uchar*)up,up_scale,up_zero,col,kk+el,a,true)) : half(0);
         }
       }
     }

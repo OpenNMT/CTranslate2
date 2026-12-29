@@ -418,12 +418,14 @@ namespace ctranslate2 {
                            int32_t* inverse, int32_t* indirect, dim_t rows, dim_t experts,
                            dim_t topk, dim_t hidden, dim_t intermediate, bool decode,
                            bool wide = false, bool force_generic = false);
+    void moe_expert_barrier();
     void moe_expert_project(DataType dtype, const void* input, const void* gate,
                             const void* up, void* output, const int32_t* offsets,
                             const int32_t* permutation, const int32_t* indirect,
                             dim_t rows, dim_t experts, dim_t expert, dim_t topk,
                             dim_t n, dim_t k, bool gated, bool decode, bool wide = false,
-                            const ExpertQuantization* quantization = nullptr, dim_t projection = 0);
+                            const ExpertQuantization* quantization = nullptr, dim_t projection = 0,
+                            bool shared = false, bool barrier = true);
     void moe_aggregate(DataType dtype, const void* expert_output, const int32_t* inverse,
                        const int32_t* ids, const float* weights, void* output,
                        dim_t rows, dim_t experts, dim_t topk, dim_t hidden);

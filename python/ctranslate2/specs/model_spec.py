@@ -188,6 +188,9 @@ class LayerSpec(FrozenAttr, metaclass=FrozenMeta):
                     setattr(spec, attr_name, other_name)
                     break
 
+    def _is_convertible(self, name, value):
+        return value.dtype in ("float32", "float16", "bfloat16")
+
     def _quantize(self, quantization, variable_filter=None):
         """Possibly quantizes the variable of the layer."""
         if quantization is not None and quantization not in ACCEPTED_MODEL_TYPES:
@@ -210,7 +213,7 @@ class LayerSpec(FrozenAttr, metaclass=FrozenMeta):
                     return
             scale = None
             is_quantizable = hasattr(spec, "%s_scale" % key)
-            is_convertible = value.dtype in ("float32", "float16", "bfloat16")
+            is_convertible = spec._is_convertible(name, value)
 
             if is_quantizable:
                 if quantization == "int16":

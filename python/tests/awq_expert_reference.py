@@ -5,13 +5,20 @@ import numpy as np
 from ctranslate2.specs.model_spec import NumpyVariable
 
 
-def pack_experts(spec, group_size, gemv):
+def pack_experts(spec, group_size, gemv, floating_projection=None):
     """Replace only expert matrices, after ordinary FP16 optimization."""
 
     def pack(layer, name, value):
         if not name.endswith("/weight") or not any(
             marker in name for marker in ("/experts_", "/shared_expert/")
         ):
+            return
+        target = {
+            "gate_proj": "linear_0",
+            "up_proj": "linear_0_noact",
+            "down_proj": "linear_1",
+        }.get(floating_projection)
+        if target and name.endswith("/" + target + "/weight"):
             return
         if not hasattr(value, "numpy") or len(value.shape) != 2:
             return
@@ -64,17 +71,33 @@ def pack_experts(spec, group_size, gemv):
     spec.config.add_attribute("quantization_bits", 4)
 
 
-def quantize_source_experts(source, group_size):
+def quantize_source_experts(source, group_size, floating_projection=None):
     """Torch fake quantization independent of serialized packed arrays."""
     import torch
 
     with torch.no_grad():
         for name, value in source.named_parameters():
+            if name.endswith(".gate.weight"):
+                continue
             value.copy_(value.half().float())
             if value.ndim < 2 or not any(
                 marker in name for marker in (".experts.", ".shared_expert.")
             ):
                 continue
+            if floating_projection and name.endswith(
+                ("." + floating_projection + ".weight", "." + floating_projection)
+            ):
+                continue
+            if name.endswith(".gate_up_proj") and floating_projection in (
+                "gate_proj",
+                "up_proj",
+            ):
+                width = value.shape[1] // 2
+                value = (
+                    value[:, width:]
+                    if floating_projection == "gate_proj"
+                    else value[:, :width]
+                )
             rows = value.reshape(-1, value.shape[-1])
             blocks = rows.reshape(rows.shape[0], -1, group_size)
             minimum = blocks.amin(-1, keepdim=True).clamp(max=0)

@@ -5,6 +5,14 @@
 
 namespace ctranslate2 {
   namespace mps {
+    static bool moe_wide_tiles(dim_t rows, DataType dtype, bool decode, bool small_tiles = false) {
+      static const bool disabled = [] {
+        const char* value = std::getenv("CT2_MPS_DISABLE_SHORT_MOE_GEMM");
+        return value && value[0] && std::string(value) != "0";
+      }();
+      return !decode && !small_tiles && dtype == DataType::FLOAT16 && (rows >= 64 || !disabled);
+    }
+
     void moe_forward(const StorageView &input, const StorageView &ids, const StorageView &weights,
                      const std::vector<std::array<const StorageView *, 3>> &experts,
                      StorageView &output, bool force_gemv, bool force_small_tiles,
@@ -26,12 +34,7 @@ namespace ctranslate2 {
         throw std::invalid_argument("Unsupported MPS MoE workspace dimensions");
       const auto dtype = input.dtype();
       const bool decode = force_gemv || moe_use_gemv(rows);
-      static const bool disable_short_gemm = [] {
-        const char *value = std::getenv("CT2_MPS_DISABLE_SHORT_MOE_GEMM");
-        return value && value[0] && std::string(value) != "0";
-      }();
-      const bool wide = !decode && !force_small_tiles && dtype == DataType::FLOAT16 &&
-                        (rows >= 64 || !disable_short_gemm);
+      const bool wide = moe_wide_tiles(rows, dtype, decode, force_small_tiles);
       StorageView offsets({count + 1}, DataType::INT32, Device::MPS),
           permutation({rows, topk}, DataType::INT32, Device::MPS),
           inverse(permutation.shape(), DataType::INT32, Device::MPS),
@@ -45,12 +48,18 @@ namespace ctranslate2 {
         moe_expert_project(dtype, input.buffer(), experts[e][0]->buffer(), experts[e][1]->buffer(),
                            activated.buffer(), offsets.data<int32_t>(), permutation.data<int32_t>(),
                            indirect.data<int32_t>(), rows, count, e, topk, intermediate, hidden,
-                           true, decode, wide, quantization ? &(*quantization)[e] : nullptr, 0);
+                           true, decode, wide, quantization ? &(*quantization)[e] : nullptr, 0,
+                           false, false);
+      }
+      moe_expert_barrier();
+      for (dim_t e = 0; e < count; ++e) {
         moe_expert_project(dtype, activated.buffer(), experts[e][2]->buffer(), nullptr,
                            projected.buffer(), offsets.data<int32_t>(), permutation.data<int32_t>(),
                            indirect.data<int32_t>(), rows, count, e, topk, hidden, intermediate,
-                           false, decode, wide, quantization ? &(*quantization)[e] : nullptr, 2);
+                           false, decode, wide, quantization ? &(*quantization)[e] : nullptr, 2,
+                           false, false);
       }
+      moe_expert_barrier();
       output.resize({rows, hidden});
       moe_aggregate(dtype, projected.buffer(), inverse.data<int32_t>(), ids.data<int32_t>(),
                     weights.data<float>(), output.buffer(), rows, count, topk, hidden);
@@ -64,6 +73,24 @@ namespace ctranslate2 {
     void MoeExperts::compute<Device::MPS>(const StorageView& input, const StorageView& ids,
                                           const StorageView& weights, StorageView& output) const {
       mps::moe_forward(input, ids, weights, _weights, output, false, false, &_quantization);
+    }
+
+    template <>
+    void MoeExperts::compute_shared<Device::MPS>(const StorageView& input, StorageView& output) const {
+      const auto& weights = _weights.front();
+      const auto& quantization = _quantization.front();
+      const dim_t rows = input.dim(0);
+      const dim_t intermediate = quantization.zeros[0] && !quantization.gemv_layout
+        ? weights[0]->dim(1) * 8 : weights[0]->dim(0);
+      const bool decode = mps::moe_use_gemv(rows);
+      const bool wide = mps::moe_wide_tiles(rows, input.dtype(), decode);
+      StorageView activated({rows, intermediate}, input.dtype(), input.device());
+      mps::moe_expert_project(input.dtype(), input.buffer(), weights[0]->buffer(), weights[1]->buffer(),
+                              activated.buffer(), nullptr, nullptr, nullptr, rows, 1, 0, 1,
+                              intermediate, _hidden, true, decode, wide, &quantization, 0, true);
+      mps::moe_expert_project(input.dtype(), activated.buffer(), weights[2]->buffer(), nullptr,
+                              output.buffer(), nullptr, nullptr, nullptr, rows, 1, 0, 1,
+                              _hidden, intermediate, false, decode, wide, &quantization, 2, true);
     }
 
     template <>

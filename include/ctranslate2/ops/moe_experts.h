@@ -33,11 +33,15 @@ namespace ctranslate2 {
       explicit MoeExperts(std::vector<Expert> experts);
       void operator()(const StorageView& input, const StorageView& expert_indices,
                       const StorageView& routing_weights, StorageView& output) const;
+      // All tokens use the sole expert, without routing or aggregation.
+      void operator()(const StorageView& input, StorageView& output) const;
 
     private:
       template <Device D>
       void compute(const StorageView& input, const StorageView& expert_indices,
                    const StorageView& routing_weights, StorageView& output) const;
+      template <Device D>
+      void compute_shared(const StorageView& input, StorageView& output) const;
 
       std::vector<Expert> _experts;
       std::vector<std::array<const StorageView*, 3>> _weights;

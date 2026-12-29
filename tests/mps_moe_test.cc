@@ -349,6 +349,97 @@ namespace {
   };
 } // namespace
 
+TEST(MPSBackendTest, AwqSharedExpertBypassesRoutingAndSupportsFloatingProjections) {
+  constexpr dim_t hidden = 128, intermediate = 256, group = 64;
+  for (bool gemv : {false, true}) {
+    AwqExpertFixture gate(intermediate, hidden, group, gemv),
+      up(intermediate, hidden, group, gemv), down(hidden, intermediate, group, gemv);
+    std::array<StorageView, 3> packed{gate.packed.to(Device::MPS), up.packed.to(Device::MPS),
+                                    down.packed.to(Device::MPS)},
+      floating{gate.unpacked.to(Device::MPS), up.unpacked.to(Device::MPS), down.unpacked.to(Device::MPS)},
+      scales{gate.scales.to(Device::MPS), up.scales.to(Device::MPS), down.scales.to(Device::MPS)},
+      zeros{gate.zeros.to(Device::MPS), up.zeros.to(Device::MPS), down.zeros.to(Device::MPS)};
+    ops::MoeExperts::Expert reference;
+    reference.weights = {&floating[0], &floating[1], &floating[2]};
+    for (int mask = 0; mask < 8; ++mask) {
+      auto expert = reference;
+      expert.quantization.group_size = group;
+      expert.quantization.gemv_layout = gemv;
+      for (size_t i = 0; i < 3; ++i)
+        if (mask & (1 << i)) {
+          expert.weights[i] = &packed[i];
+          expert.quantization.scales[i] = &scales[i];
+          expert.quantization.zeros[i] = &zeros[i];
+        }
+      ops::MoeExperts operation({expert});
+      for (dim_t rows : {1, 9, 33, 65}) {
+        SCOPED_TRACE(::testing::Message() << gemv << ' ' << mask << ' ' << rows);
+        StorageView host({rows, hidden});
+        for (dim_t i = 0; i < host.size(); ++i)
+          host.data<float>()[i] = .2f * std::sin(float(i) * .17f);
+        auto input = host.to_float16().to(Device::MPS);
+        StorageView expected(DataType::FLOAT16, Device::MPS), shared(DataType::FLOAT16, Device::MPS),
+          routed(DataType::FLOAT16, Device::MPS), ids({rows, 1}, int32_t(0), Device::MPS),
+          probabilities({rows, 1}, 1.f, Device::MPS);
+        reference(input, expected);
+        for (int repeat = 0; repeat < 2; ++repeat) {
+          operation(input, shared);
+          operation(input, ids, probabilities, routed);
+          expect_storage_eq(shared.to_float32(), expected.to_float32(), .002f);
+          expect_storage_eq(shared, routed);
+        }
+      }
+    }
+  }
+}
+
+TEST(MPSBackendTest, BatchedExpertProjectionBarriersPreserveUneven128ExpertLoads) {
+  constexpr dim_t count = 128, hidden = 13, intermediate = 17;
+  for (auto dtype : {DataType::FLOAT32, DataType::FLOAT16, DataType::BFLOAT16}) {
+    std::vector<std::array<StorageView, 3>> storage;
+    storage.reserve(count);
+    std::vector<std::array<const StorageView*, 3>> experts;
+    for (dim_t e = 0; e < count; ++e) {
+      const float gate = e <= 1 || e >= 126 ? .01f * (1 + e % 5)
+        : std::numeric_limits<float>::quiet_NaN();
+      storage.push_back({StorageView({intermediate, hidden}, gate).to(dtype).to(Device::MPS),
+                         StorageView({intermediate, hidden}, .02f).to(dtype).to(Device::MPS),
+                         StorageView({hidden, intermediate}, .03f).to(dtype).to(Device::MPS)});
+      experts.push_back({&storage.back()[0], &storage.back()[1], &storage.back()[2]});
+    }
+    for (dim_t rows : {1, 9, 65, 129}) {
+      SCOPED_TRACE(::testing::Message() << int(dtype) << ' ' << rows);
+      if (rows == 129)
+        for (dim_t e = 0; e < count; ++e)
+          storage[e][0] = StorageView({intermediate, hidden}, .01f * (1 + e % 5))
+            .to(dtype).to(Device::MPS);
+      StorageView x({rows, hidden}, .2f), ids({rows, 2}, DataType::INT32),
+        expected({rows, hidden});
+      for (dim_t r = 0; r < rows; ++r) {
+        float result = 0;
+        for (dim_t slot = 0; slot < 2; ++slot) {
+          const dim_t expert = rows == 129 ? (r * (slot ? 7 : 1) + slot) % count
+            : r % 2 ? (slot ? 126 : 0) : (slot ? 127 : 1);
+          ids.data<int32_t>()[r * 2 + slot] = expert;
+          const auto round = [&](float value) { return moe_reference_round(value, dtype); };
+          const float g = round(hidden * round(.2f) * round(.01f * (1 + expert % 5))),
+            u = round(hidden * round(.2f) * round(.02f));
+          const float activation = round(round(g / (1 + std::exp(-g))) * u);
+          result = round(result + round(round(intermediate * activation * round(.03f)) * .5f));
+        }
+        for (dim_t d = 0; d < hidden; ++d)
+          expected.data<float>()[r * hidden + d] = result;
+      }
+      auto input = x.to(dtype).to(Device::MPS), selected = ids.to(Device::MPS);
+      StorageView probabilities({rows, 2}, .5f, Device::MPS), output(dtype, Device::MPS);
+      for (int repeat = 0; repeat < 3; ++repeat) {
+        mps::moe_forward(input, selected, probabilities, experts, output);
+        expect_storage_eq(output.to_float32(), expected, dtype == DataType::BFLOAT16 ? 1e-4f : 1e-6f);
+      }
+    }
+  }
+}
+
 TEST(MPSBackendTest, AwqExpertsMatchFloatingReferenceAcrossLayoutsAndDispatches) {
   constexpr dim_t count = 4, hidden = 128, intermediate = 256;
   for (bool gemv : {false, true})

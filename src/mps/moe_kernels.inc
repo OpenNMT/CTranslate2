@@ -135,11 +135,19 @@ void moe_dispatch_plan(const int32_t *ids, int32_t *offsets, int32_t *permutatio
   record_profile_detail("native_moe_dispatch_plan");
 }
 
+void moe_expert_barrier() {
+  StreamGuard guard;
+  auto encoder = (__bridge id<MTLComputeCommandEncoder>)compute_encoder();
+  [encoder memoryBarrierWithScope:MTLBarrierScopeBuffers];
+  record_profile_detail("native_moe_projection_barrier");
+}
+
 void moe_expert_project(DataType dtype, const void *input, const void *gate, const void *up,
                         void *output, const int32_t *offsets, const int32_t *permutation,
                         const int32_t *indirect, dim_t rows, dim_t experts, dim_t expert,
                         dim_t topk, dim_t n, dim_t k, bool gated, bool decode, bool wide,
-                        const ExpertQuantization *quantization, dim_t projection) {
+                        const ExpertQuantization *quantization, dim_t projection,
+                        bool shared, bool barrier) {
   PROFILE(gated ? "MoeExpertGateUp" : "MoeExpertDown");
   StreamGuard guard;
   const uint32_t storage = dtype == DataType::FLOAT32    ? 0
@@ -152,34 +160,42 @@ void moe_expert_project(DataType dtype, const void *input, const void *gate, con
       uint64_t(rows) > UINT32_MAX / uint64_t(topk) ||
       uint64_t(rows) * topk > UINT32_MAX / uint64_t(std::max(n, k)))
     throw std::invalid_argument("Unsupported MPS MoE expert projection dimensions");
-  if (projection < 0 || projection > 2 || (gated && projection != 0))
+  if (projection < 0 || projection > 2 || (gated && projection != 0)
+      || (shared && (experts != 1 || expert != 0 || topk != 1)))
     throw std::invalid_argument("Invalid MoE projection index");
   const auto *gate_scale = quantization ? quantization->scales[projection] : nullptr;
   const auto *gate_zero = quantization ? quantization->zeros[projection] : nullptr;
   const auto *up_scale = gated && quantization ? quantization->scales[1] : gate_scale;
   const auto *up_zero = gated && quantization ? quantization->zeros[1] : gate_zero;
   const bool packed = gate_scale != nullptr;
-  const dim_t group_size = packed ? quantization->group_size : 1;
-  const bool gemv_layout = packed && quantization->gemv_layout;
-  if (bool(gate_zero) != packed || (gated && (bool(up_scale) != packed || bool(up_zero) != packed)))
+  const bool up_packed = up_scale != nullptr;
+  const bool any_packed = packed || up_packed;
+  const dim_t group_size = any_packed ? quantization->group_size : 1;
+  const bool gemv_layout = any_packed && quantization->gemv_layout;
+  const auto* layout_scale = packed ? gate_scale : up_scale;
+  const auto* layout_zero = packed ? gate_zero : up_zero;
+  if (bool(gate_zero) != packed || bool(up_zero) != up_packed)
     throw std::invalid_argument("Incomplete AWQ expert metadata");
-  if (packed) {
-    if (gate_scale->rank() != 2 || gate_zero->rank() != 2)
+  for (const auto& pair : {std::make_pair(gate_scale, gate_zero), std::make_pair(up_scale, up_zero)}) {
+    const auto* scale = pair.first;
+    const auto* zero = pair.second;
+    if (!scale)
+      continue;
+    if (scale->rank() != 2 || zero->rank() != 2)
       throw std::invalid_argument("AWQ expert metadata must be matrices");
     const dim_t groups = group_size > 0 ? k / group_size : 0;
     if (dtype != DataType::FLOAT16 || group_size <= 0 || k % group_size || !fits_u32(group_size) ||
-        !fits_u32(gate_scale->dim(1)) || !fits_u32(gate_zero->dim(1)) ||
-        gate_scale->dtype() != DataType::FLOAT16 || gate_zero->dtype() != DataType::INT32 ||
-        gate_scale->rank() != 2 || gate_zero->rank() != 2 ||
-        (gemv_layout ? (k % 8 || gate_scale->dim(0) != n || gate_scale->dim(1) < groups ||
-                        gate_zero->dim(0) != n || gate_zero->dim(1) < (groups + 7) / 8)
-                     : (n % 8 || gate_scale->shape() != Shape{groups, n} ||
-                        gate_zero->shape() != Shape{groups, n / 8})) ||
-        (gated &&
-         (up_scale->dtype() != DataType::FLOAT16 || up_zero->dtype() != DataType::INT32 ||
-          up_scale->shape() != gate_scale->shape() || up_zero->shape() != gate_zero->shape())))
+        !fits_u32(scale->dim(1)) || !fits_u32(zero->dim(1)) ||
+        scale->dtype() != DataType::FLOAT16 || zero->dtype() != DataType::INT32 ||
+        (gemv_layout ? (k % 8 || scale->dim(0) != n || scale->dim(1) < groups ||
+                        zero->dim(0) != n || zero->dim(1) < (groups + 7) / 8)
+                     : (n % 8 || scale->shape() != Shape{groups, n} ||
+                        zero->shape() != Shape{groups, n / 8})))
       throw std::invalid_argument("Invalid canonical AWQ expert metadata");
   }
+  if (packed && up_packed && (up_scale->shape() != gate_scale->shape()
+                              || up_zero->shape() != gate_zero->shape()))
+    throw std::invalid_argument("Incompatible AWQ gate/up metadata strides");
   if (wide && (decode || dtype != DataType::FLOAT16))
     throw std::invalid_argument("Wide MPS MoE tiles require FP16 GEMM");
   const char *kernel =
@@ -192,7 +208,7 @@ void moe_expert_project(DataType dtype, const void *input, const void *gate, con
     throw std::invalid_argument("MPS MoE expert kernels require 32-lane SIMD groups");
   struct Args {
     uint32_t expert, topk, n, k, dtype, gated, vector_loads, int4, group_size, scale_stride,
-        zero_stride, gemv_layout;
+        zero_stride, gemv_layout, up_int4, shared, rows;
   };
   static const bool disable_vector = [] {
     const char *value = std::getenv("CT2_MPS_DISABLE_VECTOR_MOE");
@@ -212,11 +228,15 @@ void moe_expert_project(DataType dtype, const void *input, const void *gate, con
                       : 0u,
                   packed ? 1u : 0u,
                   uint32_t(group_size),
-                  packed ? uint32_t(gate_scale->dim(1)) : 1u,
-                  packed ? uint32_t(gate_zero->dim(1)) : 1u,
-                  gemv_layout ? 1u : 0u};
+                  any_packed ? uint32_t(layout_scale->dim(1)) : 1u,
+                  any_packed ? uint32_t(layout_zero->dim(1)) : 1u,
+                  gemv_layout ? 1u : 0u,
+                  up_packed ? 1u : 0u,
+                  shared ? 1u : 0u,
+                  uint32_t(rows)};
   const size_t item = dtype_size(dtype), assignments = size_t(rows) * topk;
   const size_t weight_bytes = packed ? size_t(n) * k / 2 : size_t(n) * k * item;
+  const size_t up_bytes = up_packed ? size_t(n) * k / 2 : size_t(n) * k * item;
   const size_t scale_bytes =
       packed ? size_t(gate_scale->size()) * sizeof(float16_t) : sizeof(float16_t);
   const size_t zero_bytes =
@@ -225,29 +245,29 @@ void moe_expert_project(DataType dtype, const void *input, const void *gate, con
                             gate,
                             gated ? up : gate,
                             output,
-                            offsets,
-                            permutation,
+                            shared ? input : offsets,
+                            shared ? input : permutation,
                             packed ? gate_scale->buffer() : gate,
-                            packed ? up_scale->buffer() : gate,
+                            up_packed ? up_scale->buffer() : gate,
                             packed ? gate_zero->buffer() : gate,
-                            packed ? up_zero->buffer() : gate};
+                            up_packed ? up_zero->buffer() : gate};
   const size_t sizes[] = {size_t(gated ? rows : assignments) * k * item,
                           weight_bytes,
-                          weight_bytes,
+                          up_bytes,
                           assignments * n * item,
-                          size_t(experts + 1) * sizeof(int32_t),
-                          assignments * sizeof(int32_t),
+                          shared ? 1 : size_t(experts + 1) * sizeof(int32_t),
+                          shared ? 1 : assignments * sizeof(int32_t),
                           scale_bytes,
-                          scale_bytes,
+                          up_packed ? size_t(up_scale->size()) * sizeof(float16_t) : sizeof(float16_t),
                           zero_bytes,
-                          zero_bytes};
+                          up_packed ? size_t(up_zero->size()) * sizeof(int32_t) : sizeof(float16_t)};
   id<MTLBuffer> buffers[10];
   NSUInteger buffer_offsets[10] = {};
   for (size_t i = 0; i < 10; ++i)
     buffers[i] = mtl_buffer(pointers[i], sizes[i], buffer_offsets[i]);
   NSUInteger indirect_offset = 0;
-  auto indirect_buffer =
-      mtl_buffer(indirect, size_t(experts) * 6 * sizeof(int32_t), indirect_offset);
+  auto indirect_buffer = shared ? nil
+    : mtl_buffer(indirect, size_t(experts) * 6 * sizeof(int32_t), indirect_offset);
   auto encoder = (__bridge id<MTLComputeCommandEncoder>)compute_encoder();
   [encoder setComputePipelineState:state];
   for (NSUInteger i = 0; i < 6; ++i)
@@ -257,12 +277,20 @@ void moe_expert_project(DataType dtype, const void *input, const void *gate, con
   [encoder setBuffer:buffers[7] offset:buffer_offsets[7] atIndex:8];
   [encoder setBuffer:buffers[8] offset:buffer_offsets[8] atIndex:9];
   [encoder setBuffer:buffers[9] offset:buffer_offsets[9] atIndex:10];
-  [encoder dispatchThreadgroupsWithIndirectBuffer:indirect_buffer
+  if (shared) {
+    const dim_t bm = decode ? 1 : wide && rows >= 64 ? 64 : 16;
+    const dim_t bn = decode ? 8 : wide ? 64 : 32;
+    [encoder dispatchThreadgroups:MTLSizeMake((n + bn - 1) / bn, (rows + bm - 1) / bm, 1)
+            threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+  } else {
+    [encoder dispatchThreadgroupsWithIndirectBuffer:indirect_buffer
                              indirectBufferOffset:indirect_offset +
                                                   (size_t(expert) * 6 + (gated ? 0 : 3)) *
                                                       sizeof(int32_t)
                             threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
-  [encoder memoryBarrierWithScope:MTLBarrierScopeBuffers];
+  }
+  if (barrier)
+    moe_expert_barrier();
   record_compute_dispatch(kernel);
   record_profile_detail(gated ? "native_moe_gate_up_swiglu" : "native_moe_down");
 }

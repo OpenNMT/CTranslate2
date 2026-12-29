@@ -36,6 +36,11 @@ namespace ctranslate2 {
     }
 
     template <>
+    void MoeExperts::compute_shared<Device::CPU>(const StorageView& input, StorageView& output) const {
+      _experts.front()(input, output);
+    }
+
+    template <>
     void MoeRouter::compute<Device::CPU>(const StorageView& input, const StorageView& router,
                                          StorageView& logits) const {
       if (input.dtype() != DataType::FLOAT32)

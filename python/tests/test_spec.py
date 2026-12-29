@@ -247,6 +247,22 @@ def test_moe_expert_serialized_weights_keep_existing_paths(shared):
         np.testing.assert_array_equal(variables[prefix + "/" + name].numpy(), value)
 
 
+@pytest.mark.parametrize(
+    "quantization", ["float16", "bfloat16", "int8_float16", "int8_bfloat16"]
+)
+def test_moe_router_keeps_precision_during_optimization(quantization):
+    router = transformer_spec.MoERouterSpec()
+    router.weight = np.array([[1.0001, 0], [1.0002, 0]], dtype=np.float32)
+    expected = router.weight.copy()
+    router.validate()
+    router.optimize(quantization)
+    actual = router.variables()["weight"]
+    assert actual.dtype == "float32"
+    np.testing.assert_array_equal(actual.numpy(), expected)
+    assert actual.numpy()[:, 0].argmax() == 1
+    assert expected.astype(np.float16)[:, 0].argmax() == 0
+
+
 def test_fuse_linear_no_bias():
     layers = []
     for _ in range(3):

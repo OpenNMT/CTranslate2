@@ -64,7 +64,7 @@ namespace ctranslate2 {
         if (_shared_gate->output_size() != 1)
           throw std::invalid_argument("Invalid shared MoE gate dimensions");
         const auto& quantization = _shared_expert->quantization;
-        if (quantization.zeros[0] || quantization.zeros[2])
+        if (quantization.zeros[0] || quantization.zeros[1] || quantization.zeros[2])
           _shared_experts = std::make_unique<ops::MoeExperts>(std::vector<Expert>{*_shared_expert});
       } else if (model.layer_exists(scope + "/shared_expert_gate"))
         throw std::invalid_argument("MoE shared gate requires a shared expert");
@@ -121,9 +121,7 @@ namespace ctranslate2 {
         const dim_t rows = input.size() / _hidden;
         StorageView flat(input.dtype(), input.device());
         flat.view(const_cast<void*>(input.buffer()), {rows, _hidden});
-        StorageView ids({rows, 1}, int32_t(0), input.device()),
-          probabilities({rows, 1}, 1.f, input.device());
-        (*_shared_experts)(flat, ids, probabilities, shared);
+        (*_shared_experts)(flat, shared);
         shared.reshape(input.shape());
       } else {
         (*_shared_expert)(input, shared);

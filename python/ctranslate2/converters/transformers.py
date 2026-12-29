@@ -388,10 +388,15 @@ class ModelLoader(abc.ABC):
                 for target_name, source_name in zip(
                     ("linear_0", "linear_0_noact", "linear_1"), projections
                 ):
+                    projection = getattr(expert, source_name)
                     self.set_linear(
                         getattr(target, target_name),
-                        getattr(expert, source_name),
-                        quant_type=quant_type,
+                        projection,
+                        quant_type=(
+                            quant_type
+                            if hasattr(projection, "qweight")
+                            else common_spec.Quantization.CT2
+                        ),
                     )
         if hasattr(module, "shared_expert"):
             sparse.shared_expert = transformer_spec.MoEExpertSpec()
@@ -399,10 +404,15 @@ class ModelLoader(abc.ABC):
                 ("linear_0", "linear_0_noact", "linear_1"),
                 ("gate_proj", "up_proj", "down_proj"),
             ):
+                projection = getattr(module.shared_expert, source)
                 self.set_linear(
                     getattr(sparse.shared_expert, target),
-                    getattr(module.shared_expert, source),
-                    quant_type=quant_type,
+                    projection,
+                    quant_type=(
+                        quant_type
+                        if hasattr(projection, "qweight")
+                        else common_spec.Quantization.CT2
+                    ),
                 )
             sparse.shared_expert_gate = common_spec.LinearSpec()
             self.set_linear(sparse.shared_expert_gate, module.shared_expert_gate)
@@ -3351,7 +3361,7 @@ def _set_decoder_attention_windows(spec, config, layer_types=None):
         layer.self_attention.sliding_window = np.int32(
             window if kind == "sliding_attention" else 0
         )
-        layer.self_attention.absolute_window = np.int8(True)
+        layer.self_attention.absolute_window = np.int8(kind == "sliding_attention")
 
 
 @register_loader("MixtralConfig")

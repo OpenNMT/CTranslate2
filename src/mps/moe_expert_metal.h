@@ -128,17 +128,19 @@ inline float moe_swiglu(float gate, float up, uint dtype) {
   const float activation = moe_round(g / (1.f+exp(-g)), dtype);
   return moe_round(activation*u, dtype);
 }
-struct MoeGemmArgs { uint expert, topk, n, k, dtype, gated, vector_loads, int4, group_size, scale_stride, zero_stride, gemv_layout; };
+struct MoeGemmArgs { uint expert, topk, n, k, dtype, gated, vector_loads, int4, group_size, scale_stride, zero_stride, gemv_layout, up_int4, shared, rows; };
 inline float moe_weight(device const uchar* packed, device const half* scales,
-                         device const uint* zeros, uint row, uint col, constant MoeGemmArgs& a) {
-  if (!a.int4) return moe_load(packed,ulong(row)*a.k+col,a.dtype);
+                         device const uint* zeros, uint row, uint col, constant MoeGemmArgs& a,
+                         bool up = false) {
+  if (!(up ? a.up_int4 : a.int4)) return moe_load(packed,ulong(row)*a.k+col,a.dtype);
   return float(awq_weight((device const uint*)packed, scales, zeros, row, col,
                           a.n, a.k, a.group_size, a.scale_stride, a.zero_stride, a.gemv_layout));
 }
 inline float4 moe_awq_weight4(device const uchar* packed, device const half* scales,
-                               device const uint* zeros, uint row, uint col, constant MoeGemmArgs& a) {
+                               device const uint* zeros, uint row, uint col, constant MoeGemmArgs& a,
+                               bool up = false) {
   float4 result;
-  for (uint i=0;i<4;++i) result[i]=moe_weight(packed,scales,zeros,row,col+i,a);
+  for (uint i=0;i<4;++i) result[i]=moe_weight(packed,scales,zeros,row,col+i,a,up);
   return result;
 }
 // Incremental/small-batch projection: each SIMD group produces two columns.
@@ -149,9 +151,10 @@ kernel void moe_expert_gemv(device const uchar* input [[buffer(0)]], device cons
                              constant MoeGemmArgs& a [[buffer(6)]],
                              device const half* gate_scale [[buffer(7)]], device const half* up_scale [[buffer(8)]], device const uint* gate_zero [[buffer(9)]], device const uint* up_zero [[buffer(10)]], uint2 group [[threadgroup_position_in_grid]],
                              uint lane [[thread_index_in_simdgroup]], uint simd [[simdgroup_index_in_threadgroup]]) {
-  const uint first = offsets[a.expert], count = offsets[a.expert+1]-first;
+  const uint first = a.shared ? 0 : offsets[a.expert];
+  const uint count = a.shared ? a.rows : offsets[a.expert+1]-first;
   if (group.y >= count) return;
-  const uint sorted = first+group.y, token = a.gated ? permutation[sorted]/a.topk : sorted;
+  const uint sorted = first+group.y, token = a.gated && !a.shared ? permutation[sorted]/a.topk : sorted;
   const uint column = (group.x*4+simd)*2;
   float g[2] = {0,0}, u[2] = {0,0};
   if (a.dtype == 1 && a.vector_loads) {
@@ -165,7 +168,7 @@ kernel void moe_expert_gemv(device const uchar* input [[buffer(0)]], device cons
           : float4(*(device const half4*)((device const half*)gate+at));
         for (uint el = 0; el < 4; ++el) g[j] = fma(x[el], gv[el], g[j]);
         if (a.gated) {
-          const float4 uv = a.int4 ? moe_awq_weight4(up, up_scale, up_zero, column+j, kk, a)
+          const float4 uv = a.up_int4 ? moe_awq_weight4(up, up_scale, up_zero, column+j, kk, a, true)
             : float4(*(device const half4*)((device const half*)up+at));
           for (uint el = 0; el < 4; ++el) u[j] = fma(x[el], uv[el], u[j]);
         }
@@ -176,7 +179,7 @@ kernel void moe_expert_gemv(device const uchar* input [[buffer(0)]], device cons
       const float x = moe_load(input, ulong(token)*a.k+kk, a.dtype);
       for (uint j = 0; j < 2; ++j) if (column+j < a.n) {
         g[j] = fma(x, moe_weight(gate, gate_scale, gate_zero, column+j, kk, a), g[j]);
-        if (a.gated) u[j] = fma(x, moe_weight(up, up_scale, up_zero, column+j, kk, a), u[j]);
+        if (a.gated) u[j] = fma(x, moe_weight(up, up_scale, up_zero, column+j, kk, a, true), u[j]);
       }
     }
   }
@@ -196,7 +199,8 @@ kernel void moe_expert_gemm(device const uchar* input [[buffer(0)]], device cons
                              constant MoeGemmArgs& a [[buffer(6)]],
                              device const half* gate_scale [[buffer(7)]], device const half* up_scale [[buffer(8)]], device const uint* gate_zero [[buffer(9)]], device const uint* up_zero [[buffer(10)]], uint2 group [[threadgroup_position_in_grid]],
                              uint lane [[thread_index_in_simdgroup]], uint simd [[simdgroup_index_in_threadgroup]]) {
-  const uint first = offsets[a.expert], count = offsets[a.expert+1]-first;
+  const uint first = a.shared ? 0 : offsets[a.expert];
+  const uint count = a.shared ? a.rows : offsets[a.expert+1]-first;
   const uint tile_row = group.y*16, tile_col = group.x*32;
   if (tile_row >= count) return;
   constexpr uint LD = 20;
@@ -212,7 +216,7 @@ kernel void moe_expert_gemm(device const uchar* input [[buffer(0)]], device cons
       const uint row = tile_row+i/16, kk = start+i%16;
       float value = 0;
       if (row < count && kk < a.k) {
-        const uint token = a.gated ? permutation[first+row]/a.topk : first+row;
+        const uint token = a.gated && !a.shared ? permutation[first+row]/a.topk : first+row;
         value = moe_load(input, ulong(token)*a.k+kk, a.dtype);
       }
       as[(i/16)*LD+i%16] = value;
@@ -222,7 +226,7 @@ kernel void moe_expert_gemm(device const uchar* input [[buffer(0)]], device cons
       gs[(i/16)*LD+i%16] = column < a.n && kk < a.k
         ? moe_weight(gate, gate_scale, gate_zero, column, kk, a) : 0;
       if (a.gated) us[(i/16)*LD+i%16] = column < a.n && kk < a.k
-        ? moe_weight(up, up_scale, up_zero, column, kk, a) : 0;
+        ? moe_weight(up, up_scale, up_zero, column, kk, a, true) : 0;
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
     for (uint ki = 0; ki < 2; ++ki) {

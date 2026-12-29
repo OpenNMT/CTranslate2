@@ -47,7 +47,12 @@ def test_tiny_decoder_logits_greedy_and_cache(tmp_path, architecture, backend):
 
 
 def _check_tiny_decoder(
-    tmp_path, architecture, backend, matched_precision=False, awq_group_size=64
+    tmp_path,
+    architecture,
+    backend,
+    matched_precision=False,
+    awq_group_size=64,
+    floating_projection=None,
 ):
     torch = pytest.importorskip("torch")
     transformers = pytest.importorskip("transformers", minversion="4.51.3")
@@ -164,12 +169,23 @@ def _check_tiny_decoder(
     if awq:
         from awq_expert_reference import quantize_source_experts
 
-        quantize_source_experts(reference_source, awq_group_size)
+        quantize_source_experts(reference_source, awq_group_size, floating_projection)
     if matched_precision:
         # Preserve the original near-tied random router. Match MPS's explicit
         # precision boundaries instead of expecting FP32 and FP16 hidden states
         # to select the same experts. No routes or logits are forced/replayed.
+        router_weights = {
+            name: module.weight.detach().float().clone()
+            for name, module in reference_source.named_modules()
+            if name.endswith(".gate")
+            and tuple(module.weight.shape) == (4, options["hidden_size"])
+        }
         reference_source.half()
+        for name, module in reference_source.named_modules():
+            if name in router_weights:
+                module.float()
+                with torch.no_grad():
+                    module.weight.copy_(router_weights[name])
         for block in reference_source.model.layers:
             if hasattr(block.mlp, "gate"):
                 block.mlp.gate.float()
@@ -219,7 +235,9 @@ def _check_tiny_decoder(
     if awq:
         from awq_expert_reference import pack_experts
 
-        pack_experts(spec, awq_group_size, backend.endswith("gemv"))
+        pack_experts(
+            spec, awq_group_size, backend.endswith("gemv"), floating_projection
+        )
     spec.save(tmp_path)
     generator = ctranslate2.Generator(
         str(tmp_path),
@@ -387,6 +405,38 @@ def test_moe_loaders_reject_unsupported_attention_schedules():
             )
 
 
+def test_moe_window_schedule_keeps_full_attention_optimizations_enabled():
+    from types import SimpleNamespace
+
+    from ctranslate2.converters.transformers import _set_decoder_attention_windows
+    from ctranslate2.specs.transformer_spec import TransformerDecoderModelSpec
+
+    spec = TransformerDecoderModelSpec.from_config(3, 4)
+    kinds = ["full_attention", "sliding_attention", "full_attention"]
+    _set_decoder_attention_windows(
+        spec, SimpleNamespace(layer_types=kinds, sliding_window=8)
+    )
+    for layer, kind in zip(spec.decoder.layer, kinds):
+        assert layer.self_attention.absolute_window == (kind == "sliding_attention")
+        assert layer.self_attention.sliding_window == (
+            8 if kind == "sliding_attention" else 0
+        )
+
+
+@pytest.mark.parametrize("layout", ["gemm", "gemv"])
+@pytest.mark.parametrize("floating_projection", ["gate_proj", "up_proj", "down_proj"])
+@test_utils.require_mps
+def test_partial_awq_routed_and_shared_expert_model(
+    tmp_path, layout, floating_projection
+):
+    _check_tiny_decoder(
+        tmp_path,
+        "qwen2_moe",
+        "mps_awq_" + layout,
+        floating_projection=floating_projection,
+    )
+
+
 @test_utils.require_mps
 @pytest.mark.parametrize(
     "architecture",
@@ -407,13 +457,28 @@ def test_awq_experts_logits_cache_shared_experts_and_beams(
 
 
 @pytest.mark.parametrize("layout", ["gemm", "gemv"])
-def test_moe_converter_preserves_prequantized_experts_and_shared_expert(layout):
+@pytest.mark.parametrize(
+    "floating",
+    [
+        None,
+        "gate_proj",
+        "up_proj",
+        "down_proj",
+        "shared_gate_proj",
+        "shared_up_proj",
+        "shared_down_proj",
+    ],
+)
+def test_moe_converter_preserves_prequantized_experts_and_shared_expert(
+    layout, floating
+):
     from types import SimpleNamespace
 
     torch = pytest.importorskip("torch")
     pytest.importorskip("transformers")
     from ctranslate2.converters.transformers import Qwen2MoeLoader
     from ctranslate2.specs.common_spec import Quantization
+    from ctranslate2.specs.model_spec import OPTIONAL
     from ctranslate2.specs.transformer_spec import FeedForwardSpec
 
     quantization = Quantization.AWQ_GEMM if layout == "gemm" else Quantization.AWQ_GEMV
@@ -448,19 +513,36 @@ def test_moe_converter_preserves_prequantized_experts_and_shared_expert(layout):
         top_k=2,
         norm_topk_prob=False,
     )
+    if floating:
+        shared = floating.startswith("shared_")
+        projection = floating.removeprefix("shared_")
+        setattr(
+            source.shared_expert if shared else source.experts[0],
+            projection,
+            torch.nn.Linear(64, 64, bias=False),
+        )
     spec = FeedForwardSpec(glu=True, rms_norm=True)
     spec.layer_norm.gamma = torch.ones(64)
     converted = Qwen2MoeLoader().set_moe_feed_forward(
         spec, source, quantization, ("gate_proj", "up_proj", "down_proj")
     )
-    assert converted.experts[0].linear_0.weight is source.experts[0].gate_proj.qweight
-    assert (
-        converted.experts[0].linear_0.weight_zero is source.experts[0].gate_proj.qzeros
-    )
-    assert (
-        converted.shared_expert.linear_1.weight_scale
-        is source.shared_expert.down_proj.scales
-    )
+    for target, expert in zip(
+        [*converted.experts, converted.shared_expert],
+        [*source.experts, source.shared_expert],
+    ):
+        for target_name, source_name in zip(
+            ("linear_0", "linear_0_noact", "linear_1"),
+            ("gate_proj", "up_proj", "down_proj"),
+        ):
+            target_projection = getattr(target, target_name)
+            source_projection = getattr(expert, source_name)
+            if hasattr(source_projection, "qweight"):
+                assert target_projection.weight is source_projection.qweight
+                assert target_projection.weight_zero is source_projection.qzeros
+                assert target_projection.weight_scale is source_projection.scales
+            else:
+                assert target_projection.weight is source_projection.weight
+                assert target_projection.weight_zero == OPTIONAL
     assert converted.shared_expert_gate.weight is source.shared_expert_gate.weight
     converted.validate()
     expected = {

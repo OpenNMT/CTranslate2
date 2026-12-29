@@ -325,6 +325,8 @@ TEST_P(OpDeviceTest, MoeExpertsReuseFloatingExpertAndSharedAggregation) {
   expert(input, shared);
   operation(input, ids, probabilities, routed);
   expect_storage_eq(routed, shared, 1e-6f);
+  operation(input, routed);
+  expect_storage_eq(routed, shared, 1e-6f);
   StorageView shared_gate({5, 1}, .5f, device);
   ops::MoeAddShared()(shared, shared_gate, routed);
   const float preactivation = 3 * .2f * .07f;
@@ -349,6 +351,9 @@ TEST_P(OpDeviceTest, MoeExpertsRejectInvalidMetadataShapesAndAliasing) {
     output(DataType::FLOAT32, device), bad_input({5, 2}, .2f, device);
   EXPECT_THROW(operation(bad_input, ids, probabilities, output), std::invalid_argument);
   EXPECT_THROW(operation(input, ids, probabilities, input), std::invalid_argument);
+  EXPECT_THROW(operation(input, input), std::invalid_argument);
+  EXPECT_THROW(operation(bad_input, output), std::invalid_argument);
+  EXPECT_THROW(ops::MoeExperts({expert, expert})(input, output), std::invalid_argument);
   StorageView shared_gate({5, 1}, .5f, device);
   EXPECT_THROW(ops::MoeAddShared()(input, shared_gate, input), std::invalid_argument);
   StorageView router({2, 3}, .1f, device), logits(DataType::FLOAT32, device);
