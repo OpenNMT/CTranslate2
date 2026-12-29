@@ -156,6 +156,7 @@ set(SOURCES
   src/layers/drama/fish_dac_transformer.cc
   src/layers/drama/fish_dac_upsample.cc
   src/layers/decoder.cc
+  src/layers/moe.cc
   src/layers/gated_delta_net_attention.cc
   src/layers/transformer.cc
   src/layers/wav2vec2.cc
@@ -194,6 +195,8 @@ set(SOURCES
   src/ops/dequantize_fp8_cpu.cc
   src/ops/gated_delta_net.cc
   src/ops/gated_delta_net_cpu.cc
+  src/ops/moe_experts.cc
+  src/ops/moe_experts_cpu.cc
   src/ops/moe_topk.cc
   src/ops/moe_topk_cpu.cc
   src/ops/snake.cc
@@ -875,6 +878,8 @@ if(WITH_MPS)
     src/ops/bias_add_mps.mm
     src/ops/causal_depthwise_conv1d_mps.mm
     src/ops/concat_mps.mm
+    src/ops/moe_experts_mps.mm
+    src/ops/moe_topk_mps.mm
     src/ops/conv1d_mps.mm
     src/ops/dequantize_mps.mm
     src/ops/gather_mps.mm

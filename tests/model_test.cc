@@ -6,10 +6,43 @@
 #include <ctranslate2/models/sequence_to_sequence.h>
 #include <ctranslate2/models/model_reader.h>
 #include <ctranslate2/models/language_model.h>
+#include <ctranslate2/models/transformer.h>
+#include <ctranslate2/ops/moe_experts.h>
+#include <ctranslate2/ops/moe_topk.h>
 
 #include <ctranslate2/decoding.h>
 
 #include "test_utils.h"
+
+TEST(ModelTest, MoeRouterWeightsPreserveNearCutoffSelectionDuringLoading) {
+  class RouterModel : public models::TransformerDecoderModel {
+  public:
+    RouterModel(Device device, ComputeType type) {
+      register_variable("decoder/layer_0/ffn/router/weight",
+                        StorageView({2, 2}, std::vector<float>{1.0001f, 0, 1.0002f, 0}));
+      register_variable("decoder/layer_0/ffn/experts_0/linear_0/weight", StorageView({4, 2}, .1f));
+      set_compute_type(type, device, 0);
+    }
+  };
+  std::vector<std::pair<Device, ComputeType>> types{{Device::CPU, ComputeType::FLOAT32}};
+  if (mayiuse_int8(Device::CPU))
+    types.emplace_back(Device::CPU, ComputeType::INT8_FLOAT32);
+#ifdef CT2_WITH_MPS
+  if (mayiuse_float16(Device::MPS))
+    types.emplace_back(Device::MPS, ComputeType::FLOAT16);
+#endif
+  for (const auto& type : types) {
+    RouterModel model(type.first, type.second);
+    const auto& router = model.get_variable("decoder/layer_0/ffn/router/weight");
+    ASSERT_EQ(router.dtype(), DataType::FLOAT32);
+    expect_storage_eq(router, StorageView({2, 2}, std::vector<float>{1.0001f, 0, 1.0002f, 0}));
+    StorageView input({1, 2}, std::vector<float>{1, 0}), logits, probabilities,
+      selected(DataType::INT32);
+    ops::MoeRouter()(input, router, logits);
+    ops::MoeTopK{1}(logits, selected, probabilities);
+    EXPECT_EQ(selected.data<int32_t>()[0], 1);
+  }
+}
 
 namespace {
   class TokenTypeShapeModel : public models::LanguageModel {
