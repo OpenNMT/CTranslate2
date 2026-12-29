@@ -41,7 +41,7 @@ namespace ctranslate2 {
     template <CpuIsa ISA, typename T>
     void sub(const T* a, const T* b, T* c, dim_t size);
     template <CpuIsa ISA, typename T>
-    void sub(T a, const T* x, T* y, dim_t size, bool reverse);
+    void sub_depth_broadcast(const T* a, const T* b, T* c, dim_t rows, dim_t depth, bool reverse);
 
     template <CpuIsa ISA, typename T>
     void mul(T a, const T* x, T* y, dim_t size);

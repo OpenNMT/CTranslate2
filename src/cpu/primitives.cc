@@ -52,9 +52,10 @@ namespace ctranslate2 {
       f(0, rows);
       return;
     }
+    const dim_t chunk = ceil_divide(rows, workers);
 #  pragma omp parallel for num_threads(workers) schedule(static)
-    for (dim_t row = 0; row < rows; ++row)
-      f(row, row + 1);
+    for (dim_t begin = 0; begin < rows; begin += chunk)
+      f(begin, std::min(begin + chunk, rows));
 #else
     cpu::parallel_for(0, rows, grain, f);
 #endif
@@ -242,7 +243,7 @@ namespace ctranslate2 {
     if (b_size == 0)
       return;
     if (a_size == 1) {
-      CPU_ISA_DISPATCH((cpu::sub<ISA>(a[0], b, c, b_size, reverse)));
+      CPU_ISA_DISPATCH((cpu::sub_depth_broadcast<ISA>(a, b, c, 1, b_size, reverse)));
       return;
     }
     const dim_t iter_size = b_size / a_size;
@@ -264,12 +265,11 @@ namespace ctranslate2 {
     if (b_size == 0)
       return;
     const dim_t depth = b_size / a_size;
-    CPU_ISA_DISPATCH((parallel_broadcast(a_size, depth, [&](dim_t begin, dim_t end) {
-      for (dim_t i = begin; i < end; ++i) {
-        const dim_t offset = i * depth;
-        cpu::sub<ISA>(a[i], b + offset, c + offset, depth, reverse);
-      }
-    })));
+    parallel_broadcast(a_size, depth, [&](dim_t begin, dim_t end) {
+      const dim_t offset = begin * depth;
+      CPU_ISA_DISPATCH((cpu::sub_depth_broadcast<ISA>(a + begin, b + offset, c + offset,
+                                                      end - begin, depth, reverse)));
+    });
   }
 
   template<>

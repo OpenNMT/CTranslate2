@@ -286,17 +286,26 @@ namespace ctranslate2 {
     }
 
     template <CpuIsa ISA, typename T>
-    void sub(T a, const T* x, T* y, dim_t size, bool reverse) {
-      const auto vec_a = Vec<T, ISA>::load(a);
-      if (reverse) {
-        vectorized_unary_transform<ISA>(x, y, size, [vec_a](vec_type<T, ISA> v) {
-          return Vec<T, ISA>::sub(v, vec_a);
-        });
-      } else {
-        vectorized_unary_transform<ISA>(x, y, size, [vec_a](vec_type<T, ISA> v) {
-          return Vec<T, ISA>::sub(vec_a, v);
-        });
-      }
+    void sub_depth_broadcast(const T* a, const T* b, T* c, dim_t rows, dim_t depth, bool reverse) {
+      // Process full groups of vectors with a fixed trip count so the compiler can unroll them.
+      constexpr dim_t block = 4 * Vec<T, ISA>::width;
+      const dim_t bulk = depth - depth % block;
+      const auto subtract_rows = [&](const auto& subtract) {
+        for (dim_t i = 0; i < rows; ++i) {
+          const auto value = Vec<T, ISA>::load(a[i]);
+          const auto apply = [&](vec_type<T, ISA> x) { return subtract(value, x); };
+          const T* input = b + i * depth;
+          T* output = c + i * depth;
+          for (dim_t j = 0; j < bulk; j += block)
+            vectorized_unary_transform<ISA>(input + j, output + j, block, apply);
+          if (bulk < depth)
+            vectorized_unary_transform<ISA>(input + bulk, output + bulk, depth - bulk, apply);
+        }
+      };
+      if (reverse)
+        subtract_rows([](auto value, auto x) { return Vec<T, ISA>::sub(x, value); });
+      else
+        subtract_rows([](auto value, auto x) { return Vec<T, ISA>::sub(value, x); });
     }
 
     template <CpuIsa ISA, typename T>
@@ -378,7 +387,7 @@ namespace ctranslate2 {
     template void add<TARGET_ISA>(T a, const T* x, T* y, dim_t size);   \
     template void add<TARGET_ISA>(const T* a, const T* b, T* c, dim_t size); \
     template void sub<TARGET_ISA>(const T* a, const T* b, T* c, dim_t size); \
-    template void sub<TARGET_ISA>(T a, const T* x, T* y, dim_t size, bool reverse); \
+    template void sub_depth_broadcast<TARGET_ISA>(const T*, const T*, T*, dim_t, dim_t, bool); \
     template void mul<TARGET_ISA>(T a, const T* x, T* y, dim_t size);   \
     template void mul<TARGET_ISA>(const T* a, const T* b, T* c, dim_t size); \
     template void max<TARGET_ISA>(T a, const T* x, T* y, dim_t size);   \
