@@ -295,15 +295,15 @@ namespace ctranslate2 {
       template <typename T>
       void forward_chunk(const StorageView& input, const StorageView& ids, const StorageView& weights,
                          const StorageView& descriptors, dim_t count, StorageView& activated,
-                         StorageView& projected, StorageView& plan, StorageView& output) {
-        const dim_t rows = input.dim(0), hidden = input.dim(1), topk = ids.dim(1);
+                         StorageView& projected, StorageView& plan, StorageView& output,
+                         dim_t begin, dim_t rows) {
+        const dim_t hidden = input.dim(1), topk = ids.dim(1);
         const dim_t width = activated.dim(1);
-        const dim_t assignments = ids.size();
+        const dim_t assignments = rows * topk;
         const auto stream = cuda::get_cuda_stream();
         const auto* experts = static_cast<const void* const*>(descriptors.buffer());
-        const auto* routes = ids.data<int32_t>();
-        const auto* x = cuda::device_cast(input.data<T>());
-        const auto out_blocks = blocks_for(output.size());
+        const auto* routes = ids.data<int32_t>() + begin * topk;
+        const auto* x = cuda::device_cast(input.data<T>()) + begin * hidden;
         using DeviceT = cuda::device_type<T>;
         auto* mid = cuda::device_cast(activated.data<T>());
         auto* result = cuda::device_cast(projected.data<T>());
@@ -348,19 +348,10 @@ namespace ctranslate2 {
             mid, experts, permutation, offsets, tiles, result, count, topk, hidden, width);
           CUDA_CHECK(cudaGetLastError());
         }
-        combine<<<out_blocks, threads, 0, stream>>>(
-          result, routes, weights.data<float>(), inverse,
-          cuda::device_cast(output.data<T>()), output.size(), hidden, topk, count);
+        combine<<<blocks_for(rows * hidden), threads, 0, stream>>>(
+          result, routes, weights.data<float>() + begin * topk, inverse,
+          cuda::device_cast(output.data<T>()) + begin * hidden, rows * hidden, hidden, topk, count);
         CUDA_CHECK(cudaGetLastError());
-      }
-
-      StorageView view_rows(const StorageView& storage, dim_t begin, dim_t count) {
-        const dim_t columns = storage.dim(1);
-        StorageView view(storage.dtype(), storage.device());
-        auto* data = static_cast<const char*>(storage.buffer());
-        view.view(static_cast<void*>(const_cast<char*>(data + begin * columns * storage.item_size())),
-                  {count, columns});
-        return view;
       }
 
       template <typename T>
@@ -379,25 +370,9 @@ namespace ctranslate2 {
         StorageView plan(DataType::INT32, Device::CUDA);
         if (chunk > decode_rows)
           plan.resize({3 * count + 2 + 2 * assignments});
-        if (input.dim(0) == chunk) {
-          forward_chunk<T>(input, ids, weights, descriptors, count, activated, projected, plan, output);
-          return;
-        }
-        for (dim_t begin = 0; begin < input.dim(0); begin += chunk) {
-          const dim_t rows = std::min(chunk, input.dim(0) - begin);
-          auto output_rows = view_rows(output, begin, rows);
-          forward_chunk<T>(view_rows(input, begin, rows), view_rows(ids, begin, rows),
-                           view_rows(weights, begin, rows), descriptors, count,
-                           activated, projected, plan, output_rows);
-        }
-      }
-
-      template <typename T>
-      void route_decode(const StorageView& input, const StorageView& router, StorageView& logits) {
-        project_router<<<blocks_for(logits.size(), warps), threads, 0, cuda::get_cuda_stream()>>>(
-          cuda::device_cast(input.data<T>()), router.data<float>(), logits.data<float>(),
-          input.dim(0), router.dim(0), input.dim(1));
-        CUDA_CHECK(cudaGetLastError());
+        for (dim_t begin = 0; begin < input.dim(0); begin += chunk)
+          forward_chunk<T>(input, ids, weights, descriptors, count, activated, projected, plan, output,
+                           begin, std::min(chunk, input.dim(0) - begin));
       }
 
       template <typename T>
@@ -408,14 +383,6 @@ namespace ctranslate2 {
           const T contribution = T(float(shared[i]) * float(gate[i / hidden]));
           output[i] = T(float(output[i]) + float(contribution));
         }
-      }
-
-      template <typename T>
-      void add_shared(const StorageView& shared, const StorageView& gate, StorageView& output) {
-        add_shared<<<blocks_for(shared.size()), threads, 0, cuda::get_cuda_stream()>>>(
-          cuda::device_cast(shared.data<T>()), cuda::device_cast(gate.data<T>()),
-          cuda::device_cast(output.data<T>()), shared.size(), shared.dim(-1));
-        CUDA_CHECK(cudaGetLastError());
       }
 
     }
@@ -439,8 +406,11 @@ namespace ctranslate2 {
                                           StorageView& logits) const {
       if (input.dim(0) <= decode_rows) {
         dispatch_float(input.dtype(), [&](auto type) {
-          route_decode<decltype(type)>(input, router, logits);
+          project_router<<<blocks_for(logits.size(), warps), threads, 0, cuda::get_cuda_stream()>>>(
+            cuda::device_cast(input.data<decltype(type)>()), router.data<float>(), logits.data<float>(),
+            input.dim(0), router.dim(0), input.dim(1));
         });
+        CUDA_CHECK(cudaGetLastError());
         return;
       }
       Gemm gemm(1, 0, false, true);
@@ -454,8 +424,12 @@ namespace ctranslate2 {
     void MoeAddShared::compute<Device::CUDA>(const StorageView& shared, const StorageView& gate,
                                              StorageView& output) const {
       dispatch_float(shared.dtype(), [&](auto type) {
-        add_shared<decltype(type)>(shared, gate, output);
+        using T = decltype(type);
+        add_shared<<<blocks_for(shared.size()), threads, 0, cuda::get_cuda_stream()>>>(
+          cuda::device_cast(shared.data<T>()), cuda::device_cast(gate.data<T>()),
+          cuda::device_cast(output.data<T>()), shared.size(), shared.dim(-1));
       });
+      CUDA_CHECK(cudaGetLastError());
     }
   }
 }
