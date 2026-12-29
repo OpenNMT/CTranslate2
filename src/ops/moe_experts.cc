@@ -169,8 +169,8 @@ namespace ctranslate2 {
         StorageView host({dim_t(pointers.size() * sizeof(const void*))}, DataType::INT8);
         std::memcpy(host.buffer(), pointers.data(), host.size());
         const ScopedDeviceSetter setter(device, first.weights[0]->device_index());
-        _cuda_weights = StorageView(DataType::INT8, device);
-        _cuda_weights.copy_from(host, /*synchronous=*/true);
+        _cuda_expert_ptrs = StorageView(DataType::INT8, device);
+        _cuda_expert_ptrs.copy_from(host, /*synchronous=*/true);
       }
     }
 

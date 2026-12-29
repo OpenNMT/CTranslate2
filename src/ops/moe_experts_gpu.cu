@@ -425,7 +425,7 @@ namespace ctranslate2 {
                                            const StorageView& weights, StorageView& output) const {
       const dim_t width = _weights.front()[0]->dim(0);
       dispatch_float(input.dtype(), [&](auto type) {
-        forward<decltype(type)>(input, ids, weights, _cuda_weights, _experts.size(), width, output);
+        forward<decltype(type)>(input, ids, weights, _cuda_expert_ptrs, _experts.size(), width, output);
       });
     }
 
