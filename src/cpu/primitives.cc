@@ -36,6 +36,16 @@ namespace ctranslate2 {
 
   static Allocator& allocator = get_allocator<Device::CPU>();
 
+  template <typename Function>
+  static void parallel_broadcast(dim_t rows, dim_t output_size, const Function& f) {
+    // Avoid dispatching a thread pool for small elementwise workloads. Keep
+    // the existing row partitioning for larger broadcasts.
+    if (output_size <= cpu::GRAIN_SIZE / 2)
+      f(0, rows);
+    else
+      cpu::parallel_for(0, rows, 1, f);
+  }
+
   template<>
   template <typename T>
   T primitives<Device::CPU>::at(const T* x, dim_t index) {
@@ -150,8 +160,14 @@ namespace ctranslate2 {
   template <typename T>
   void primitives<Device::CPU>::add_batch_broadcast(const T* a, const T* b, T* c,
                                                     dim_t a_size, dim_t b_size) {
+    if (b_size == 0)
+      return;
+    if (a_size == 1) {
+      add(a[0], b, c, b_size);
+      return;
+    }
     const dim_t iter_size = b_size / a_size;
-    cpu::parallel_for(0, iter_size, 1, [&](dim_t begin, dim_t end) {
+    parallel_broadcast(iter_size, b_size, [&](dim_t begin, dim_t end) {
       for (dim_t i = begin; i < end; ++i) {
         const dim_t offset = i * a_size;
         add(a, b + offset, c + offset, a_size);
@@ -163,9 +179,11 @@ namespace ctranslate2 {
   template <typename T>
   void primitives<Device::CPU>::add_depth_broadcast(const T* a, const T* b, T* c,
                                                     dim_t a_size, dim_t b_size) {
+    if (b_size == 0)
+      return;
     const dim_t iter_size = a_size;
     const dim_t depth = b_size / a_size;
-    cpu::parallel_for(0, iter_size, 1, [&](dim_t begin, dim_t end) {
+    parallel_broadcast(iter_size, b_size, [&](dim_t begin, dim_t end) {
       for (dim_t i = begin; i < end; ++i) {
         const dim_t offset = i * depth;
         add(a[i], b + offset, c + offset, depth);
@@ -207,8 +225,14 @@ namespace ctranslate2 {
   template <typename T>
   void primitives<Device::CPU>::sub_batch_broadcast(const T* a, const T* b, T* c,
                                                     dim_t a_size, dim_t b_size, bool reverse) {
+    if (b_size == 0)
+      return;
+    if (a_size == 1) {
+      CPU_ISA_DISPATCH((cpu::sub<ISA>(a[0], b, c, b_size, reverse)));
+      return;
+    }
     const dim_t iter_size = b_size / a_size;
-    cpu::parallel_for(0, iter_size, 1, [&](dim_t begin, dim_t end) {
+    parallel_broadcast(iter_size, b_size, [&](dim_t begin, dim_t end) {
       for (dim_t i = begin; i < end; ++i) {
         const dim_t offset = i * a_size;
         if (reverse)
@@ -223,8 +247,14 @@ namespace ctranslate2 {
   template <typename T>
   void primitives<Device::CPU>::sub_depth_broadcast(const T* a, const T* b, T* c,
                                                     dim_t a_size, dim_t b_size, bool reverse) {
+    if (b_size == 0)
+      return;
+    if (a_size == 1) {
+      CPU_ISA_DISPATCH((cpu::sub<ISA>(a[0], b, c, b_size, reverse)));
+      return;
+    }
     const dim_t depth = b_size / a_size;
-    cpu::parallel_for(0, a_size, 1, [&](dim_t begin, dim_t end) {
+    parallel_broadcast(a_size, b_size, [&](dim_t begin, dim_t end) {
       for (dim_t i = begin; i < end; ++i) {
         const dim_t offset = i * depth;
         const T value = a[i];
@@ -319,8 +349,14 @@ namespace ctranslate2 {
   template <typename T>
   void primitives<Device::CPU>::mul_batch_broadcast(const T* a, const T* b, T* c,
                                                     dim_t a_size, dim_t b_size) {
+    if (b_size == 0)
+      return;
+    if (a_size == 1) {
+      mul(a[0], b, c, b_size);
+      return;
+    }
     const dim_t iter_size = b_size / a_size;
-    cpu::parallel_for(0, iter_size, 1, [&](dim_t begin, dim_t end) {
+    parallel_broadcast(iter_size, b_size, [&](dim_t begin, dim_t end) {
       for (dim_t i = begin; i < end; ++i) {
         const dim_t offset = i * a_size;
         mul(a, b + offset, c + offset, a_size);
@@ -332,8 +368,10 @@ namespace ctranslate2 {
   template <typename T>
   void primitives<Device::CPU>::mul_depth_broadcast(const T* a, const T* b, T* c,
                                                     dim_t a_size, dim_t b_size) {
+    if (b_size == 0)
+      return;
     const dim_t depth = b_size / a_size;
-    cpu::parallel_for(0, a_size, 1, [&](dim_t begin, dim_t end) {
+    parallel_broadcast(a_size, b_size, [&](dim_t begin, dim_t end) {
       for (dim_t i = begin; i < end; ++i) {
         const dim_t offset = i * depth;
         mul(a[i], b + offset, c + offset, depth);

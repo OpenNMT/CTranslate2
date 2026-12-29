@@ -461,6 +461,64 @@ TEST_P(OpDeviceFPTest, BinaryBroadcast) {
   expect_binary_broadcast(ops::Sub(), depth, full, sub_depth, reverse_sub_depth);
 }
 
+static void test_fractional_broadcast(Device device, DataType dtype) {
+  const auto full_cpu = StorageView({2, 3}, std::vector<float>{-1.173f, 0.37f, -0.121f,
+                                                              2.713f, -0.811f, 0.619f}).to(dtype);
+  const auto full = full_cpu.to(device);
+  const auto full_values = full_cpu.to_float32().to_vector<float>();
+
+  const auto verify = [&](const Shape& shape, const std::vector<float>& values,
+                          const std::vector<size_t>& indices) {
+    const auto small_cpu = StorageView(shape, values).to(dtype);
+    const auto small = small_cpu.to(device);
+    const auto small_values = small_cpu.to_float32().to_vector<float>();
+    std::vector<float> sum, product, difference, reverse_difference;
+    for (size_t i = 0; i < full_values.size(); ++i) {
+      const float a = small_values[indices[i]];
+      const float b = full_values[i];
+      sum.push_back(a + b);
+      product.push_back(a * b);
+      difference.push_back(a - b);
+      reverse_difference.push_back(b - a);
+    }
+    const auto expected = [&](const std::vector<float>& result) {
+      return StorageView(full.shape(), result).to(dtype).to(device);
+    };
+    expect_binary_broadcast(ops::Add(), small, full, expected(sum), expected(sum));
+    expect_binary_broadcast(ops::Mul(), small, full, expected(product), expected(product));
+    expect_binary_broadcast(ops::Sub(), small, full, expected(difference), expected(reverse_difference));
+  };
+
+  // Compute the reference from the already rounded input values so FP16 and
+  // BF16 results are checked against the actual operands, not FP32 originals.
+  verify({3}, {0.183f, -0.347f, 1.419f}, {0, 1, 2, 0, 1, 2});
+  verify({2, 1}, {-0.229f, 0.913f}, {0, 0, 0, 1, 1, 1});
+  verify({1}, {-0.317f}, {0, 0, 0, 0, 0, 0});
+  verify({1, 1}, {-0.317f}, {0, 0, 0, 0, 0, 0});
+}
+
+TEST_P(OpDeviceFPTest, BinaryBroadcastFractional) {
+  test_fractional_broadcast(GetParam().device, GetParam().dtype);
+}
+
+TEST(OpTest, BinaryBroadcastCPUHalf) {
+  test_fractional_broadcast(Device::CPU, DataType::FLOAT16);
+  test_fractional_broadcast(Device::CPU, DataType::BFLOAT16);
+}
+
+TEST_P(OpDeviceTest, BinaryBroadcastSingletonVector) {
+  const auto device = GetParam();
+  const StorageView full({257}, 0.75f, device);
+  const StorageView single({1}, -0.5f, device);
+  const StorageView sum(full.shape(), 0.25f, device);
+  const StorageView product(full.shape(), -0.375f, device);
+  const StorageView difference(full.shape(), -1.25f, device);
+  const StorageView reverse_difference(full.shape(), 1.25f, device);
+  expect_binary_broadcast(ops::Add(), single, full, sum, sum);
+  expect_binary_broadcast(ops::Mul(), single, full, product, product);
+  expect_binary_broadcast(ops::Sub(), single, full, difference, reverse_difference);
+}
+
 TEST_P(OpDeviceTest, BinaryBroadcastStorageViews) {
   const auto device = GetParam();
   StorageView full({2, 3}, std::vector<float>{1, 2, 3, 4, 5, 6}, device);
@@ -517,6 +575,51 @@ TEST_P(OpDeviceTest, BinaryBroadcastIntegers) {
   expect_storage_eq(output, StorageView({2, 3}, std::vector<int32_t>{-9, -18, -27, -6, -15, -24}, device));
   ops::Sub()(depth, full, output);
   expect_storage_eq(output, StorageView({2, 3}, std::vector<int32_t>{9, 8, 7, 16, 15, 14}, device));
+}
+
+template <typename T>
+static void test_narrow_integer_broadcast(Device device) {
+  const StorageView full({2, 3}, std::vector<T>{-3, 2, -1, 4, -5, 6}, device);
+  const StorageView batch({3}, std::vector<T>{-2, 3, -1}, device);
+  const StorageView depth({2, 1}, std::vector<T>{-2, 3}, device);
+  const StorageView singleton({1}, std::vector<T>{-2}, device);
+  const auto expected = [&](std::vector<T> values) { return StorageView(full.shape(), values, device); };
+
+  expect_binary_broadcast(ops::Add(), batch, full, expected({-5, 5, -2, 2, -2, 5}),
+                          expected({-5, 5, -2, 2, -2, 5}));
+  expect_binary_broadcast(ops::Mul(), batch, full, expected({6, 6, 1, -8, -15, -6}),
+                          expected({6, 6, 1, -8, -15, -6}));
+  expect_binary_broadcast(ops::Sub(), batch, full, expected({1, 1, 0, -6, 8, -7}),
+                          expected({-1, -1, 0, 6, -8, 7}));
+  expect_binary_broadcast(ops::Add(), depth, full, expected({-5, 0, -3, 7, -2, 9}),
+                          expected({-5, 0, -3, 7, -2, 9}));
+  expect_binary_broadcast(ops::Mul(), depth, full, expected({6, -4, 2, 12, -15, 18}),
+                          expected({6, -4, 2, 12, -15, 18}));
+  expect_binary_broadcast(ops::Sub(), depth, full, expected({1, -4, -1, -1, 8, -3}),
+                          expected({-1, 4, 1, 1, -8, 3}));
+  expect_binary_broadcast(ops::Add(), singleton, full, expected({-5, 0, -3, 2, -7, 4}),
+                          expected({-5, 0, -3, 2, -7, 4}));
+  expect_binary_broadcast(ops::Mul(), singleton, full, expected({6, -4, 2, -8, 10, -12}),
+                          expected({6, -4, 2, -8, 10, -12}));
+}
+
+template <typename T>
+static void test_minimum_integer_subtraction(Device device) {
+  const T minimum = std::numeric_limits<T>::min();
+  const StorageView single({1, 1}, std::vector<T>{minimum}, device);
+  const StorageView full({2, 2}, std::vector<T>{minimum, T(minimum + 1), T(minimum + 2), T(minimum + 3)}, device);
+  expect_binary_broadcast(ops::Sub(), single, full,
+                          StorageView({2, 2}, std::vector<T>{0, -1, -2, -3}, device),
+                          StorageView({2, 2}, std::vector<T>{0, 1, 2, 3}, device));
+}
+
+TEST_P(OpDeviceTest, BinaryBroadcastNarrowIntegers) {
+  const auto device = GetParam();
+  test_narrow_integer_broadcast<int8_t>(device);
+  test_narrow_integer_broadcast<int16_t>(device);
+  test_minimum_integer_subtraction<int8_t>(device);
+  test_minimum_integer_subtraction<int16_t>(device);
+  test_minimum_integer_subtraction<int32_t>(device);
 }
 
 TEST_P(OpDeviceTest, BinaryBroadcastEmptyAndIncompatible) {

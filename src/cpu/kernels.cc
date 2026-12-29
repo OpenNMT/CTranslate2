@@ -286,6 +286,20 @@ namespace ctranslate2 {
     }
 
     template <CpuIsa ISA, typename T>
+    void sub(T a, const T* x, T* y, dim_t size, bool reverse) {
+      const auto vec_a = Vec<T, ISA>::load(a);
+      if (reverse) {
+        vectorized_unary_transform<ISA>(x, y, size, [vec_a](vec_type<T, ISA> v) {
+          return Vec<T, ISA>::sub(v, vec_a);
+        });
+      } else {
+        vectorized_unary_transform<ISA>(x, y, size, [vec_a](vec_type<T, ISA> v) {
+          return Vec<T, ISA>::sub(vec_a, v);
+        });
+      }
+    }
+
+    template <CpuIsa ISA, typename T>
     void mul(T a, const T* x, T* y, dim_t size) {
       auto vec_a = Vec<T, ISA>::load(a);
       vectorized_unary_transform<ISA>(x, y, size,
@@ -364,6 +378,7 @@ namespace ctranslate2 {
     template void add<TARGET_ISA>(T a, const T* x, T* y, dim_t size);   \
     template void add<TARGET_ISA>(const T* a, const T* b, T* c, dim_t size); \
     template void sub<TARGET_ISA>(const T* a, const T* b, T* c, dim_t size); \
+    template void sub<TARGET_ISA>(T a, const T* x, T* y, dim_t size, bool reverse); \
     template void mul<TARGET_ISA>(T a, const T* x, T* y, dim_t size);   \
     template void mul<TARGET_ISA>(const T* a, const T* b, T* c, dim_t size); \
     template void max<TARGET_ISA>(T a, const T* x, T* y, dim_t size);   \
