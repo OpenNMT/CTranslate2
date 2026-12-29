@@ -205,6 +205,42 @@ namespace ctranslate2 {
 
   template<>
   template <typename T>
+  void primitives<Device::CPU>::sub_batch_broadcast(const T* a, const T* b, T* c,
+                                                    dim_t a_size, dim_t b_size, bool reverse) {
+    const dim_t iter_size = b_size / a_size;
+    cpu::parallel_for(0, iter_size, 1, [&](dim_t begin, dim_t end) {
+      for (dim_t i = begin; i < end; ++i) {
+        const dim_t offset = i * a_size;
+        if (reverse)
+          sub(b + offset, a, c + offset, a_size);
+        else
+          sub(a, b + offset, c + offset, a_size);
+      }
+    });
+  }
+
+  template<>
+  template <typename T>
+  void primitives<Device::CPU>::sub_depth_broadcast(const T* a, const T* b, T* c,
+                                                    dim_t a_size, dim_t b_size, bool reverse) {
+    const dim_t depth = b_size / a_size;
+    cpu::parallel_for(0, a_size, 1, [&](dim_t begin, dim_t end) {
+      for (dim_t i = begin; i < end; ++i) {
+        const dim_t offset = i * depth;
+        const T value = a[i];
+        if (reverse) {
+          for (dim_t j = 0; j < depth; ++j)
+            c[offset + j] = b[offset + j] - value;
+        } else {
+          for (dim_t j = 0; j < depth; ++j)
+            c[offset + j] = value - b[offset + j];
+        }
+      }
+    });
+  }
+
+  template<>
+  template <typename T>
   void primitives<Device::CPU>::max(T a, const T* x, T* y, dim_t size){
     CPU_ISA_DISPATCH((cpu::max<ISA>(a, x, y, size)));
   }
@@ -288,6 +324,19 @@ namespace ctranslate2 {
       for (dim_t i = begin; i < end; ++i) {
         const dim_t offset = i * a_size;
         mul(a, b + offset, c + offset, a_size);
+      }
+    });
+  }
+
+  template<>
+  template <typename T>
+  void primitives<Device::CPU>::mul_depth_broadcast(const T* a, const T* b, T* c,
+                                                    dim_t a_size, dim_t b_size) {
+    const dim_t depth = b_size / a_size;
+    cpu::parallel_for(0, a_size, 1, [&](dim_t begin, dim_t end) {
+      for (dim_t i = begin; i < end; ++i) {
+        const dim_t offset = i * depth;
+        mul(a[i], b + offset, c + offset, depth);
       }
     });
   }
@@ -1255,12 +1304,18 @@ namespace ctranslate2 {
   primitives<Device::CPU>::add_block_broadcast(const T* a, const T* b, T* c, \
                                                dim_t block, dim_t a_size, dim_t b_size); \
   template void                                                         \
+  primitives<Device::CPU>::sub_batch_broadcast(const T*, const T*, T*, dim_t, dim_t, bool); \
+  template void                                                         \
+  primitives<Device::CPU>::sub_depth_broadcast(const T*, const T*, T*, dim_t, dim_t, bool); \
+  template void                                                         \
   primitives<Device::CPU>::min(T a, const T* x, T* y, dim_t size);      \
   template void                                                         \
   primitives<Device::CPU>::max(T a, const T* x, T* y, dim_t size);     \
   template void                                                         \
   primitives<Device::CPU>::mul_batch_broadcast(const T* a, const T* b, T* c, \
                                                dim_t a_size, dim_t b_size); \
+  template void                                                         \
+  primitives<Device::CPU>::mul_depth_broadcast(const T*, const T*, T*, dim_t, dim_t); \
   template void                                                         \
   primitives<Device::CPU>::penalize_previous_tokens(T*,                 \
                                                     const T*,           \
