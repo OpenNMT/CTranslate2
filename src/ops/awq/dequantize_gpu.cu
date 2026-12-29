@@ -1,6 +1,7 @@
 #include <ctranslate2/ops/awq/dequantize_awq.h>
 #include "dequantize.cuh"
 #include "cuda/helpers.h"
+#include "cuda/utils.h"
 
 namespace ctranslate2 {
    namespace ops {
@@ -46,14 +47,14 @@ namespace ctranslate2 {
 
        uint32_t B_loaded = *(uint32_t*)(B_ptr2 + j);
        uint4 B_loaded_fp16 = dequantize_s4_to_fp16x2(B_loaded);
-       asm volatile("sub.f16x2 %0, %1, %2;\n" : "=r"(B_loaded_fp16.x) : "r"(B_loaded_fp16.x), "r"(B_loaded_zero.x));
-       asm volatile("fma.rn.f16x2 %0, %1, %2, %3;\n" : "=r"(B_loaded_fp16.x) : "r"(B_loaded_fp16.x), "r"(B_loaded_scale.x), "r"(ZERO));
-       asm volatile("sub.f16x2 %0, %1, %2;\n" : "=r"(B_loaded_fp16.y) : "r"(B_loaded_fp16.y), "r"(B_loaded_zero.y));
-       asm volatile("fma.rn.f16x2 %0, %1, %2, %3;\n" : "=r"(B_loaded_fp16.y) : "r"(B_loaded_fp16.y), "r"(B_loaded_scale.y), "r"(ZERO));
-       asm volatile("sub.f16x2 %0, %1, %2;\n" : "=r"(B_loaded_fp16.z) : "r"(B_loaded_fp16.z), "r"(B_loaded_zero.z));
-       asm volatile("fma.rn.f16x2 %0, %1, %2, %3;\n" : "=r"(B_loaded_fp16.z) : "r"(B_loaded_fp16.z), "r"(B_loaded_scale.z), "r"(ZERO));
-       asm volatile("sub.f16x2 %0, %1, %2;\n" : "=r"(B_loaded_fp16.w) : "r"(B_loaded_fp16.w), "r"(B_loaded_zero.w));
-       asm volatile("fma.rn.f16x2 %0, %1, %2, %3;\n" : "=r"(B_loaded_fp16.w) : "r"(B_loaded_fp16.w), "r"(B_loaded_scale.w), "r"(ZERO));
+       B_loaded_fp16.x = awq_sub_f16x2(B_loaded_fp16.x, B_loaded_zero.x);
+       B_loaded_fp16.x = awq_fma_f16x2(B_loaded_fp16.x, B_loaded_scale.x, ZERO);
+       B_loaded_fp16.y = awq_sub_f16x2(B_loaded_fp16.y, B_loaded_zero.y);
+       B_loaded_fp16.y = awq_fma_f16x2(B_loaded_fp16.y, B_loaded_scale.y, ZERO);
+       B_loaded_fp16.z = awq_sub_f16x2(B_loaded_fp16.z, B_loaded_zero.z);
+       B_loaded_fp16.z = awq_fma_f16x2(B_loaded_fp16.z, B_loaded_scale.z, ZERO);
+       B_loaded_fp16.w = awq_sub_f16x2(B_loaded_fp16.w, B_loaded_zero.w);
+       B_loaded_fp16.w = awq_fma_f16x2(B_loaded_fp16.w, B_loaded_scale.w, ZERO);
 
        *(uint4*)(B_shared_ptr2 + j) = B_loaded_fp16;
 
@@ -97,7 +98,7 @@ namespace ctranslate2 {
        dim3 num_blocks(x_blocks, y_blocks, num_experts);
        dim3 threads_per_block(x_thread, y_thread);  //  col, row 64x4096
 
-       dequantize_weights<<<num_blocks, threads_per_block>>>(input.data<InT>(), scale_data,
+       dequantize_weights<<<num_blocks, threads_per_block, 0, cuda::get_cuda_stream()>>>(input.data<InT>(), scale_data,
                                                             zero.data<InT>(), output_data, G, in_c, out_c);
      }
 

@@ -22,6 +22,16 @@ class TaskOptionsTest(unittest.TestCase):
             self.assertEqual(result.returncode, 2)
             self.assertIn("--model-dir is required", result.stderr)
 
+    def test_passes_are_validated(self):
+        for task, passes in (("gemma_generation", "2"), ("t5gemma_generation", "0")):
+            with self.subTest(task=task, passes=passes):
+                result = subprocess.run(
+                    [sys.executable, str(run_gate.ROOT / "tasks.py"), "run", task,
+                     "--model-dir", "m", "--passes", passes],
+                    capture_output=True, text=True)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("--passes must be positive", result.stderr)
+
     def test_runner_forwards_sample_limits(self):
         for limit in (7, 0):
             with self.subTest(limit=limit), \

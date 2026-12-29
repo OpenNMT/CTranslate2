@@ -1,6 +1,8 @@
 #include "cuda/utils.h"
 #include "dequantize.cuh"
-#include <cublas_v2.h>
+#ifdef CT2_USE_HIP
+#include "gemm_hip.cuh"
+#endif
 #include <ctranslate2/ops/awq/gemm.h>
 
 namespace ctranslate2 {
@@ -20,8 +22,10 @@ namespace ctranslate2 {
       int blockIdx_y = blockIdx.x % ((M + 16 - 1) / 16 * j_factors1);
       int blockIdx_z = blockIdx.x / ((M + 16 - 1) / 16 * j_factors1);
 
+#ifndef CT2_USE_HIP
       half A_shared_warp[8];
       half B_shared_warp[32];
+#endif
       for (int j_0_4_init = 0; j_0_4_init < 4; ++j_0_4_init) {
         for (int i = 0; i < 8; ++i) {
           C_warp[(j_0_4_init * 8) + i] = 0.0;
@@ -112,14 +116,14 @@ namespace ctranslate2 {
           // uint4 B_loaded_scale = *(uint4*)(scaling_factors_shared + (threadIdx.x % (cta_N / 8)) * 8);
           // - zero and * scale
           // TODO (Haotian): can save 4 assembly instructions if sormulate as deq = q * scale - zero * scale.
-          asm volatile("sub.f16x2 %0, %1, %2;\n" : "=r"(B_loaded_fp16.x) : "r"(B_loaded_fp16.x), "r"(B_loaded_zero.x));
-          asm volatile("fma.rn.f16x2 %0, %1, %2, %3;\n" : "=r"(B_loaded_fp16.x) : "r"(B_loaded_fp16.x), "r"(B_loaded_scale.x), "r"(ZERO));
-          asm volatile("sub.f16x2 %0, %1, %2;\n" : "=r"(B_loaded_fp16.y) : "r"(B_loaded_fp16.y), "r"(B_loaded_zero.y));
-          asm volatile("fma.rn.f16x2 %0, %1, %2, %3;\n" : "=r"(B_loaded_fp16.y) : "r"(B_loaded_fp16.y), "r"(B_loaded_scale.y), "r"(ZERO));
-          asm volatile("sub.f16x2 %0, %1, %2;\n" : "=r"(B_loaded_fp16.z) : "r"(B_loaded_fp16.z), "r"(B_loaded_zero.z));
-          asm volatile("fma.rn.f16x2 %0, %1, %2, %3;\n" : "=r"(B_loaded_fp16.z) : "r"(B_loaded_fp16.z), "r"(B_loaded_scale.z), "r"(ZERO));
-          asm volatile("sub.f16x2 %0, %1, %2;\n" : "=r"(B_loaded_fp16.w) : "r"(B_loaded_fp16.w), "r"(B_loaded_zero.w));
-          asm volatile("fma.rn.f16x2 %0, %1, %2, %3;\n" : "=r"(B_loaded_fp16.w) : "r"(B_loaded_fp16.w), "r"(B_loaded_scale.w), "r"(ZERO));
+          B_loaded_fp16.x = awq_sub_f16x2(B_loaded_fp16.x, B_loaded_zero.x);
+          B_loaded_fp16.x = awq_fma_f16x2(B_loaded_fp16.x, B_loaded_scale.x, ZERO);
+          B_loaded_fp16.y = awq_sub_f16x2(B_loaded_fp16.y, B_loaded_zero.y);
+          B_loaded_fp16.y = awq_fma_f16x2(B_loaded_fp16.y, B_loaded_scale.y, ZERO);
+          B_loaded_fp16.z = awq_sub_f16x2(B_loaded_fp16.z, B_loaded_zero.z);
+          B_loaded_fp16.z = awq_fma_f16x2(B_loaded_fp16.z, B_loaded_scale.z, ZERO);
+          B_loaded_fp16.w = awq_sub_f16x2(B_loaded_fp16.w, B_loaded_zero.w);
+          B_loaded_fp16.w = awq_fma_f16x2(B_loaded_fp16.w, B_loaded_scale.w, ZERO);
           /*
           if (ax0_ax1_fused_0 == 0 && blockIdx_z == 0 && blockIdx_y == 0 && k_0_0 == 0 && threadIdx.x == 17 && threadIdx.y == 0){
             printf("[x] %X %X %X %X\n", B_loaded_fp16.x, B_loaded_fp16.y, B_loaded_fp16.z, B_loaded_fp16.w);
@@ -131,6 +135,9 @@ namespace ctranslate2 {
         }
         __syncthreads();
 
+#ifdef CT2_USE_HIP
+        awq_mma<128>(A_shared, B_shared, C_warp);
+#else
         for (int k_0_1 = 0; k_0_1 < 2; ++k_0_1) {
           {
             unsigned int addr;
@@ -217,6 +224,7 @@ namespace ctranslate2 {
 #endif
           }
         }
+#endif
       }
 
 // TODO: Shang: Hoist loop invariance.
@@ -252,8 +260,10 @@ namespace ctranslate2 {
       int blockIdx_y = blockIdx.x % ((M + 16 - 1) / 16 * j_factors1);
       int blockIdx_z = blockIdx.x / ((M + 16 - 1) / 16 * j_factors1);
 
+#ifndef CT2_USE_HIP
       half A_shared_warp[8];
       half B_shared_warp[16];
+#endif
       for (int j_0_4_init = 0; j_0_4_init < 2; ++j_0_4_init) {
         for (int i = 0; i < 8; ++i) {
           C_warp[(j_0_4_init * 8) + i] = 0.0;
@@ -344,14 +354,14 @@ namespace ctranslate2 {
           // uint4 B_loaded_scale = *(uint4*)(scaling_factors_shared + (threadIdx.x % (cta_N / 8)) * 8);
           // - zero and * scale
           // TODO (Haotian): can save 4 assembly instructions if sormulate as deq = q * scale - zero * scale.
-          asm volatile("sub.f16x2 %0, %1, %2;\n" : "=r"(B_loaded_fp16.x) : "r"(B_loaded_fp16.x), "r"(B_loaded_zero.x));
-          asm volatile("fma.rn.f16x2 %0, %1, %2, %3;\n" : "=r"(B_loaded_fp16.x) : "r"(B_loaded_fp16.x), "r"(B_loaded_scale.x), "r"(ZERO));
-          asm volatile("sub.f16x2 %0, %1, %2;\n" : "=r"(B_loaded_fp16.y) : "r"(B_loaded_fp16.y), "r"(B_loaded_zero.y));
-          asm volatile("fma.rn.f16x2 %0, %1, %2, %3;\n" : "=r"(B_loaded_fp16.y) : "r"(B_loaded_fp16.y), "r"(B_loaded_scale.y), "r"(ZERO));
-          asm volatile("sub.f16x2 %0, %1, %2;\n" : "=r"(B_loaded_fp16.z) : "r"(B_loaded_fp16.z), "r"(B_loaded_zero.z));
-          asm volatile("fma.rn.f16x2 %0, %1, %2, %3;\n" : "=r"(B_loaded_fp16.z) : "r"(B_loaded_fp16.z), "r"(B_loaded_scale.z), "r"(ZERO));
-          asm volatile("sub.f16x2 %0, %1, %2;\n" : "=r"(B_loaded_fp16.w) : "r"(B_loaded_fp16.w), "r"(B_loaded_zero.w));
-          asm volatile("fma.rn.f16x2 %0, %1, %2, %3;\n" : "=r"(B_loaded_fp16.w) : "r"(B_loaded_fp16.w), "r"(B_loaded_scale.w), "r"(ZERO));
+          B_loaded_fp16.x = awq_sub_f16x2(B_loaded_fp16.x, B_loaded_zero.x);
+          B_loaded_fp16.x = awq_fma_f16x2(B_loaded_fp16.x, B_loaded_scale.x, ZERO);
+          B_loaded_fp16.y = awq_sub_f16x2(B_loaded_fp16.y, B_loaded_zero.y);
+          B_loaded_fp16.y = awq_fma_f16x2(B_loaded_fp16.y, B_loaded_scale.y, ZERO);
+          B_loaded_fp16.z = awq_sub_f16x2(B_loaded_fp16.z, B_loaded_zero.z);
+          B_loaded_fp16.z = awq_fma_f16x2(B_loaded_fp16.z, B_loaded_scale.z, ZERO);
+          B_loaded_fp16.w = awq_sub_f16x2(B_loaded_fp16.w, B_loaded_zero.w);
+          B_loaded_fp16.w = awq_fma_f16x2(B_loaded_fp16.w, B_loaded_scale.w, ZERO);
           /*
           if (ax0_ax1_fused_0 == 0 && blockIdx_z == 0 && blockIdx_y == 0 && k_0_0 == 0 && threadIdx.x == 17 && threadIdx.y == 0){
             printf("[x] %X %X %X %X\n", B_loaded_fp16.x, B_loaded_fp16.y, B_loaded_fp16.z, B_loaded_fp16.w);
@@ -363,6 +373,9 @@ namespace ctranslate2 {
         }
         __syncthreads();
 
+#ifdef CT2_USE_HIP
+        awq_mma<64>(A_shared, B_shared, C_warp);
+#else
         for (int k_0_1 = 0; k_0_1 < 2; ++k_0_1)
         {
           {
@@ -452,6 +465,7 @@ namespace ctranslate2 {
 #endif
           }
         }
+#endif
       }
 
 // TODO: Shang: Hoist loop invariance.

@@ -4,6 +4,7 @@
 #include "ctranslate2/layers/flash_attention.h"
 #include "ctranslate2/layers/gated_delta_net_attention.h"
 #include "ctranslate2/layers/common.h"
+#include "ctranslate2/layers/moe.h"
 #include "ctranslate2/layers/decoder.h"
 #include "ctranslate2/layers/encoder.h"
 #include "ctranslate2/padder.h"
@@ -22,20 +23,21 @@ namespace ctranslate2 {
       void operator()(const StorageView& input, StorageView& output) const;
 
       DataType output_type() const override {
-        return _ff2.output_type();
+        return _moe ? _moe->output_type() : _ff2->output_type();
       }
 
       dim_t output_size() const override {
-        return _ff2.output_size();
+        return _moe ? _moe->output_size() : _ff2->output_size();
       }
 
     private:
       const std::unique_ptr<const LayerNorm> _layer_norm;
       const bool _pre_norm;
       const ops::ActivationType _activation_type;
-      const Dense _ff1;
+      const std::unique_ptr<const MixtureOfExperts> _moe;
+      const std::unique_ptr<const Dense> _ff1;
       const std::unique_ptr<const Dense> _ff1_noact;
-      const Dense _ff2;
+      const std::unique_ptr<const Dense> _ff2;
       const bool _tensor_parallel;
     };
 

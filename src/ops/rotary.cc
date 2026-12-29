@@ -19,6 +19,12 @@ namespace ctranslate2 {
                             bool is_transposed) const {
       PROFILE("Rotary");
 
+      const dim_t depth = input.dim(-1);
+      const dim_t ndims = _ndims == 0 ? depth : _ndims;
+      if (ndims < 0 || ndims > depth || ndims % 2 != 0)
+        throw std::invalid_argument("Rotary: cannot rotate " + std::to_string(ndims)
+                                    + " dimensions of an input of depth " + std::to_string(depth));
+
       output.resize_as(input);
 
       DEVICE_AND_FLOAT_DISPATCH("Rotary", input.device(), input.dtype(),

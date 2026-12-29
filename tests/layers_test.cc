@@ -1,6 +1,161 @@
 #include "test_utils.h"
 #include "ctranslate2/layers/layers.h"
+#include "ctranslate2/layers/moe.h"
 #include "ctranslate2/padder.h"
+#include "cpu/backend.h"
+
+#if defined(CT2_WITH_CUDA) && !defined(CT2_USE_HIP)
+#  include "cuda/utils.h"
+#endif
+
+TEST(LayerTest, IntegerMoeExpertsPreserveDenseArithmetic) {
+  class ExpertModel : public models::Model {
+  public:
+    ExpertModel(ComputeType type, bool global)
+      : _global(global) {
+      register_variable("moe/router/weight", StorageView({1, 8}, .1f));
+      register_variable("moe/num_experts_per_token", StorageView(int32_t(1)));
+      const char* names[] = {"linear_0", "linear_0_noact", "linear_1"};
+      for (size_t i = 0; i < 3; ++i) {
+        StorageView weight(i == 2 ? Shape{8, 16} : Shape{16, 8});
+        for (dim_t j = 0; j < weight.size(); ++j)
+          weight.data<float>()[j] = .17f * std::sin(float(j + i * 17) * .31f);
+        register_variable(std::string("moe/experts_0/") + names[i] + "/weight", std::move(weight));
+      }
+      set_compute_type(type, Device::CPU, 0);
+      for (const auto* projection : names) {
+        const std::string name = std::string("moe/experts_0/") + projection + "/weight";
+        const auto& weight = get_variable(name);
+        if (weight.dtype() == DataType::INT8 && cpu::prefer_u8s8s32_gemm())
+          register_variable(name + "_compensation",
+                            ops::Gemm::compensate_u8_input(weight, true, weight.dim(1), weight.dim(0), 1));
+        if (cpu::pack_gemm_weights(type)) {
+          register_variable(name + "_packed",
+                            ops::Gemm::pack_b_input(weight, true, weight.dim(1), weight.dim(0), 1));
+          remove_variable(name);
+        }
+      }
+    }
+    bool use_global_int16_scale() const override { return _global; }
+    bool is_quantizable(const std::string& name) const override {
+      return name.find("/experts_0/") != std::string::npos
+        && models::Model::is_quantizable(name);
+    }
+    bool is_linear_weight(const std::string& name) const override { return is_quantizable(name); }
+    std::unique_ptr<Model> clone() const override { return nullptr; }
+  private:
+    bool _global;
+  };
+  for (auto type : {ComputeType::INT8_FLOAT32, ComputeType::INT16}) {
+    if (type == ComputeType::INT16 ? !mayiuse_int16(Device::CPU) : !mayiuse_int8(Device::CPU))
+      continue;
+    for (bool global : {false, true}) {
+      SCOPED_TRACE(::testing::Message() << compute_type_to_str(type) << ' ' << global);
+      ExpertModel model(type, global);
+      const ops::ActivationType swish = ops::ActivationType::Swish;
+      layers::Dense gate(model, "moe/experts_0/linear_0", &swish),
+        up(model, "moe/experts_0/linear_0_noact"), down(model, "moe/experts_0/linear_1");
+      layers::MixtureOfExperts moe(model, "moe");
+      StorageView input({1, 3, 8});
+      for (dim_t i = 0; i < input.size(); ++i)
+        input.data<float>()[i] = std::cos(float(i) * .37f);
+      StorageView g, u, expected, actual;
+      gate(input, g);
+      up(input, u);
+      ops::Mul()(g, u, g);
+      down(g, expected);
+      moe(input, actual);
+      expect_storage_eq(actual, expected, 1e-6f);
+    }
+  }
+}
+
+TEST(LayerTest, AwqGemvRejectsUnsupportedGroupSize) {
+  EXPECT_THROW(ops::GemvAwq(32), std::invalid_argument);
+}
+
+#ifdef CT2_WITH_CUDA
+TEST(LayerTest, AwqGemmPackedWeights) {
+  SKIP_IF_NO_DEVICE(Device::CUDA);
+#ifndef CT2_USE_HIP
+  const auto& props = ctranslate2::cuda::get_device_properties();
+  if (props.major * 10 + props.minor < 75)
+    GTEST_SKIP() << "AWQ requires compute capability 7.5";
+#endif
+  class AwqModel : public models::Model {
+  public:
+    explicit AwqModel(dim_t channels) {
+      set_quant_method(models::QUANTIZATION_TYPE::AWQ_GEMM);
+      // Each packed word decodes to 0..7 before subtracting the zero point.
+      register_variable("dense/weight", StorageView({256, channels / 8}, 0x75316420));
+      register_variable("dense/weight_zero", StorageView({4, channels / 8}, 0x11111111));
+      StorageView scales({4, channels}, float16_t(1));
+      for (dim_t i = 0; i < channels; ++i)
+        scales.data<float16_t>()[3 * channels + i] = float16_t(0.5);
+      register_variable("dense/weight_scale", std::move(scales));
+      set_compute_type(ComputeType::FLOAT16, Device::CUDA, 0, false);
+      set_device(Device::CUDA);
+    }
+    std::unique_ptr<Model> clone() const override { return nullptr; }
+  };
+
+  for (dim_t channels : {64, 128}) {
+    AwqModel model(channels);
+    layers::Dense dense(model, "dense");
+    // Cross the 1024-element threshold from split-K to dequantization plus GEMM.
+    for (dim_t rows : {3, 4}) {
+      StorageView input({rows, 256}, float16_t(1), Device::CUDA);
+      StorageView output(DataType::FLOAT16, Device::CUDA);
+      dense(input, output);
+      StorageView expected({rows, channels}, DataType::FLOAT16);
+      for (dim_t i = 0; i < expected.size(); ++i)
+        expected.data<float16_t>()[i] = float16_t((3 * 64 + 32) * (i % 8 - 1));
+      expect_storage_eq(output, expected);
+    }
+  }
+}
+
+TEST(LayerTest, AwqGemvPaddedGroups) {
+  SKIP_IF_NO_DEVICE(Device::CUDA);
+#ifndef CT2_USE_HIP
+  const auto& props = ctranslate2::cuda::get_device_properties();
+  if (props.major * 10 + props.minor < 75)
+    GTEST_SKIP() << "AWQ requires compute capability 7.5";
+#endif
+  class AwqModel : public models::Model {
+  public:
+    explicit AwqModel(dim_t group_size) {
+      set_quant_method(models::QUANTIZATION_TYPE::AWQ_GEMV);
+      config["quantization_group_size"] = group_size;
+      const dim_t stride = 1024 / group_size;
+      StorageView scales({64, stride}, float16_t(1));
+      for (dim_t i = 0; i < 64; ++i)
+        scales.data<float16_t>()[i * stride + 896 / group_size - 1] = float16_t(1 + i % 2);
+      register_variable("dense/weight", StorageView({64, 896 / 8}, 0x22222222));
+      register_variable("dense/weight_zero", StorageView({64, stride / 8}, 0x11111111));
+      register_variable("dense/weight_scale", std::move(scales));
+      set_compute_type(ComputeType::FLOAT16, Device::CUDA, 0, false);
+      set_device(Device::CUDA);
+    }
+    std::unique_ptr<Model> clone() const override { return nullptr; }
+  };
+
+  for (dim_t group_size : {64, 128}) {
+    AwqModel model(group_size);
+    layers::Dense dense(model, "dense");
+    // Exercise both GEMV and split-K with nonzero padding and alternating output channels.
+    for (dim_t rows : {1, 9}) {
+      StorageView input({rows, 896}, float16_t(1), Device::CUDA);
+      StorageView output(DataType::FLOAT16, Device::CUDA);
+      dense(input, output);
+      StorageView expected({rows, 64}, DataType::FLOAT16);
+      for (dim_t i = 0; i < expected.size(); ++i)
+        expected.data<float16_t>()[i] = float16_t(896 + group_size * (i % 2));
+      expect_storage_eq(output, expected);
+    }
+  }
+}
+#endif
 
 class LayerDeviceFPTest : public ::testing::TestWithParam<FloatType> {
   void SetUp() override {
@@ -191,6 +346,28 @@ TEST_P(LayerDeviceFPTest, RotaryEmbedding) {
     rotary_embeddings.apply(x, 2);
     expect_storage_eq(x.to_float32(), permute(expected), error);
   }
+}
+
+TEST(LayerTest, RotaryEmbeddingOfWrongSize) {
+  StorageView x({1, 1, 2, 4}, 1.f);
+  for (const bool interleave : {true, false}) {
+    for (const dim_t dim : {0, 2, 4})
+      EXPECT_NO_THROW(layers::RotaryEmbeddings(dim, interleave).apply(x)) << dim;
+    for (const dim_t dim : {1, 3, 6, 1 << 30})
+      EXPECT_THROW(layers::RotaryEmbeddings(dim, interleave).apply(x), std::invalid_argument) << dim;
+  }
+}
+
+TEST(LayerTest, RotaryEmbeddingOfAnotherDepth) {
+  // The queries and the keys share the tables.
+  StorageView queries({1, 1, 2, 4}, 1.f);
+  StorageView keys({1, 1, 2, 8}, 1.f);
+  StorageView expected(keys);
+  layers::RotaryEmbeddings rotary_embeddings;
+  rotary_embeddings.apply(queries);
+  rotary_embeddings.apply(keys);
+  layers::RotaryEmbeddings().apply(expected);
+  expect_storage_eq(keys, expected);
 }
 
 TEST_P(LayerDeviceFPTest, RotaryEmbeddingAttentionScaling) {

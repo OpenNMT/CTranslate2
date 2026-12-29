@@ -104,6 +104,11 @@ def test_translator_properties():
     assert translator.num_translators == 2
     assert translator.num_queued_batches == 0
 
+    with pytest.raises(ValueError, match="inter_threads"):
+        ctranslate2.Translator(_get_model_path(), inter_threads=0)
+    with pytest.raises(ValueError, match="inter_threads"):
+        ctranslate2.Generator(_get_model_path(), inter_threads=0)
+
 
 def test_compute_type():
     model_path = _get_model_path()

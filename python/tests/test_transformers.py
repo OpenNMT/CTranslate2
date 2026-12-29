@@ -227,6 +227,12 @@ def test_pegasus_float32_activations(tmp_dir, device):
 
 _TRANSFORMERS_GENERATION_TESTS = [
     (
+        "tiny-random/qwen3-moe",
+        "The Ġcapital Ġof ĠFrance Ġis",
+        8,
+        "The Ġcapital Ġof ĠFrance Ġis Ġpractitioner éĨ« ris åī¯æł¡éķ¿",
+    ),
+    (
         "bigcode/tiny_starcoder_py",
         (
             "<fim_prefix> def Ġprint _ one _ two _ three (): ĊĠĠĠ Ġprint (' one ') "
@@ -322,6 +328,8 @@ def test_transformers_generation(
 ):
     if model.startswith("Qwen/Qwen3.5"):
         pytest.importorskip("transformers", minversion="5.22")
+    elif model == "tiny-random/qwen3-moe":
+        pytest.importorskip("transformers", minversion="4.51.3")
 
     converter = ctranslate2.converters.TransformersConverter(model)
     output_dir = str(tmp_dir.join("ctranslate2_model"))
@@ -685,7 +693,10 @@ class TestGeneration:
 
     @test_utils.only_on_linux
     @pytest.mark.parametrize("beam_size", [1, 2])
-    def test_transformers_generator_ignore_prompt_batch(self, tmp_dir, beam_size):
+    @pytest.mark.parametrize("short_prompt", ["Ċ The Ġfirst", "Ċ"])
+    def test_transformers_generator_ignore_prompt_batch(
+        self, tmp_dir, beam_size, short_prompt
+    ):
         converter = ctranslate2.converters.TransformersConverter("gpt2")
         output_dir = str(tmp_dir.join("ctranslate2_model"))
         output_dir = converter.convert(output_dir)
@@ -694,7 +705,7 @@ class TestGeneration:
         new_tokens = 2
         prompt = [
             "Ċ The Ġfirst Ġtime ĠI".split(),
-            "Ċ The Ġfirst".split(),
+            short_prompt.split(),
         ]
 
         results = generator.generate_batch(
@@ -707,6 +718,47 @@ class TestGeneration:
 
         for tokens, result in zip(prompt, results):
             assert len(result.sequences[0]) == new_tokens
+
+            expected_result = generator.generate_batch(
+                [tokens],
+                beam_size=beam_size,
+                min_length=new_tokens,
+                max_length=new_tokens,
+                include_prompt_in_result=False,
+            )[0]
+            assert result.sequences[0] == expected_result.sequences[0]
+
+    @test_utils.only_on_linux
+    @pytest.mark.parametrize("short_prompt", ["Ċ The Ġfirst", "Ċ"])
+    def test_transformers_generator_ignore_prompt_batch_logits(
+        self, tmp_dir, short_prompt
+    ):
+        converter = ctranslate2.converters.TransformersConverter("gpt2")
+        output_dir = str(tmp_dir.join("ctranslate2_model"))
+        output_dir = converter.convert(output_dir)
+        generator = ctranslate2.Generator(output_dir)
+
+        new_tokens = 2
+        prompt = [
+            "Ċ The Ġfirst Ġtime ĠI".split(),
+            short_prompt.split(),
+        ]
+        options = dict(
+            min_length=new_tokens,
+            max_length=new_tokens,
+            include_prompt_in_result=False,
+            return_logits_vocab=True,
+        )
+
+        results = generator.generate_batch(prompt, **options)
+
+        for tokens, result in zip(prompt, results):
+            expected_result = generator.generate_batch([tokens], **options)[0]
+            assert len(result.logits[0]) == new_tokens
+            for logits, expected in zip(result.logits[0], expected_result.logits[0]):
+                np.testing.assert_allclose(
+                    np.array(logits), np.array(expected), atol=1e-2
+                )
 
     @test_utils.only_on_linux
     def test_transformers_generator_static_prompt(self, tmp_dir):
@@ -2029,3 +2081,70 @@ def test_transformers_llama3_rope_scaling(clear_transformers_cache, tmp_dir):
 
     assert logits.shape == ref_logits.shape
     np.testing.assert_array_almost_equal(logits, ref_logits)
+
+
+@test_utils.only_on_linux
+@pytest.mark.parametrize("version", ["gemm", "gemv"])
+def test_phi3_awq_splits_gate_up_proj_on_the_output_axis(version):
+    import torch
+    import transformers
+
+    from ctranslate2.converters.transformers import Phi3Loader
+
+    class FakeAwqLinear(torch.nn.Module):
+        """AWQ layout: GEMM stores the output features on axis 1, GEMV on axis 0."""
+
+        def __init__(self, in_features, out_features, group_size=32, bits=4):
+            super().__init__()
+            pack = 32 // bits
+            if version == "gemm":
+                shapes = {
+                    "qweight": (in_features, out_features // pack),
+                    "qzeros": (in_features // group_size, out_features // pack),
+                    "scales": (in_features // group_size, out_features),
+                }
+            else:
+                shapes = {
+                    "qweight": (out_features, in_features // pack),
+                    "qzeros": (out_features, in_features // group_size // pack),
+                    "scales": (out_features, in_features // group_size),
+                }
+            for name, shape in shapes.items():
+                dtype = torch.float16 if name == "scales" else torch.int32
+                self.__dict__[name] = torch.zeros(shape, dtype=dtype)
+
+    config = transformers.Phi3Config(
+        vocab_size=128,
+        hidden_size=64,
+        intermediate_size=128,
+        num_hidden_layers=2,
+        num_attention_heads=4,
+        num_key_value_heads=2,
+        head_dim=16,
+        max_position_embeddings=64,
+        original_max_position_embeddings=32,
+        pad_token_id=0,
+        bos_token_id=1,
+        eos_token_id=2,
+    )
+    model = transformers.Phi3ForCausalLM(config).eval()
+    model.config.quantization_config = transformers.AwqConfig(
+        version=version, group_size=32, bits=4
+    )
+    qkv_out = config.num_attention_heads * config.head_dim + 2 * (
+        config.num_key_value_heads * config.head_dim
+    )
+    for layer in model.model.layers:
+        layer.self_attn.qkv_proj = FakeAwqLinear(64, qkv_out)
+        layer.self_attn.o_proj = FakeAwqLinear(64, 64)
+        layer.mlp.gate_up_proj = FakeAwqLinear(64, 2 * 128)
+        layer.mlp.down_proj = FakeAwqLinear(128, 64)
+
+    spec = Phi3Loader().get_model_spec(model)
+    ffn = spec.decoder.layer[0].ffn
+    if version == "gemm":
+        expected_shape = (64, 16)
+    else:
+        expected_shape = (128, 8)
+    assert ffn.linear_0.weight.shape == expected_shape
+    assert ffn.linear_0_noact.weight.shape == expected_shape

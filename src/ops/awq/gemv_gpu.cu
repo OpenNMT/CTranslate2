@@ -1,6 +1,5 @@
 #include "cuda/utils.h"
 #include "dequantize.cuh"
-#include <cublas_v2.h>
 #include <ctranslate2/ops/awq/gemv.h>
 #define PACK_FACTOR 8
 #define WARP_SIZE 32
@@ -27,8 +26,10 @@ namespace ctranslate2 {
       int blockIdx_y = blockIdx.x % ((M + 128 - 1) / 128 * j_factors1);
       int blockIdx_z = blockIdx.x / ((M + 128 - 1) / 128 * j_factors1);
 
+#ifndef CT2_USE_HIP
       half A_shared_warp[32];
       half B_shared_warp[16];
+#endif
       for (int i_0_3_init = 0; i_0_3_init < 4; ++i_0_3_init) {
         for (int j_0_4_init = 0; j_0_4_init < 2; ++j_0_4_init) {
           for (int i = 0; i < 8; ++i) {
@@ -94,7 +95,7 @@ namespace ctranslate2 {
 
       // preload s.f. and zeros
       int k_bound = make_divisible(IC / 32, split_k_iters); // (IC / 32 + split_k_iters - 1) / split_k_iters;
-      if ((k_bound - 1) * 32 + blockIdx_z >= IC) k_bound -= 1;
+      if (((k_bound - 1) * split_k_iters + blockIdx_z) * 32 >= IC) k_bound -= 1;
 
       // TODO (Haotian): load scales and zero points to smem
 
@@ -144,6 +145,35 @@ namespace ctranslate2 {
           *(uint4*)(B_shared_ptr + ax0_ax1_fused_0 * row_stride * (32 + 8)) = *reinterpret_cast<uint4*>(B_loaded_fp16);
         }
         __syncthreads();
+#ifdef CT2_USE_HIP
+          // C[m][n] += A[m][k] * B[n][k] for this thread's part of the m64n32 tile.
+          {
+            const int g = threadIdx.x / 4;
+            const int t = threadIdx.x % 4;
+            const int m_base = (threadIdx.y % 2) * 64 + g;
+            const int n_base = (threadIdx.y / 2) * 32 + 2 * t;
+            for (int i = 0; i < 4; ++i) {
+              const half* a0 = A_shared + (m_base + i * 16) * 40;
+              const half* a1 = a0 + 8 * 40;
+              for (int j = 0; j < 2; ++j) {
+                for (int h = 0; h < 2; ++h) {
+                  const half* b = B_shared + (n_base + j * 16 + h * 8) * 40;
+                  float* c = C_warp + i * 16 + j * 8 + h * 4;
+                  for (int k = 0; k < 32; ++k) {
+                    const float x0 = __half2float(a0[k]);
+                    const float x1 = __half2float(a1[k]);
+                    const float y0 = __half2float(b[k]);
+                    const float y1 = __half2float(b[40 + k]);
+                    c[0] += x0 * y0;
+                    c[1] += x0 * y1;
+                    c[2] += x1 * y0;
+                    c[3] += x1 * y1;
+                  }
+                }
+              }
+            }
+          }
+#else
         for (int k_0_1 = 0; k_0_1 < 2; ++k_0_1) {
           for (int ax0_0 = 0; ax0_0 < 4; ++ax0_0) {
             {
@@ -233,6 +263,7 @@ namespace ctranslate2 {
             }
           }
         }
+#endif
       }
 
 // Haotian: Here (May 29 11:46AM PST)
@@ -258,7 +289,12 @@ namespace ctranslate2 {
 #else
 #pragma unroll
       for(int i = 4; i >= 0; i--){
+#ifdef CT2_USE_HIP
+        // Each 32-lane row reduces independently, including on wave64.
+        sum += __shfl_down_sync(~0ULL, sum, 1<<i, WARP_SIZE);
+#else
         sum += __shfl_down_sync(0xffffffff, sum, 1<<i);
+#endif
       }
       /*
       // Equivalent to the following tree reduction implementation:
@@ -310,6 +346,8 @@ Notes:
       for(int packed_group_idx = 0; packed_group_idx < num_groups_packed / 2; packed_group_idx++){
         // 1024 numbers in one iteration across warp. Need 1024 / group_size zeros.
         uint64_t packed_zeros = *reinterpret_cast<const uint64_t*>(zeros + oc_idx * zeros_w + packed_group_idx * 2);
+        if (packed_group_idx * 1024 + threadIdx.x * 32 >= IC)
+          break;
         uint32_t packed_weights[4];
         // use float4 to load weights, each thread load 32 int4 numbers (1 x float4)
         *((float4*)(packed_weights)) = *((float4*)(weight + oc_idx * weight_w + packed_group_idx * (WARP_SIZE * 4) + threadIdx.x * 4));
@@ -385,6 +423,8 @@ Notes:
       for(int packed_group_idx = 0; packed_group_idx < num_groups_packed; packed_group_idx++){
         // 1024 numbers in one iteration across warp. Need 1024 / group_size zeros.
         uint32_t packed_zeros = *(zeros + oc_idx * zeros_w + packed_group_idx);
+        if (packed_group_idx * 1024 + threadIdx.x * 32 >= IC)
+          break;
         uint32_t packed_weights[4];
         // use float4 to load weights, each thread load 32 int4 numbers (1 x float4)
         *((float4*)(packed_weights)) = *((float4*)(weight + oc_idx * weight_w + packed_group_idx * (WARP_SIZE * 4) + threadIdx.x * 4));
@@ -443,7 +483,7 @@ Notes:
       auto output_data = reinterpret_cast<half*>(c.data<In>());
       const auto scale_data = reinterpret_cast<const half*>(scale.data<In>());
       const auto zero_data = reinterpret_cast<const uint32_t*>(zero.data<int>());
-      dim_t group_size = num_in_channels / scale.dim(-1);
+      const dim_t group_size = _group_size;
 
       dim_t num_out_feats = num_in_feats;
       dim_t num_out_channels = c.dim(-1);
@@ -496,7 +536,7 @@ Notes:
       auto output_data = reinterpret_cast<half*>(c.data<In>());
       const auto scale_data = reinterpret_cast<const half*>(scale.data<In>());
       const auto zero_data = reinterpret_cast<const int*>(zero.data<int>());
-      dim_t group_size = num_in_channels / scale.dim(-1);
+      const dim_t group_size = _group_size;
 
       if (num_out_channels % 64 != 0)
         throw std::invalid_argument("OC is not multiple of cta_N = 64");
@@ -511,12 +551,12 @@ Notes:
       dim3 threads_per_block(32, 4);
       if (group_size == 128)
       {
-        gemmv2_forward_4bit_cuda_m128n64k32<128><<<num_blocks, threads_per_block>>>(
+        gemmv2_forward_4bit_cuda_m128n64k32<128><<<num_blocks, threads_per_block, 0, cuda::get_cuda_stream()>>>(
           split_k_iters, a_data, b_data, scale_data, zero_data, num_in_feats, num_in_channels, num_out_channels, output_data);
       }
       else if (group_size == 64)
       {
-        gemmv2_forward_4bit_cuda_m128n64k32<64><<<num_blocks, threads_per_block>>>(
+        gemmv2_forward_4bit_cuda_m128n64k32<64><<<num_blocks, threads_per_block, 0, cuda::get_cuda_stream()>>>(
           split_k_iters, a_data, b_data, scale_data, zero_data, num_in_feats, num_in_channels, num_out_channels, output_data);
       }
       else

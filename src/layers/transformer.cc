@@ -1,4 +1,5 @@
 #include "ctranslate2/layers/transformer.h"
+#include "ctranslate2/layers/moe.h"
 
 #include <algorithm>
 #include <cmath>
@@ -23,9 +24,10 @@ namespace ctranslate2 {
       : _layer_norm(build_optional_layer<LayerNorm>(model, scope + "/layer_norm"))
       , _pre_norm(pre_norm)
       , _activation_type(activation_type)
-      , _ff1(model, scope + "/linear_0", &_activation_type)
+      , _moe(model.layer_exists(scope + "/router") ? std::make_unique<MixtureOfExperts>(model, scope) : nullptr)
+      , _ff1(_moe ? nullptr : std::make_unique<Dense>(model, scope + "/linear_0", &_activation_type))
       , _ff1_noact(build_optional_layer<Dense>(model, scope + "/linear_0_noact"))
-      , _ff2(model, scope + "/linear_1", nullptr, true)
+      , _ff2(_moe ? nullptr : std::make_unique<Dense>(model, scope + "/linear_1", nullptr, true))
       , _tensor_parallel(model.tensor_parallel()) {
     }
 
@@ -40,7 +42,17 @@ namespace ctranslate2 {
       const DataType dtype = input.dtype();
 
       StorageView inner(dtype, device);
-      _ff1(*x, inner);
+      if (_moe) {
+        (*_moe)(*x, inner);
+        if (_layer_norm)
+          ops::Add()(inner, input, output);
+        else
+          output = std::move(inner);
+        if (_layer_norm && !_pre_norm)
+          (*_layer_norm)(output, output);
+        return;
+      }
+      (*_ff1)(*x, inner);
       if (_ff1_noact) {
         StorageView linear(dtype, device);
         (*_ff1_noact)(*x, linear);
@@ -49,9 +61,9 @@ namespace ctranslate2 {
 
       const bool fuse_post_norm = _layer_norm && !_pre_norm && !_tensor_parallel;
       if (fuse_post_norm)
-        _ff2.forward_with_post_layer_norm(inner, input, *_layer_norm, output);
+        _ff2->forward_with_post_layer_norm(inner, input, *_layer_norm, output);
       else
-        _ff2(inner, output, _layer_norm ? &input : nullptr);
+        (*_ff2)(inner, output, _layer_norm ? &input : nullptr);
 
       if (_tensor_parallel) {
         Shape shape = output.shape();
@@ -638,9 +650,23 @@ namespace ctranslate2 {
       return !_with_encoder_attention || !starts_with(name, "memory");
     }
 
+    // The layer and head numbers come from the model files.
+    static void check_alignment_layer(const dim_t layer, const dim_t num_layers) {
+      if (layer < 0 || layer >= num_layers)
+        throw std::invalid_argument("Invalid alignment layer " + std::to_string(layer)
+                                    + ": the decoder has " + std::to_string(num_layers)
+                                    + " layers");
+    }
+
     void TransformerDecoder::set_alignment_heads(const dim_t layer,
                                                  const dim_t num_heads_to_average) {
-      std::vector<dim_t> range(num_heads_to_average);
+      check_alignment_layer(layer, _layers.size());
+      if (num_heads_to_average < 0)
+        throw std::invalid_argument("Invalid number of alignment heads "
+                                    + std::to_string(num_heads_to_average));
+
+      // A model can be trained with a larger value: average all the heads in this case.
+      std::vector<dim_t> range(std::min(num_heads_to_average, _num_heads));
       std::iota(range.begin(), range.end(), dim_t(0));
 
       _alignment_heads.clear();
@@ -653,8 +679,14 @@ namespace ctranslate2 {
     void TransformerDecoder::set_alignment_heads(const std::vector<std::pair<dim_t, dim_t>>& alignment_heads) {
       _alignment_heads.clear();
       _alignment_heads.resize(_layers.size());
-      for (const auto& [layer, head] : alignment_heads)
+      for (const auto& [layer, head] : alignment_heads) {
+        check_alignment_layer(layer, _layers.size());
+        if (head < 0 || head >= _num_heads)
+          throw std::invalid_argument("Invalid alignment head " + std::to_string(head)
+                                      + ": the decoder has " + std::to_string(_num_heads)
+                                      + " attention heads");
         _alignment_heads[layer].push_back(head);
+      }
 
       _average_alignment_heads = false;
     }

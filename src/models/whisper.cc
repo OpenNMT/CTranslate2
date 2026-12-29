@@ -144,6 +144,15 @@ namespace ctranslate2 {
       return no_speech_probs.to_vector<float>();
     }
 
+    // The vocabulary and the configuration are not in the same file as the weights, so their
+    // token IDs should be checked before they are used as indices.
+    static void check_token_id(const dim_t id, const dim_t vocabulary_size) {
+      if (id < 0 || id >= vocabulary_size)
+        throw std::invalid_argument("Token ID " + std::to_string(id)
+                                    + " is outside of the output layer (size "
+                                    + std::to_string(vocabulary_size) + ")");
+    }
+
     static size_t get_sot_index(const std::vector<size_t>& prompt, const size_t sot_id) {
       const auto sot_it = std::find(prompt.begin(), prompt.end(), sot_id);
       if (sot_it == prompt.end())
@@ -257,6 +266,10 @@ namespace ctranslate2 {
 
       _decoder->update_output_layer(_model->preferred_size_multiple());
 
+      const dim_t output_size = _decoder->output_size();
+      if (options.return_no_speech_prob)
+        check_token_id(_no_speech_id, output_size);
+
       const bool sot_is_start_token = (sot_index == prompt_length - 1);
       std::vector<std::vector<size_t>> start_tokens;
       std::vector<float> no_speech_probs;
@@ -336,6 +349,7 @@ namespace ctranslate2 {
       if (prompts[0][prompt_length - 1] != _no_timestamps_id) {
         const size_t timestamp_begin_id = _no_timestamps_id + 1;
         const size_t timestamp_end_id = vocabulary.size() - 1;
+        check_token_id(timestamp_end_id, output_size);
         const size_t max_initial_timestamp_id = (
           timestamp_begin_id + std::min(options.max_initial_timestamp_index,
                                         timestamp_end_id - timestamp_begin_id));
@@ -487,6 +501,9 @@ namespace ctranslate2 {
         std::vector<size_t> output_sequence(input_sequence.begin() + 1, input_sequence.end());
         output_sequence.push_back(0);
 
+        for (const size_t id : output_sequence)
+          check_token_id(id, _decoder->output_size());
+
         input_tokens.emplace_back(std::move(input_sequence));
         output_tokens.emplace_back(std::move(output_sequence));
       }
@@ -626,6 +643,10 @@ namespace ctranslate2 {
       std::vector<int32_t> lang_ids;
       for (const auto& id : _model->config["lang_ids"])
         lang_ids.push_back(id);
+
+      check_token_id(sot, _decoder->output_size());
+      for (const int32_t id : lang_ids)
+        check_token_id(id, _decoder->output_size());
 
       const dim_t batch_size = features.dim(0);
       const dim_t num_langs = lang_ids.size();

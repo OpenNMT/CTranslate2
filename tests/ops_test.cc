@@ -222,6 +222,25 @@ TEST(OpDeviceTest, SplitInvalidNumOutputs) {
   ASSERT_RAISES(ops::Split(0)(x, a, b, c), std::invalid_argument);
 }
 
+TEST(OpTest, RotaryOfWrongSize) {
+  const StorageView input({1, 1, 2, 4}, 1.f);
+  StorageView output;
+  for (const dim_t ndims : {0, 2, 4}) {
+    const StorageView table({2, ndims == 0 ? 4 : ndims}, 1.f);
+    EXPECT_NO_THROW(ops::Rotary(ndims, false)(input, table, table, output));
+  }
+  for (const dim_t ndims : {3, 6, 100, -2}) {
+    const StorageView table({2, 100}, 1.f);
+    EXPECT_THROW(ops::Rotary(ndims, false)(input, table, table, output), std::invalid_argument);
+  }
+}
+
+TEST(OpTest, TransposeOfWrongRank) {
+  const StorageView input({2, 3}, 1.f);
+  StorageView output;
+  EXPECT_THROW(ops::Transpose({2, 0, 1})(input, output), std::invalid_argument);
+}
+
 TEST(OpDeviceTest, GatherInPlaceStrictlyIncreasing) {
   StorageView data({4, 2}, std::vector<float>{1, 1, 2, 2, 3, 3, 4, 4});
   void* data_ptr = data.buffer();
@@ -291,6 +310,57 @@ class OpDeviceTest : public ::testing::TestWithParam<Device> {
     SKIP_IF_NO_DEVICE(GetParam());
   }
 };
+
+TEST_P(OpDeviceTest, MoeExpertsReuseFloatingExpertAndSharedAggregation) {
+  const auto device = GetParam();
+  if (device == Device::CUDA)
+    GTEST_SKIP() << "MoE experts currently support CPU and MPS";
+  StorageView gate({4, 3}, .07f, device), up({4, 3}, .11f, device),
+    down({3, 4}, .13f, device), input({5, 3}, .2f, device);
+  ops::MoeExperts::Expert expert;
+  expert.weights = {&gate, &up, &down};
+  ops::MoeExperts operation({expert});
+  StorageView ids({5, 1}, int32_t(0), device), probabilities({5, 1}, 1.f, device);
+  StorageView shared(DataType::FLOAT32, device), routed(DataType::FLOAT32, device);
+  expert(input, shared);
+  operation(input, ids, probabilities, routed);
+  expect_storage_eq(routed, shared, 1e-6f);
+  operation(input, routed);
+  expect_storage_eq(routed, shared, 1e-6f);
+  StorageView shared_gate({5, 1}, .5f, device);
+  ops::MoeAddShared()(shared, shared_gate, routed);
+  const float preactivation = 3 * .2f * .07f;
+  const float value = 1.5f * 4 * .13f * (3 * .2f * .11f)
+    * preactivation / (1 + std::exp(-preactivation));
+  expect_storage_eq(routed, StorageView({5, 3}, value), 1e-6f);
+}
+
+TEST_P(OpDeviceTest, MoeExpertsRejectInvalidMetadataShapesAndAliasing) {
+  const auto device = GetParam();
+  if (device == Device::CUDA)
+    GTEST_SKIP() << "MoE experts currently support CPU and MPS";
+  StorageView gate({4, 3}, .07f, device), up({4, 3}, .11f, device),
+    down({3, 4}, .13f, device), input({5, 3}, .2f, device);
+  ops::MoeExperts::Expert expert;
+  expert.weights = {&gate, &up, &down};
+  auto wrong = expert;
+  wrong.weights[2] = &up;
+  EXPECT_THROW(ops::MoeExperts({wrong}), std::invalid_argument);
+  ops::MoeExperts operation({expert});
+  StorageView ids({5, 1}, int32_t(0), device), probabilities({5, 1}, 1.f, device),
+    output(DataType::FLOAT32, device), bad_input({5, 2}, .2f, device);
+  EXPECT_THROW(operation(bad_input, ids, probabilities, output), std::invalid_argument);
+  EXPECT_THROW(operation(input, ids, probabilities, input), std::invalid_argument);
+  EXPECT_THROW(operation(input, input), std::invalid_argument);
+  EXPECT_THROW(operation(bad_input, output), std::invalid_argument);
+  EXPECT_THROW(ops::MoeExperts({expert, expert})(input, output), std::invalid_argument);
+  StorageView shared_gate({5, 1}, .5f, device);
+  EXPECT_THROW(ops::MoeAddShared()(input, shared_gate, input), std::invalid_argument);
+  StorageView router({2, 3}, .1f, device), logits(DataType::FLOAT32, device);
+  ops::MoeRouter()(input, router, logits);
+  expect_storage_eq(logits, StorageView({5, 2}, .06f), 1e-6f);
+  EXPECT_THROW(ops::MoeRouter()(bad_input, router, logits), std::invalid_argument);
+}
 
 class OpDeviceFPTest : public ::testing::TestWithParam<FloatType> {
   void SetUp() override {
@@ -559,6 +629,25 @@ TEST_P(OpDeviceTest, SplitNoCopyEqualParts) {
   EXPECT_EQ(y.data<float>(), x.data<float>());
   EXPECT_EQ(z.data<float>(), x.data<float>() + 4);
 }
+
+#ifdef CT2_WITH_CUDA
+TEST(GPUPrimitiveTest, SumEightHalfSlices) {
+  SKIP_IF_NO_DEVICE(Device::CUDA);
+  constexpr dim_t width = 257;  // Exercise a partial final block.
+  StorageView input({8, width}, DataType::FLOAT16);
+  StorageView expected({1, width}, DataType::FLOAT16);
+  for (dim_t i = 0; i < width; ++i) {
+    // Adding 1 to 4096 in FP16 would lose the unit before cancellation.
+    const int values[] = {4096, 1, -4096, 2, 3, 4, 5, int(i)};
+    for (dim_t j = 0; j < 8; ++j)
+      input.data<float16_t>()[j * width + i] = float16_t(values[j]);
+    expected.data<float16_t>()[i] = float16_t(15 + i);
+  }
+  StorageView output(DataType::FLOAT16, Device::CUDA);
+  ops::Sum(0)(input.to(Device::CUDA), output);
+  expect_storage_eq(output, expected);
+}
+#endif
 
 TEST_P(OpDeviceTest, Mean) {
   const Device device = GetParam();
@@ -4070,8 +4159,6 @@ TEST_P(OpDeviceTest, SnakeValidationLeavesOutputUntouched) {
 
 TEST_P(OpDeviceTest, MoeTopKParallelRoutingMatchesCpuAcrossWidthsAndTies) {
   const Device device = GetParam();
-  if (device == Device::MPS)
-    GTEST_SKIP() << "MoeTopK is not implemented for MPS.";
   for (dim_t width : {1, 17, 256, 513}) {
     for (dim_t k : {dim_t(1), std::min(dim_t(8), width), width}) {
       SCOPED_TRACE("width=" + std::to_string(width) + ", k=" + std::to_string(k));
@@ -4144,8 +4231,6 @@ TEST(OpTest, MoeTopKNonfiniteLogits) {
 
 TEST_P(OpDeviceTest, MoeTopKNonfiniteLogits) {
   const Device device = GetParam();
-  if (device == Device::MPS)
-    GTEST_SKIP() << "MoeTopK is not implemented for MPS.";
   check_moe_topk_nonfinite(device);
 }
 
@@ -4241,13 +4326,11 @@ TEST(OpTest, MoeTopKRetainedCapacityAliasing) {
 
 TEST_P(OpDeviceTest, MoeTopKValidationAndEmptyRows) {
   const Device device = GetParam();
-  if (device == Device::MPS)
-    GTEST_SKIP() << "MoeTopK is not implemented for MPS.";
   StorageView host({1, 3}, 1.f);
   auto logits = host.to(device);
   StorageView ids(DataType::INT32, device), weights(DataType::FLOAT32, device);
   EXPECT_THROW(ops::MoeTopK(4)(logits, ids, weights), std::invalid_argument);
-  if (device == Device::CUDA)
+  if (device != Device::CPU)
     EXPECT_THROW(ops::MoeTopK(2)(host, ids, weights), std::invalid_argument);
   EXPECT_THROW(ops::MoeTopK(2)(logits, ids, logits), std::invalid_argument);
   StorageView empty({0, 3}, DataType::FLOAT32, device);
