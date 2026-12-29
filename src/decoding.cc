@@ -1254,6 +1254,8 @@ namespace ctranslate2 {
     }
 
     const size_t num_alternatives = start_ids.size();
+    if (num_alternatives == 0)
+      return {};
 
     for (auto& [name, value] : state) {
       if (decoder.replicate_state(name)) {

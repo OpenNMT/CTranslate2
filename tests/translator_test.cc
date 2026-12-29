@@ -956,6 +956,18 @@ TEST(TranslatorTest, AlternativesFromPrefixMinExpansionProb) {
   EXPECT_EQ(result.attention.size(), expected_alternatives);
 }
 
+TEST(TranslatorTest, AlternativesFromPrefixNoneAboveMinExpansionProb) {
+  Translator translator = default_translator();
+  TranslationOptions options;
+  options.num_hypotheses = 4;
+  options.return_alternatives = true;
+  options.min_alternative_expansion_prob = 0.99;
+  const std::vector<std::string> input = {"آ" ,"ت" ,"ز" ,"م" ,"و" ,"ن"};
+  const std::vector<std::string> prefix = {"a", "t"};
+  const TranslationResult result = translator.translate_batch({input}, {prefix}, options)[0];
+  EXPECT_TRUE(result.hypotheses.empty());
+}
+
 TEST(TranslatorTest, AlternativesFromPrefixBatch) {
   Translator translator = default_translator();
   TranslationOptions options;
