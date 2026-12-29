@@ -17,12 +17,8 @@ up to 512 MiB of unused buffers by default. To configure or disable it
 (set to 0), set `CT2_CPU_ALLOCATOR_CACHE_MB` before the first use of the CPU
 allocator (including a call to clear its cache).
 
-A successful Python `unload_model()` that releases a model clears unused
-buffers from this shared cache. Other language bindings should explicitly
-clear the cache after releasing their model references. Deleting a Python
-model instance does not automatically clear the shared cache.
-
-To release unused buffers explicitly, call
+Unloading a model does not clear this shared cache. To release unused buffers
+explicitly, call
 [`ctranslate2.clear_cpu_allocator_cache()`](python/ctranslate2.clear_cpu_allocator_cache.rst)
 from Python or `ctranslate2::clear_cpu_allocator_cache()` from C++
 (declared in `ctranslate2/allocator.h`). This does nothing if CPU caching
