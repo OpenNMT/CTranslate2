@@ -384,7 +384,8 @@ def _make_generator(model_path, **kwargs):
 
 @test_utils.require_cuda
 @pytest.mark.parametrize("dtype", ["float16", "bfloat16"])
-def test_cuda_moe_low_precision_prefill_and_cache(tmp_path, dtype):
+@pytest.mark.parametrize("topk", [2, 4])
+def test_cuda_moe_low_precision_prefill_and_cache(tmp_path, dtype, topk):
     if dtype not in ctranslate2.get_supported_compute_types("cuda"):
         pytest.skip(f"CUDA device does not support {dtype}")
     torch = pytest.importorskip("torch")
@@ -399,7 +400,7 @@ def test_cuda_moe_low_precision_prefill_and_cache(tmp_path, dtype):
         moe_intermediate_size=32,
         shared_expert_intermediate_size=48,
         num_experts=4,
-        num_experts_per_tok=4,
+        num_experts_per_tok=topk,
         num_hidden_layers=2,
         num_attention_heads=4,
         num_key_value_heads=2,

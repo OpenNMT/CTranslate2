@@ -311,6 +311,27 @@ class OpDeviceTest : public ::testing::TestWithParam<Device> {
   }
 };
 
+#ifdef CT2_WITH_CUDA
+TEST(OpTest, MoeIntegerExpertsReportUnsupportedDevice) {
+  SKIP_IF_NO_DEVICE(Device::CUDA);
+  StorageView weight({4, 4}, int8_t(1), Device::CUDA);
+  StorageView scale({4}, 1.f, Device::CUDA);
+  ops::MoeExperts::Expert expert;
+  expert.weights.fill(&weight);
+  expert.quantization.scales.fill(&scale);
+  try {
+    expert.validate(DataType::FLOAT32, 4);
+    FAIL() << "Expected integer MoE weights to be rejected";
+  } catch (const std::invalid_argument& error) {
+#ifdef CT2_USE_HIP
+    EXPECT_STREQ(error.what(), "Decoder MoE experts are unavailable on ROCm");
+#else
+    EXPECT_STREQ(error.what(), "CUDA decoder MoE requires FP32, FP16, or BF16 expert weights");
+#endif
+  }
+}
+#endif
+
 TEST_P(OpDeviceTest, MoeExpertsReuseFloatingExpertAndSharedAggregation) {
   const auto device = GetParam();
 #ifdef CT2_USE_HIP

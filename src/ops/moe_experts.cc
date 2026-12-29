@@ -32,11 +32,17 @@ namespace ctranslate2 {
         if (!weights[i] || weights[i]->rank() != 2)
           throw std::invalid_argument("Invalid MoE expert matrix");
         const auto& weight = *weights[i];
+#ifdef CT2_USE_HIP
+        if (weight.device() == Device::CUDA)
+          throw std::invalid_argument("Decoder MoE experts are unavailable on ROCm");
+#endif
         const auto* zero = quantization.zeros[i];
         const auto* scale = quantization.scales[i];
         if (!zero) {
           const bool integer = weight.dtype() == DataType::INT8 || weight.dtype() == DataType::INT16;
           if (integer) {
+            if (weight.device() == Device::CUDA)
+              throw std::invalid_argument("CUDA decoder MoE requires FP32, FP16, or BF16 expert weights");
             if (dtype != DataType::FLOAT32 || weight.device() != Device::CPU
                 || !scale || scale->dtype() != DataType::FLOAT32
                 || (!scale->is_scalar() && scale->size() != weight.dim(0))
@@ -127,10 +133,6 @@ namespace ctranslate2 {
       const bool use_cuda = device == Device::CUDA;
 #else
       const bool use_cuda = false;
-#endif
-#ifdef CT2_USE_HIP
-      if (device == Device::CUDA)
-        throw std::invalid_argument("Decoder MoE experts are unavailable on ROCm");
 #endif
       if (!use_cuda && device != Device::CPU && device != Device::MPS)
         throw std::invalid_argument("Unsupported decoder MoE device");
