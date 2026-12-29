@@ -313,8 +313,10 @@ class OpDeviceTest : public ::testing::TestWithParam<Device> {
 
 TEST_P(OpDeviceTest, MoeExpertsReuseFloatingExpertAndSharedAggregation) {
   const auto device = GetParam();
+#ifdef CT2_USE_HIP
   if (device == Device::CUDA)
-    GTEST_SKIP() << "MoE experts currently support CPU and MPS";
+    GTEST_SKIP() << "Decoder MoE experts are unavailable on ROCm";
+#endif
   StorageView gate({4, 3}, .07f, device), up({4, 3}, .11f, device),
     down({3, 4}, .13f, device), input({5, 3}, .2f, device);
   ops::MoeExperts::Expert expert;
@@ -337,8 +339,10 @@ TEST_P(OpDeviceTest, MoeExpertsReuseFloatingExpertAndSharedAggregation) {
 
 TEST_P(OpDeviceTest, MoeExpertsRejectInvalidMetadataShapesAndAliasing) {
   const auto device = GetParam();
+#ifdef CT2_USE_HIP
   if (device == Device::CUDA)
-    GTEST_SKIP() << "MoE experts currently support CPU and MPS";
+    GTEST_SKIP() << "Decoder MoE experts are unavailable on ROCm";
+#endif
   StorageView gate({4, 3}, .07f, device), up({4, 3}, .11f, device),
     down({3, 4}, .13f, device), input({5, 3}, .2f, device);
   ops::MoeExperts::Expert expert;
@@ -367,6 +371,64 @@ class OpDeviceFPTest : public ::testing::TestWithParam<FloatType> {
     SKIP_IF_NO_DEVICE(GetParam().device);
   }
 };
+
+#if defined(CT2_WITH_CUDA) && !defined(CT2_USE_HIP)
+TEST_P(OpDeviceFPTest, MoeCudaRoutedExpertsMatchCpuForDecodeAndPrefill) {
+  const auto [device, dtype, tolerance] = GetParam();
+  if (device != Device::CUDA
+      || (dtype == DataType::FLOAT16 && !mayiuse_float16(device))
+      || (dtype == DataType::BFLOAT16 && !mayiuse_bfloat16(device)))
+    GTEST_SKIP();
+
+  constexpr dim_t hidden = 35, width = 37, count = 5, topk = 2;
+  const auto matrix = [](dim_t rows, dim_t cols, dim_t seed) {
+    StorageView storage({rows, cols});
+    for (dim_t i = 0; i < storage.size(); ++i)
+      storage.data<float>()[i] = float((i * 31 + seed * 17) % 47 - 23) / 128.f;
+    return storage;
+  };
+  std::array<std::array<StorageView, 3>, count> host, gpu;
+  std::vector<ops::MoeExperts::Expert> host_experts(count), gpu_experts(count);
+  for (dim_t e = 0; e < count; ++e) {
+    for (dim_t p = 0; p < 3; ++p) {
+      const bool down = p == 2;
+      gpu[e][p] = matrix(down ? hidden : width, down ? width : hidden, 3 * e + p)
+        .to(device).to(dtype);
+      host[e][p] = gpu[e][p].to_float32().to(Device::CPU);
+      host_experts[e].weights[p] = &host[e][p];
+      gpu_experts[e].weights[p] = &gpu[e][p];
+    }
+  }
+  const ops::MoeExperts cpu(std::move(host_experts)), cuda(std::move(gpu_experts));
+  const auto router = matrix(count, hidden, 31);
+  const auto gpu_router = router.to(device);
+  for (dim_t rows : {3, 41}) {
+    SCOPED_TRACE(rows);
+    auto input = matrix(rows, hidden, 19).to(device).to(dtype);
+    const auto host_input = input.to_float32().to(Device::CPU);
+    StorageView expected_logits, logits(DataType::FLOAT32, device);
+    ops::MoeRouter()(host_input, router, expected_logits);
+    ops::MoeRouter()(input, gpu_router, logits);
+    expect_storage_eq(logits, expected_logits, 1e-5f);
+
+    StorageView ids({rows, topk}, DataType::INT32);
+    StorageView weights({rows, topk});
+    for (dim_t r = 0; r < rows; ++r) {
+      // Expert 0 spans multiple tiles. Experts 1 and 3 remain empty.
+      ids.data<int32_t>()[r * topk] = 0;
+      ids.data<int32_t>()[r * topk + 1] = r % 2 == 0 ? 4 : 2;
+      weights.data<float>()[r * topk] = .3f;
+      weights.data<float>()[r * topk + 1] = .6f;
+    }
+    StorageView expected, actual(dtype, device);
+    cpu(host_input, ids, weights, expected);
+    cuda(input, ids.to(device), weights.to(device), actual);
+    const float error = dtype == DataType::FLOAT32 ? tolerance
+      : dtype == DataType::FLOAT16 ? 1e-4f : 8e-4f;
+    expect_storage_eq(actual.to_float32(), expected, error);
+  }
+}
+#endif
 
 
 TEST_P(OpDeviceFPTest, MedianFilter) {
@@ -4177,6 +4239,23 @@ TEST_P(OpDeviceTest, MoeTopKParallelRoutingMatchesCpuAcrossWidthsAndTies) {
       expect_storage_eq(weights, expected_weights, 1e-7f);
     }
   }
+}
+
+TEST_P(OpDeviceTest, MoeTopKFullSoftmaxMatchesCpu) {
+  const auto device = GetParam();
+  const StorageView logits({3, 5}, std::vector<float>{
+    2.f, 3.f, 3.f, -10.f, 2.f,
+    INFINITY, INFINITY, INFINITY, 1.f, NAN,
+    -INFINITY, NAN, -INFINITY, NAN, -INFINITY,
+  });
+  StorageView expected_ids(DataType::INT32), expected_weights;
+  StorageView ids(DataType::INT32, device), weights(DataType::FLOAT32, device);
+  const ops::MoeTopK topk(2, false);
+  topk(logits, expected_ids, expected_weights);
+  topk(logits.to(device), ids, weights);
+  expect_storage_eq(ids, expected_ids);
+  expect_storage_eq(weights, expected_weights, 1e-7f);
+  EXPECT_NEAR(expected_weights.data<float>()[2], 1.f / 3.f, 1e-7f);
 }
 
 TEST(OpTest, MoeTopKAnalyticSelectedSoftmax) {

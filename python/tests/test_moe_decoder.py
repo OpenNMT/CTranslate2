@@ -10,6 +10,8 @@ import ctranslate2
 
 
 def _host(storage):
+    if storage.dtype == ctranslate2.DataType.bfloat16:
+        storage = storage.to(ctranslate2.DataType.float32)
     return np.array(storage.to_device(ctranslate2.Device.cpu), copy=True).astype(
         np.float32
     )
@@ -38,6 +40,7 @@ def _host(storage):
     "backend",
     [
         "cpu",
+        pytest.param("cuda_float32", marks=test_utils.require_cuda),
         pytest.param("mps", marks=test_utils.require_mps),
         pytest.param("mps_float32", marks=test_utils.require_mps),
     ],
@@ -229,8 +232,8 @@ def _check_tiny_decoder(
     spec.config.unk_token = "t2"
     spec.config.layer_norm_epsilon = config.rms_norm_eps
     spec.validate()
-    cpu = backend.startswith("cpu")
-    dtype = "float32" if cpu or backend == "mps_float32" else "float16"
+    device = backend.split("_")[0]
+    dtype = "float32" if device == "cpu" or backend.endswith("_float32") else "float16"
     spec.optimize(quantization=dtype)
     if awq:
         from awq_expert_reference import pack_experts
@@ -239,9 +242,9 @@ def _check_tiny_decoder(
             spec, awq_group_size, backend.endswith("gemv"), floating_projection
         )
     spec.save(tmp_path)
-    generator = ctranslate2.Generator(
+    generator = _make_generator(
         str(tmp_path),
-        device="cpu" if cpu else "mps",
+        device=device,
         compute_type=dtype,
         flash_attention=backend.endswith("flash"),
         inter_threads=1,
@@ -368,6 +371,83 @@ np.savez(sys.argv[2], ids=result.sequences_ids[0], logits=logits)
                 probabilities /= probabilities.sum()
                 allowed = order[(np.cumsum(probabilities) - probabilities) < 0.7]
                 assert token in allowed
+
+
+def _make_generator(model_path, **kwargs):
+    try:
+        return ctranslate2.Generator(model_path, **kwargs)
+    except ValueError as error:
+        if str(error) == "Decoder MoE experts are unavailable on ROCm":
+            pytest.skip(str(error))
+        raise
+
+
+@test_utils.require_cuda
+@pytest.mark.parametrize("dtype", ["float16", "bfloat16"])
+def test_cuda_moe_low_precision_prefill_and_cache(tmp_path, dtype):
+    if dtype not in ctranslate2.get_supported_compute_types("cuda"):
+        pytest.skip(f"CUDA device does not support {dtype}")
+    torch = pytest.importorskip("torch")
+    transformers = pytest.importorskip("transformers", minversion="4.51.3")
+    from ctranslate2.converters.transformers import Qwen2MoeLoader
+
+    torch.manual_seed(42)
+    config = transformers.Qwen2MoeConfig(
+        vocab_size=32,
+        hidden_size=32,
+        intermediate_size=48,
+        moe_intermediate_size=32,
+        shared_expert_intermediate_size=48,
+        num_experts=4,
+        num_experts_per_tok=4,
+        num_hidden_layers=2,
+        num_attention_heads=4,
+        num_key_value_heads=2,
+        pad_token_id=0,
+        bos_token_id=0,
+        eos_token_id=1,
+    )
+    config._attn_implementation = "eager"
+    source = transformers.Qwen2MoeForCausalLM(config).eval()
+    spec = Qwen2MoeLoader().get_model_spec(copy.deepcopy(source))
+    spec.config.layer_norm_epsilon = config.rms_norm_eps
+    spec.config.bos_token = "t0"
+    spec.config.eos_token = "t1"
+    spec.config.unk_token = "t2"
+    spec.register_vocabulary([f"t{i}" for i in range(32)])
+    spec.validate()
+    spec.optimize(dtype)
+    spec.save(tmp_path)
+    generator = _make_generator(
+        str(tmp_path), device="cuda", compute_type=dtype, inter_threads=1
+    )
+    prompt = [3 + i % 28 for i in range(29)]
+    tolerance = 0.003 if dtype == "float16" else 0.016
+    with torch.inference_mode():
+        expected = source(torch.tensor([prompt]), use_cache=False).logits[0].numpy()
+    np.testing.assert_allclose(
+        _host(generator.forward_batch([prompt]))[0], expected, atol=tolerance, rtol=0
+    )
+
+    generated = generator.generate_batch(
+        [[f"t{i}" for i in prompt]],
+        beam_size=1,
+        end_token=[],
+        include_prompt_in_result=False,
+        max_length=3,
+        min_length=3,
+        return_logits_vocab=True,
+    )[0]
+    assert len(generated.logits[0]) == 3
+    for i, logits in enumerate(generated.logits[0]):
+        prefix = prompt + generated.sequences_ids[0][:i]
+        with torch.inference_mode():
+            expected = (
+                source(torch.tensor([prefix]), use_cache=False).logits[0, -1].numpy()
+            )
+        np.testing.assert_allclose(
+            _host(logits).reshape(-1), expected, atol=tolerance, rtol=0
+        )
 
 
 def test_moe_spec_rejects_invalid_or_unsupported_routing():

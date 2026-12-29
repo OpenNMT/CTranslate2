@@ -11,7 +11,8 @@ namespace ctranslate2 {
     // Selected +inf logits share all weight equally. Rows with only -inf/NaN get zero weights.
     class MoeTopK : public Op {
     public:
-      explicit MoeTopK(dim_t k, bool normalize_selected = true);
+      explicit MoeTopK(dim_t k);
+      MoeTopK(dim_t k, bool normalize_selected);
 
       void operator()(const StorageView& router_logits, StorageView& expert_indices,
                       StorageView& routing_weights) const;
@@ -21,8 +22,8 @@ namespace ctranslate2 {
       void compute(const StorageView& router_logits, StorageView& expert_indices,
                    StorageView& routing_weights) const;
 
-      dim_t _k;
-      bool _normalize_selected;
+      // Keep the original object layout and encode full-softmax routing by sign.
+      dim_t _signed_k;
     };
 
   }

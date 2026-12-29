@@ -288,6 +288,7 @@ set(CUDA_SOURCES
   src/ops/conv_transpose1d_gpu.cu
   src/ops/gated_delta_net_gpu.cu
   src/ops/dequantize_fp8_gpu.cu
+  src/ops/moe_experts_gpu.cu
   src/ops/moe_topk_gpu.cu
   src/ops/snake_gpu.cu
   src/ops/lstm_cell_gpu.cu

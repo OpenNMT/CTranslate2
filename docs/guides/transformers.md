@@ -587,9 +587,11 @@ You can use the converted model for text generation with ctranslate2.Generator. 
 ```{note}
 Mixtral, Qwen2 MoE and Qwen3 MoE checkpoints use the same converter and
 `ctranslate2.Generator` API. MoE decoder inference currently supports CPU with
-`compute_type="float32"` or `"int8_float32"` and Apple Metal with
-`device="mps"` (FP16 recommended).
-CUDA/ROCm MoE decoder inference and tensor parallelism are not supported.
+`compute_type="float32"` or `"int8_float32"`, Apple Metal with `device="mps"`
+(FP16 recommended), and NVIDIA GPUs with `device="cuda"` and
+`compute_type="float32"`, `"float16"`, or `"bfloat16"` on compatible hardware.
+CUDA MoE requires floating-point expert weights. ROCm MoE and tensor parallelism
+are unsupported.
 Biased experts, group-limited routing and incompatible expert dimensions
 are rejected. Sliding-window models retain their cache history.
 ```
