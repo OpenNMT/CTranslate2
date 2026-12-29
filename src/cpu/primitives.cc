@@ -37,13 +37,27 @@ namespace ctranslate2 {
   static Allocator& allocator = get_allocator<Device::CPU>();
 
   template <typename Function>
-  static void parallel_broadcast(dim_t rows, dim_t output_size, const Function& f) {
-    // Avoid dispatching a thread pool for small elementwise workloads. Keep
-    // the existing row partitioning for larger broadcasts.
-    if (output_size <= cpu::GRAIN_SIZE / 2)
+  static void parallel_broadcast(dim_t rows, dim_t row_size, const Function& f) {
+    if (row_size == 0)
+      return;
+    const dim_t grain = std::max<dim_t>(1, cpu::GRAIN_SIZE / row_size);
+    if (rows <= grain) {
       f(0, rows);
-    else
-      cpu::parallel_for(0, rows, 1, f);
+      return;
+    }
+#ifdef _OPENMP
+    // Limit the actual OpenMP team as well as the number of chunks.
+    const dim_t workers = std::min<dim_t>(omp_get_max_threads(), ceil_divide(rows, grain));
+    if (workers == 1 || omp_in_parallel()) {
+      f(0, rows);
+      return;
+    }
+#  pragma omp parallel for num_threads(workers) schedule(static)
+    for (dim_t row = 0; row < rows; ++row)
+      f(row, row + 1);
+#else
+    cpu::parallel_for(0, rows, grain, f);
+#endif
   }
 
   template<>
@@ -167,7 +181,7 @@ namespace ctranslate2 {
       return;
     }
     const dim_t iter_size = b_size / a_size;
-    parallel_broadcast(iter_size, b_size, [&](dim_t begin, dim_t end) {
+    parallel_broadcast(iter_size, a_size, [&](dim_t begin, dim_t end) {
       for (dim_t i = begin; i < end; ++i) {
         const dim_t offset = i * a_size;
         add(a, b + offset, c + offset, a_size);
@@ -183,7 +197,7 @@ namespace ctranslate2 {
       return;
     const dim_t iter_size = a_size;
     const dim_t depth = b_size / a_size;
-    parallel_broadcast(iter_size, b_size, [&](dim_t begin, dim_t end) {
+    parallel_broadcast(iter_size, depth, [&](dim_t begin, dim_t end) {
       for (dim_t i = begin; i < end; ++i) {
         const dim_t offset = i * depth;
         add(a[i], b + offset, c + offset, depth);
@@ -232,7 +246,7 @@ namespace ctranslate2 {
       return;
     }
     const dim_t iter_size = b_size / a_size;
-    parallel_broadcast(iter_size, b_size, [&](dim_t begin, dim_t end) {
+    parallel_broadcast(iter_size, a_size, [&](dim_t begin, dim_t end) {
       for (dim_t i = begin; i < end; ++i) {
         const dim_t offset = i * a_size;
         if (reverse)
@@ -249,24 +263,13 @@ namespace ctranslate2 {
                                                     dim_t a_size, dim_t b_size, bool reverse) {
     if (b_size == 0)
       return;
-    if (a_size == 1) {
-      CPU_ISA_DISPATCH((cpu::sub<ISA>(a[0], b, c, b_size, reverse)));
-      return;
-    }
     const dim_t depth = b_size / a_size;
-    parallel_broadcast(a_size, b_size, [&](dim_t begin, dim_t end) {
+    CPU_ISA_DISPATCH((parallel_broadcast(a_size, depth, [&](dim_t begin, dim_t end) {
       for (dim_t i = begin; i < end; ++i) {
         const dim_t offset = i * depth;
-        const T value = a[i];
-        if (reverse) {
-          for (dim_t j = 0; j < depth; ++j)
-            c[offset + j] = b[offset + j] - value;
-        } else {
-          for (dim_t j = 0; j < depth; ++j)
-            c[offset + j] = value - b[offset + j];
-        }
+        cpu::sub<ISA>(a[i], b + offset, c + offset, depth, reverse);
       }
-    });
+    })));
   }
 
   template<>
@@ -356,7 +359,7 @@ namespace ctranslate2 {
       return;
     }
     const dim_t iter_size = b_size / a_size;
-    parallel_broadcast(iter_size, b_size, [&](dim_t begin, dim_t end) {
+    parallel_broadcast(iter_size, a_size, [&](dim_t begin, dim_t end) {
       for (dim_t i = begin; i < end; ++i) {
         const dim_t offset = i * a_size;
         mul(a, b + offset, c + offset, a_size);
@@ -371,7 +374,7 @@ namespace ctranslate2 {
     if (b_size == 0)
       return;
     const dim_t depth = b_size / a_size;
-    parallel_broadcast(a_size, b_size, [&](dim_t begin, dim_t end) {
+    parallel_broadcast(a_size, depth, [&](dim_t begin, dim_t end) {
       for (dim_t i = begin; i < end; ++i) {
         const dim_t offset = i * depth;
         mul(a[i], b + offset, c + offset, depth);

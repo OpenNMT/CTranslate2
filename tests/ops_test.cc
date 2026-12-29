@@ -506,6 +506,36 @@ TEST(OpTest, BinaryBroadcastCPUHalf) {
   test_fractional_broadcast(Device::CPU, DataType::BFLOAT16);
 }
 
+TEST_P(OpDeviceTest, BinaryBroadcastLeadingSingleton) {
+  const auto device = GetParam();
+  const StorageView small({3}, std::vector<float>{2, 3, 4}, device);
+  const StorageView full({1, 3}, std::vector<float>{5, 7, 9}, device);
+  const StorageView sum(full.shape(), std::vector<float>{7, 10, 13}, device);
+  const StorageView product(full.shape(), std::vector<float>{10, 21, 36}, device);
+  const StorageView difference(full.shape(), std::vector<float>{-3, -4, -5}, device);
+  const StorageView reverse_difference(full.shape(), std::vector<float>{3, 4, 5}, device);
+  expect_binary_broadcast(ops::Add(), small, full, sum, sum);
+  expect_binary_broadcast(ops::Mul(), small, full, product, product);
+  expect_binary_broadcast(ops::Sub(), small, full, difference, reverse_difference);
+}
+
+TEST(OpTest, BinaryBroadcastDepthSubVectorTail) {
+  const Shape shape{2, 257};
+  const std::vector<float> row_values{-4, 7};
+  std::vector<float> full_values, differences, reverse_differences;
+  for (const float row_value : row_values) {
+    for (dim_t col = 0; col < shape.back(); ++col) {
+      const float value = col * 0.5f;
+      full_values.push_back(value);
+      differences.push_back(row_value - value);
+      reverse_differences.push_back(value - row_value);
+    }
+  }
+  expect_binary_broadcast(ops::Sub(), StorageView({2, 1}, row_values),
+                          StorageView(shape, full_values), StorageView(shape, differences),
+                          StorageView(shape, reverse_differences));
+}
+
 TEST_P(OpDeviceTest, BinaryBroadcastSingletonVector) {
   const auto device = GetParam();
   const StorageView full({257}, 0.75f, device);

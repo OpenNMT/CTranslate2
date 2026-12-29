@@ -13,10 +13,7 @@ namespace ctranslate2 {
     enum class BroadcastOp { Add, Mul, Sub };
 
     inline bool needs_binary_broadcast(const StorageView& a, const StorageView& b) {
-      // Keep the existing flat elementwise and host scalar paths. Empty tensors
-      // can have the same element count but different broadcastable shapes.
-      return !b.is_scalar()
-        && (a.size() != b.size() || (a.size() == 0 && a.shape() != b.shape()));
+      return !b.is_scalar() && a.shape() != b.shape();
     }
 
     // The batch primitive repeats a contiguous suffix, including an implicit

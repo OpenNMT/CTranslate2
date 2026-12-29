@@ -163,6 +163,8 @@ namespace ctranslate2 {
   template <typename T>
   void primitives<Device::CUDA>::add_depth_broadcast(const T* a, const T* b, T* c,
                                                      dim_t a_size, dim_t b_size) {
+    if (b_size == 0)
+      return;
     cuda::binary_transform(a, b, c, b_size,
                            cuda::plus<cuda::device_type<T>>(),
                            cuda::repeat_vec_depth<cuda::index_t>(b_size / a_size));
@@ -205,6 +207,8 @@ namespace ctranslate2 {
   template <typename T>
   void primitives<Device::CUDA>::sub_depth_broadcast(const T* a, const T* b, T* c,
                                                      dim_t a_size, dim_t b_size, bool reverse) {
+    if (b_size == 0)
+      return;
     cuda::binary_transform(a, b, c, b_size,
                            broadcast_minus<cuda::device_type<T>>{reverse},
                            cuda::repeat_vec_depth<cuda::index_t>(b_size / a_size));
@@ -262,6 +266,8 @@ namespace ctranslate2 {
   template <typename T>
   void primitives<Device::CUDA>::mul_depth_broadcast(const T* a, const T* b, T* c,
                                                      dim_t a_size, dim_t b_size) {
+    if (b_size == 0)
+      return;
     cuda::binary_transform(a, b, c, b_size,
                            cuda::multiplies<cuda::device_type<T>>(),
                            cuda::repeat_vec_depth<cuda::index_t>(b_size / a_size));

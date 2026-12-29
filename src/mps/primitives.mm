@@ -341,6 +341,8 @@ namespace ctranslate2 {
   template <typename T>
   void primitives<Device::MPS>::sub_depth_broadcast(const T* a, const T* b, T* c,
                                                     dim_t a_size, dim_t b_size, bool reverse) {
+    if (b_size == 0)
+      return;
     if constexpr (is_mps_float_type_v<T>) {
       mps::depth_broadcast(DataTypeToEnum<T>::value, mps::BinaryOp::SUB, a, b, c, a_size, b_size, reverse);
       return;
@@ -442,6 +444,8 @@ namespace ctranslate2 {
   template <typename T>
   void primitives<Device::MPS>::mul_depth_broadcast(const T* a, const T* b, T* c,
                                                     dim_t a_size, dim_t b_size) {
+    if (b_size == 0)
+      return;
     if constexpr (is_mps_float_type_v<T>) {
       mps::depth_broadcast(DataTypeToEnum<T>::value, mps::BinaryOp::MUL, a, b, c, a_size, b_size);
       return;
