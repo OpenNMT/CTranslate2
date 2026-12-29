@@ -50,6 +50,10 @@ namespace ctranslate2 {
         if (i >= ndims)
           y[i] = x[i];
         else if (round_products) {
+#ifdef CT2_USE_HIP
+          // Fusing a product into the addition would skip its rounding to T.
+#pragma clang fp contract(off)
+#endif
           const C rotated = interleave ? (i % 2 == 0 ? -C(x[i + 1]) : C(x[i - 1]))
             : (i < middle ? -C(x[i + middle]) : C(x[i - middle]));
           y[i] = C(T(float(x[i]) * float(cos[i]))) + C(T(float(rotated) * float(sin[i])));
