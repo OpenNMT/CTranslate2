@@ -42,10 +42,7 @@ namespace ctranslate2 {
       if (&state == &output || storage_views_overlap(state, output))
         throw std::invalid_argument("GatedDeltaNet state and output must not alias");
       for (const auto* input : inputs) {
-        const dim_t input_bytes = input->size() * input->item_size();
-        if (&output == input
-            || storage_views_overlap(*input, input_bytes, state, state.reserved_memory())
-            || storage_views_overlap(*input, input_bytes, output, output.reserved_memory()))
+        if (input_aliases_output(*input, state) || input_aliases_output(*input, output))
           throw std::invalid_argument("GatedDeltaNet inputs must not alias state or output");
       }
     }
@@ -59,6 +56,22 @@ namespace ctranslate2 {
       const ScopedDeviceSetter setter(query.device(), query.device_index());
       DEVICE_DISPATCH(query.device(),
                       (compute<D, float>(query, key, value, log_decay, beta, state, output)));
+    }
+
+    void GatedDeltaGates::operator()(StorageView& a, StorageView& b,
+                                     const StorageView& neg_exp_a_log,
+                                     const StorageView& dt_bias) const {
+      const dim_t heads = dt_bias.size();
+      for (const auto* t : {static_cast<const StorageView*>(&a), static_cast<const StorageView*>(&b),
+                            &neg_exp_a_log, &dt_bias}) {
+        if (t->dtype() != DataType::FLOAT32 || t->device() != a.device())
+          throw std::invalid_argument("GatedDeltaGates requires float32 tensors on the same device");
+      }
+      if (a.shape() != b.shape() || neg_exp_a_log.size() != heads || heads <= 0
+          || a.size() % heads != 0)
+        throw std::invalid_argument("GatedDeltaGates has incompatible shapes");
+      const ScopedDeviceSetter setter(a.device(), a.device_index());
+      DEVICE_DISPATCH(a.device(), (compute<D>(a, b, neg_exp_a_log, dt_bias)));
     }
 
   }

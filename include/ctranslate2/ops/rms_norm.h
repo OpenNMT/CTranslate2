@@ -7,7 +7,10 @@ namespace ctranslate2 {
 
     class RMSNorm : public Op {
     public:
-      RMSNorm(const float epsilon = 1e-6, const bool use_residual = false);
+      // Some source graphs cast normalized activations before multiplying gamma.
+      // Keep this opt-in so existing converted models retain their numerics.
+      RMSNorm(const float epsilon = 1e-6, const bool use_residual = false,
+              const bool round_before_scale = false);
 
       void operator()(const StorageView& gamma,
                       const StorageView& input,
@@ -21,6 +24,7 @@ namespace ctranslate2 {
 
       const float _epsilon;
       const bool _use_residual;
+      const bool _round_before_scale;
     };
 
   }

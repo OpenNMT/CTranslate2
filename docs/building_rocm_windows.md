@@ -110,22 +110,22 @@ oneapi_extracted\bootstrapper.exe -s --action install ^
     -p=NEED_VS2019_INTEGRATION=0
 ```
 
-**Build oneDNN 3.10.2 from source:**
+**Build oneDNN 3.5.3 from source:**
 
 ```bat
-curl -L -O https://github.com/uxlfoundation/oneDNN/archive/refs/tags/v3.10.2.tar.gz
+curl -L -O https://github.com/uxlfoundation/oneDNN/archive/refs/tags/v3.5.3.tar.gz
 ```
 
 ```python
 # Use Python to extract — tar.exe -C is unreliable on Windows
 import tarfile
-tarfile.open("v3.10.2.tar.gz", "r:gz").extractall(".")
+tarfile.open("v3.5.3.tar.gz", "r:gz").extractall(".")
 ```
 
 Run the following in a **VS Developer Command Prompt** (to make MSVC available):
 
 ```bat
-cd oneDNN-3.10.2
+cd oneDNN-3.5.3
 cmake -DCMAKE_BUILD_TYPE=Release ^
       -DONEDNN_LIBRARY_TYPE=STATIC ^
       -DONEDNN_BUILD_EXAMPLES=OFF ^
@@ -282,5 +282,4 @@ The following features are currently not available when building with `-DWITH_HI
 
 - **Flash Attention** (`-DWITH_FLASH_ATTN=ON`) — mutually exclusive with `WITH_HIP`
 - **Tensor parallelism** (`-DWITH_TENSOR_PARALLEL=ON`) — mutually exclusive with `WITH_HIP`
-- **AWQ quantization** — GPU kernels are not yet ported to HIP; AWQ models fall back to CPU execution
 - **Asynchronous memory allocator** — disabled on Windows/HIP builds due to instability; synchronous allocation is used instead

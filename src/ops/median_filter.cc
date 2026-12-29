@@ -8,6 +8,9 @@ namespace ctranslate2 {
     MedianFilter::MedianFilter(const dim_t width)
       : _width(width)
       {
+        if (width <= 0 || width % 2 == 0)
+          throw std::invalid_argument("The median filter width must be a positive odd number, "
+                                      "but got " + std::to_string(width));
       }
 
     void MedianFilter::operator()(const StorageView& input, StorageView& output) const {

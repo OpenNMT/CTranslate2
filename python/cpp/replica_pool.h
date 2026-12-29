@@ -52,6 +52,9 @@ namespace ctranslate2 {
         , _device(str_to_device(device))
         , _num_replicas_per_device(inter_threads)
       {
+        if (inter_threads == 0)
+          throw std::invalid_argument("inter_threads must be greater than 0");
+
         pybind11::gil_scoped_release nogil;
 
         _model_loader.device = str_to_device(device);

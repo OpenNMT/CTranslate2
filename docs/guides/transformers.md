@@ -23,12 +23,14 @@ CTranslate2 supports selected models from Hugging Face's [Transformers](https://
 * GPT-NeoX
 * OPT
 * Pegasus
-* Qwen 2.5
-* Qwen 3
+* Phi-3
+* Phi-4
+* Qwen 2.5, 3, 3.5/3.8 (dense, text only)
 * T5
 * T5Gemma
 * T5Gemma2
 * UMT5
+* Wav2Vec2 (CTC models with a layer-norm feature extractor, see below)
 * Whisper
 * XLM-RoBERTa
 
@@ -193,6 +195,10 @@ print(output)
 
 ## Gemma 3 (text only)
 
+```{note}
+Gemma 2 and Gemma 3 conversion was fixed in 4.9.1 to 4.9.4 (query scaling, logit softcapping, RoPE, attention windows). Use files converted with CTranslate2 4.9.4 or higher. Models converted with an earlier version should be reconverted.
+```
+
 [Gemma 3](https://ai.google.dev/gemma/docs/core) is Google's family of lightweight, open-weight AI models, built on the same technology as Gemini.
 
 Gemma models come in two flavors: instruction tuned (it) models and base models.
@@ -261,6 +267,10 @@ print(tok.convert_tokens_to_string(res[0].sequences[0]))
 
 
 ## Llama 2
+
+```{note}
+Llama 3.1, 3.2 and 3.3 conversion (RoPE scaling) was fixed in 4.9.3. Use files converted with CTranslate2 4.9.4 or higher. Models converted with an earlier version should be reconverted.
+```
 
 [Llama 2](https://ai.meta.com/llama/) is a collection of pretrained and fine-tuned generative text models ranging in scale from 7 billion to 70 billion parameters.
 
@@ -464,6 +474,10 @@ print(text)
 
 ## GPT-NeoX
 
+```{note}
+Conversion with Transformers 5 was fixed in 4.9.x. Use files converted with CTranslate2 4.9.4 or higher. Models converted with an earlier version should be reconverted.
+```
+
 The [GPT-NeoX](https://huggingface.co/docs/transformers/model_doc/gpt_neox) architecture was first introduced by EleutherAI with "GPT-NeoX-20B", a 20 billion parameter autoregressive language model trained on the Pile.
 
 ```bash
@@ -523,9 +537,40 @@ output = tokenizer.decode(results[0].sequences_ids[0])
 print(output)
 ```
 
+## Phi-3 and Phi-4
+
+```{note}
+Phi-3 and Phi-4 conversion (partial rotary dimension, RoPE, LongRoPE factors) was fixed in 4.9.x. Use files converted with CTranslate2 4.9.4 or higher. Models converted with an earlier version should be reconverted.
+```
+
+[Phi-3 and Phi-4](https://huggingface.co/microsoft/Phi-4-mini-instruct) are Microsoft's family of small language models. They use the `Phi3ForCausalLM` architecture.
+
+To convert a model:
+
+```bash
+ct2-transformers-converter --model microsoft/Phi-4-mini-instruct --quantization int8 --output_dir phi-4-mini-instruct-ct2
+```
+
+Usage sample:
+
+```python
+import ctranslate2
+import transformers
+
+generator = ctranslate2.Generator("phi-4-mini-instruct-ct2")
+tokenizer = transformers.AutoTokenizer.from_pretrained("microsoft/Phi-4-mini-instruct")
+
+messages = [{"role": "user", "content": "Translate to Catalan: Good morning, how are you?"}]
+prompt = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+tokens = tokenizer.convert_ids_to_tokens(tokenizer.encode(prompt, add_special_tokens=False))
+
+results = generator.generate_batch([tokens], max_length=256, sampling_topk=1, end_token="<|end|>", include_prompt_in_result=False)
+print(tokenizer.decode(results[0].sequences_ids[0]))
+```
+
 ## Qwen 3
 
-[Qwen 3](https://github.com/QwenLM/Qwen3) are a collection of large language models developed by the Alibaba Group. A key feature is allows switching between "thinking mode" for complex reasoning and a "non-thinking mode" for efficient general chat.
+[Qwen 3](https://github.com/QwenLM/Qwen3) is a collection of large language models developed by the Alibaba Group. A key feature is that it allows switching between "thinking mode" for complex reasoning and a "non-thinking mode" for efficient general chat.
 
 To convert a model:
 
@@ -563,6 +608,10 @@ print(generate(prompt_base))
 
 ## T5
 
+```{note}
+T5 and mT5 decoder output scaling with Transformers 5 was fixed in 4.9.x. Use files converted with CTranslate2 4.9.4 or higher. Models converted with an earlier version should be reconverted.
+```
+
 [T5](https://huggingface.co/docs/transformers/model_doc/t5) is an encoder-decoder model pre-trained on a multi-task mixture of unsupervised and supervised tasks and for which each task is converted into a text-to-text format.
 
 The example below uses the `t5-small` and machine translation input.
@@ -595,7 +644,11 @@ print(output_text)
 
 ## T5Gemma
 
-[T5Gemma](https://deepmind.google/models/gemma/t5gemma/) is collection of Google encoder-decoder models that provide a strong quality-inference efficiency tradeoff.
+```{note}
+T5Gemma conversion (RMSNorm, output logits, attention softcapping) was fixed in 4.9.x. Use files converted with CTranslate2 4.9.4 or higher. The RMSNorm fix computes the unit offset in FP32 before export; explicit FP16 or BF16 export can round the corrected weights again. Models converted with an earlier version should be reconverted.
+```
+
+[T5Gemma](https://deepmind.google/models/gemma/t5gemma/) is a collection of Google encoder-decoder models that provide a strong quality-inference efficiency tradeoff.
 
 To convert a model:
 
@@ -634,6 +687,10 @@ print(final_translation)
 
 
 ## T5Gemma2
+
+```{note}
+T5Gemma2 conversion (RMSNorm, decoder embedding scale, wrapped output projections) was fixed in 4.9.x. Use files converted with CTranslate2 4.9.4 or higher. Models converted with an earlier version should be reconverted.
+```
 
 [T5Gemma2](https://huggingface.co/collections/google/t5gemma2-686038abe6c47de48d6d3aa4) is a collection of Google encoder-decoder models that combines the T5 encoder-decoder architecture with Gemma 2 decoder components, featuring sliding-window and full attention layers.
 
@@ -734,6 +791,46 @@ CTranslate2 output matches Hugging Face for the same inputs in either case.
 ```{attention}
 On GPU, large T5-family models can overflow the float16 dynamic range. Use
 `compute_type="float32"` if the output degrades.
+```
+
+
+## Wav2Vec2
+
+[Wav2Vec2](https://huggingface.co/docs/transformers/model_doc/wav2vec2) is a speech recognition model (CTC) published by Meta.
+
+```{important}
+Only checkpoints with `feat_extract_norm="layer"`, `do_stable_layer_norm=True` and `conv_bias=True` can be converted,
+for example `facebook/wav2vec2-large-960h-lv60-self`. Checkpoints with a group-norm feature extractor, such as
+`facebook/wav2vec2-base-960h`, and Wav2Vec2-Conformer models are not supported.
+```
+
+```bash
+ct2-transformers-converter --model facebook/wav2vec2-large-960h-lv60-self --output_dir wav2vec2-ct2
+```
+
+The model takes the raw waveform with the shape `(batch, 1, time)` and returns the CTC logits:
+
+```python
+import ctranslate2
+import librosa
+import numpy as np
+import transformers
+
+audio, _ = librosa.load("audio.wav", sr=16000, mono=True)
+
+processor = transformers.AutoProcessor.from_pretrained("facebook/wav2vec2-large-960h-lv60-self")
+inputs = processor(audio, sampling_rate=16000, return_tensors="np")
+features = ctranslate2.StorageView.from_array(inputs.input_values[:, None, :])
+
+model = ctranslate2.models.Wav2Vec2("wav2vec2-ct2")
+logits = model.encode(features)
+
+# On GPU, copy the output to the CPU before using NumPy.
+if logits.device != "cpu":
+    logits = logits.to_device(ctranslate2.Device.cpu)
+
+predicted_ids = np.array(logits).argmax(axis=-1)
+print(processor.batch_decode(predicted_ids)[0])
 ```
 
 

@@ -142,6 +142,7 @@ set(SOURCES
   src/layers/attention.cc
   src/layers/drama/gated_self_attention.cc
   src/layers/flash_attention.cc
+  src/layers/omnivoice.cc
   src/layers/common.cc
   src/layers/drama/drama_projection.cc
   src/layers/drama/moe.cc
@@ -155,6 +156,7 @@ set(SOURCES
   src/layers/drama/fish_dac_transformer.cc
   src/layers/drama/fish_dac_upsample.cc
   src/layers/decoder.cc
+  src/layers/gated_delta_net_attention.cc
   src/layers/transformer.cc
   src/layers/wav2vec2.cc
   src/layers/wav2vec2bert.cc
@@ -166,11 +168,13 @@ set(SOURCES
   src/models/drama3.cc
   src/models/drama3_memory.cc
   src/models/model_factory.cc
+  src/models/omnivoice.cc
   src/models/model_reader.cc
   src/models/sequence_to_sequence.cc
   src/models/transformer.cc
   src/models/wav2vec2.cc
   src/models/wav2vec2bert.cc
+  src/models/silero_vad.cc
   src/models/whisper.cc
   src/ops/activation.cc
   src/ops/add.cc
@@ -194,6 +198,10 @@ set(SOURCES
   src/ops/moe_topk_cpu.cc
   src/ops/snake.cc
   src/ops/snake_cpu.cc
+  src/ops/pad.cc
+  src/ops/pad_cpu.cc
+  src/ops/lstm_cell.cc
+  src/ops/lstm_cell_cpu.cc
   src/ops/conv1d_cpu.cc
   src/ops/cos.cc
   src/ops/dequantize.cc
@@ -237,6 +245,8 @@ set(SOURCES
   src/ops/tanh.cc
   src/ops/tile.cc
   src/ops/tile_cpu.cc
+  src/ops/timestamp_rules.cc
+  src/ops/timestamp_rules_cpu.cc
   src/ops/topk.cc
   src/ops/topk_cpu.cc
   src/ops/topp_mask.cc
@@ -251,6 +261,10 @@ set(SOURCES
   src/ops/awq/gemv.cc
   src/ops/awq/gemv_cpu.cc
   src/ops/sum.cc
+  src/ops/audio_embedding.cc
+  src/ops/audio_embedding_cpu.cc
+  src/ops/omnivoice_unmask.cc
+  src/ops/omnivoice_unmask_cpu.cc
   src/padder.cc
   src/profiler.cc
   src/random.cc
@@ -265,12 +279,16 @@ set(SOURCES
   src/vocabulary_map.cc
 )
 set(CUDA_SOURCES
+  src/ops/audio_embedding_gpu.cu
+  src/ops/omnivoice_unmask_gpu.cu
   src/ops/causal_depthwise_conv1d_gpu.cu
   src/ops/conv_transpose1d_gpu.cu
   src/ops/gated_delta_net_gpu.cu
   src/ops/dequantize_fp8_gpu.cu
   src/ops/moe_topk_gpu.cu
   src/ops/snake_gpu.cu
+  src/ops/lstm_cell_gpu.cu
+  src/ops/pad_gpu.cu
   src/cuda/allocator.cc
   src/cuda/primitives.cu
   src/cuda/random.cu
@@ -285,6 +303,7 @@ set(CUDA_SOURCES
   src/ops/drama/fish_dac_gpu.cu
   src/ops/flash_attention_gpu.cu
   src/ops/gather_gpu.cu
+  src/ops/gemm_gpu.cu
   src/ops/gumbel_max_gpu.cu
   src/ops/layer_norm_gpu.cu
   src/ops/mean_gpu.cu
@@ -294,6 +313,7 @@ set(CUDA_SOURCES
   src/ops/rotary_gpu.cu
   src/ops/softmax_gpu.cu
   src/ops/tile_gpu.cu
+  src/ops/timestamp_rules_gpu.cu
   src/ops/topk_gpu.cu
   src/ops/topp_mask_gpu.cu
   src/ops/quantize_gpu.cu
@@ -318,7 +338,7 @@ macro(ct2_compile_kernels_for_isa isa flag)
   list(APPEND SOURCES ${CMAKE_CURRENT_BINARY_DIR}/kernels_${isa}.cc)
 endmacro()
 
-if(CMAKE_SYSTEM_PROCESSOR MATCHES "(arm64)|(aarch64)"
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "(arm64)|(aarch64)|(ARM64)"
     OR (APPLE AND CMAKE_OSX_ARCHITECTURES STREQUAL "arm64"))
   add_definitions(-DCT2_ARM64_BUILD)
   set(CT2_BUILD_ARCH "arm64")
@@ -667,6 +687,7 @@ if (WITH_CUDA)
   if (WITH_FLASH_ATTN)
     add_definitions(-DCT2_WITH_FLASH_ATTN)
     list(APPEND SOURCES
+      src/ops/fused_attention_gpu.cu
       src/ops/flash-attention/flash_fwd_hdim32_bf16_sm80.cu
       src/ops/flash-attention/flash_fwd_hdim32_fp16_sm80.cu
       src/ops/flash-attention/flash_fwd_hdim64_bf16_sm80.cu
@@ -766,19 +787,6 @@ elseif(WITH_HIP)
   find_package(rocthrust REQUIRED)
   find_package(hipcub REQUIRED)
 
-  list(REMOVE_ITEM SOURCES
-    src/ops/awq/dequantize.cc
-    src/ops/awq/dequantize_cpu.cc
-    src/ops/awq/gemm.cc
-    src/ops/awq/gemm_cpu.cc
-    src/ops/awq/gemv.cc
-    src/ops/awq/gemv_cpu.cc
-  )
-  list(REMOVE_ITEM CUDA_SOURCES
-    src/ops/awq/gemm_gpu.cu
-    src/ops/awq/gemv_gpu.cu
-    src/ops/awq/dequantize_gpu.cu
-  )
   if(WITH_FLASH_ATTN)
     message(FATAL_ERROR "WITH_HIP=ON incompatible with WITH_FLASH_ATTN=ON")
   endif()
@@ -808,6 +816,7 @@ elseif(WITH_HIP)
     src/ops/rotary_cpu.cc
     src/ops/softmax_cpu.cc
     src/ops/tile_cpu.cc
+    src/ops/timestamp_rules_cpu.cc
     src/ops/topk_cpu.cc
     src/ops/topp_mask_cpu.cc
     src/ops/nccl_ops_cpu.cc
@@ -851,6 +860,10 @@ if(WITH_MPS)
   target_compile_definitions(${PROJECT_NAME} PUBLIC CT2_WITH_MPS)
 
   set(MPS_SOURCES
+    src/ops/audio_embedding_mps.mm
+    src/ops/omnivoice_unmask_mps.mm
+    src/ops/snake_mps.mm
+    src/ops/conv_transpose1d_mps.mm
     src/mps/allocator.mm
     src/mps/kernels.mm
     src/mps/ops_utils.mm
@@ -860,16 +873,19 @@ if(WITH_MPS)
     src/ops/alibi_add_mps.mm
     src/ops/beam_search_topk_mps.mm
     src/ops/bias_add_mps.mm
+    src/ops/causal_depthwise_conv1d_mps.mm
     src/ops/concat_mps.mm
     src/ops/conv1d_mps.mm
     src/ops/dequantize_mps.mm
     src/ops/gather_mps.mm
     src/ops/gemm_mps.mm
     src/ops/fused_attention_mps.mm
+    src/ops/gated_delta_net_mps.mm
     src/ops/gumbel_max_mps.mm
     src/ops/layer_norm_mps.mm
     src/ops/mean_mps.mm
     src/ops/median_filter_mps.mm
+    src/ops/pad_mps.mm
     src/ops/multinomial_mps.mm
     src/ops/quantize_mps.mm
     src/ops/rms_norm_mps.mm
@@ -878,6 +894,7 @@ if(WITH_MPS)
     src/ops/softmax_mps.cc
     src/ops/split_mps.mm
     src/ops/tile_mps.mm
+    src/ops/timestamp_rules_mps.mm
     src/ops/topk_mps.mm
     src/ops/topp_mask_mps.mm
   )

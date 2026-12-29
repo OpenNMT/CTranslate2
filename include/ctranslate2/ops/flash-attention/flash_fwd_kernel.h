@@ -23,8 +23,17 @@ namespace flash {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-  template<typename Kernel_traits, bool Is_causal, bool Is_local, bool Has_alibi, bool Is_even_MN, bool Is_even_K, bool Return_softmax, typename Params>
-  inline __device__ void compute_attn_1rowblock(const Params &params, const int bidb, const int bidh, const int m_block) {
+  // The default policy compiles away. Opt-in callers can additionally mask the
+  // score fragments without changing Flash_fwd_params or existing dispatches.
+  struct NoAdditionalScoreMask {
+    static constexpr bool kHasMask = false;
+    template<typename Tensor>
+    __device__ __forceinline__ void apply(Tensor&, int, int, int) const {}
+  };
+
+  template<typename Kernel_traits, bool Is_causal, bool Is_local, bool Has_alibi, bool Is_even_MN, bool Is_even_K, bool Return_softmax, typename Params, typename ScoreMask = NoAdditionalScoreMask>
+  inline __device__ void compute_attn_1rowblock(const Params &params, const int bidb, const int bidh, const int m_block,
+                                              const ScoreMask &score_mask = {}) {
 
     using Element = typename Kernel_traits::Element;
     using ElementAccum = typename Kernel_traits::ElementAccum;
@@ -288,6 +297,8 @@ namespace flash {
       mask.template apply_mask<Is_causal, Is_even_MN>(
         acc_s, n_block * kBlockN, m_block * kBlockM + (tidx / 32) * 16 + (tidx % 32) / 4, kNWarps * 16
       );
+      score_mask.apply(acc_s, n_block * kBlockN,
+                       m_block * kBlockM + (tidx / 32) * 16 + (tidx % 32) / 4, kNWarps * 16);
 
       flash::cp_async_wait<0>();
       __syncthreads();
@@ -300,10 +311,10 @@ namespace flash {
         cute::cp_async_fence();
       }
 
-      // TODO: when we have key_padding_mask we'll need to Check_inf
+      // Additional prefix masks can leave whole rows empty in early tiles.
       masking_step == 0
-      ? softmax.template softmax_rescale_o</*Is_first=*/true,  /*Check_inf=*/Is_causal || Is_local>(acc_s, acc_o, params.scale_softmax_log2)
-      : softmax.template softmax_rescale_o</*Is_first=*/false, /*Check_inf=*/Is_causal || Is_local>(acc_s, acc_o, params.scale_softmax_log2);
+      ? softmax.template softmax_rescale_o</*Is_first=*/true,  /*Check_inf=*/Is_causal || Is_local || ScoreMask::kHasMask>(acc_s, acc_o, params.scale_softmax_log2)
+      : softmax.template softmax_rescale_o</*Is_first=*/false, /*Check_inf=*/Is_causal || Is_local || ScoreMask::kHasMask>(acc_s, acc_o, params.scale_softmax_log2);
 
       // Convert acc_s from fp32 to fp16/bf16
       Tensor rP = flash::convert_type<Element>(acc_s);
@@ -358,8 +369,10 @@ namespace flash {
       mask.template apply_mask</*Causal_mask=*/false>(
         acc_s, n_block * kBlockN, m_block * kBlockM + (tidx / 32) * 16 + (tidx % 32) / 4, kNWarps * 16
       );
+      score_mask.apply(acc_s, n_block * kBlockN,
+                       m_block * kBlockM + (tidx / 32) * 16 + (tidx % 32) / 4, kNWarps * 16);
 
-      softmax.template softmax_rescale_o</*Is_first=*/false, /*Check_inf=*/Is_local>(acc_s, acc_o, params.scale_softmax_log2);
+      softmax.template softmax_rescale_o</*Is_first=*/false, /*Check_inf=*/Is_local || ScoreMask::kHasMask>(acc_s, acc_o, params.scale_softmax_log2);
 
       Tensor rP = flash::convert_type<Element>(acc_s);
       if (Return_softmax) {

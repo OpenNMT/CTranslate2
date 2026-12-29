@@ -22,7 +22,8 @@ void RMSNorm::compute<Device::MPS, T>(const StorageView& gamma,     \
                 batch_size,                                         \
                 depth,                                              \
                 _epsilon,                                           \
-                _use_residual);                                     \
+                _use_residual,                                      \
+                _round_before_scale);                               \
 }
 
 DECLARE_IMPL(float, DataType::FLOAT32)

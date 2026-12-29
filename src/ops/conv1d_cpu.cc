@@ -164,6 +164,10 @@ namespace ctranslate2 {
       const dim_t stridew = out_channels / _groups * in_channels_per_group * kernel_size * weight.item_size();
       const dim_t strideb = k * output_length;
       const dim_t stridec = m * output_length;
+      // Checked before the parallel loop: exceptions cannot leave an OpenMP region.
+      if (qscale && !qscale->is_scalar() && qscale->size() != out_channels)
+        throw std::invalid_argument("Conv1D: weight scale must have size "
+                                    + std::to_string(out_channels));
       const dim_t qscale_stride = qscale ? qscale->dim(0) / _groups : 0;
       // Create byte pointer to the weights, and we will use group weight slice in the loop below
       auto* w = static_cast<int8_t*>(const_cast<void*>(weight.buffer()));

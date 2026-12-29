@@ -1,3 +1,111 @@
+## Unreleased
+
+## [v4.9.5](https://github.com/OpenNMT/CTranslate2/releases/tag/v4.9.5) (2026-12-24)
+
+### New features
+
+* Add experimental native [OmniVoice](https://github.com/k2-fsa/OmniVoice) text-to-speech on CPU, CUDA/HIP and Metal, with a converter and `ctranslate2.models.OmniVoice`, plus opt-in bidirectional attention for CUDA and Metal (#2225, #2255) by [@TBO22](https://github.com/TBO22). On CUDA, set `CT2_OMNIVOICE_CUDA_GRAPH=0` to disable graph replay or `CT2_OMNIVOICE_FUSED_ATTENTION=0` to use generic attention. Set `CT2_MPS_DISABLE_TILED_ATTENTION=1` to disable the tiled Metal attention kernels
+* Add dense [Qwen 3.5 and Qwen 3.8](https://github.com/QwenLM/Qwen3.8) (`qwen3_5`) support (#2286) by [@jordimas](https://github.com/jordimas)
+* Add the [Silero VAD](https://github.com/snakers4/silero-vad) v6 model on CPU (`ctranslate2.models.SileroVAD`) with the `ct2-silero-vad-converter` converter, and speed up the CPU `LSTMCell` operator (#2243) by [@jordimas](https://github.com/jordimas)
+* Add `ctranslate2.clear_cpu_allocator_cache()` to release idle CPU allocator buffers (#2253) by [@ANSHUL-REAL](https://github.com/ANSHUL-REAL) and [@jordimas](https://github.com/jordimas)
+
+### Fixes and improvements
+
+* Validate inputs that caused segfaults or out-of-bounds accesses, which now raise `ValueError` (#2288) by [@jordimas](https://github.com/jordimas), reported by [@YZS17](https://github.com/YZS17). With `beam_size > 1` and random sampling, `sampling_topk` must now be 0, 1 or at least `2 * beam_size`, and `forward_batch` rejects a batch where all sequences are empty
+* Bound the GPU Conv1D workspace and use 64-bit offsets (#2257) by [@jordimas](https://github.com/jordimas)
+* Make INT8 compute type inference independent of tensor order (#2259) by [@jordimas](https://github.com/jordimas)
+* Fix Gemma 4 conversion of heterogeneous configurations with Transformers 5.15 or later (#2252) by [@jordimas](https://github.com/jordimas)
+* Honor `--revision` for every Hugging Face Hub load in the Transformers converter (#2287) by [@jordimas](https://github.com/jordimas)
+* Update oneDNN to 3.5.3 on all platforms (#2256) by [@jordimas](https://github.com/jordimas)
+* Update OpenBLAS to 0.3.34 in Arm wheels (#2254) by [@jordimas](https://github.com/jordimas)
+
+## [v4.9.4](https://github.com/OpenNMT/CTranslate2/releases/tag/v4.9.4) (2026-12-17)
+
+### New features
+
+* Add optimized Whisper timestamp rules on CPU, CUDA/HIP and Metal. The rules are decided on the host and applied to all batch rows in one device pass, replacing the per-row token masking and full log-softmax, which speeds up Whisper generation with timestamps (#2231, #2238) by [@yairl](https://github.com/yairl) and [@TBO22](https://github.com/TBO22). The optimized path is enabled by default; to fall back to the generic token-masking and log-softmax path for troubleshooting, set `CT2_USE_FUSED_TIMESTAMP_RULES=0`
+
+### Fixes and improvements
+
+* Select the CPU allocator at runtime (#2166) by [@niyongsheng](https://github.com/niyongsheng)
+* Preserve Gemma 2 attention softcapping and per-layer sliding windows, and fix Gemma 3 attention windows for long prompts (#2211, #2247) by [@TBO22](https://github.com/TBO22) and [@jordimas](https://github.com/jordimas). Existing Gemma 2 models require reconversion. These settings use generic attention instead of fused/FlashAttention kernels, which can reduce throughput
+* Export attention softcapping for T5Gemma (#2246) by [@jordimas](https://github.com/jordimas)
+* Prevent T5Gemma2 overflow on CUDA and ROCm, and keep MPS T5Gemma2 activations in FP32 with FP16 weights (#2241, #2176) by [@jordimas](https://github.com/jordimas) and [@TBO22](https://github.com/TBO22)
+* Keep decoder and encoder masks separate in merged attention (#2175) by [@TBO22](https://github.com/TBO22)
+* Fix the Wav2Vec2-BERT adapter dropping the feed-forward output (#2235) by [@jordimas](https://github.com/jordimas)
+* Fix CUDA Conv1D launches for long inputs (#2244) by [@jordimas](https://github.com/jordimas)
+* Speed up CUDA and HIP RMSNorm for narrow rows (#2229) by [@TBO22](https://github.com/TBO22)
+* Optimize Metal GEMM layouts, pointwise convolution, and tensor indexing (#2230) by [@TBO22](https://github.com/TBO22)
+* Compare Whisper GPU timestamp ranges using signed token IDs (#2242) by [@jordimas](https://github.com/jordimas)
+* Validate the Whisper generation prompt batch size (#2216) by [@jordimas](https://github.com/jordimas)
+* Fix Ruy float32 GEMM when beta is not zero (#2221) by [@jordimas](https://github.com/jordimas)
+* Make compute type inference independent of variable order (#2224) by [@jordimas](https://github.com/jordimas)
+* Record the CTranslate2 version and model type in `config.json` at conversion time (#2214) by [@jordimas](https://github.com/jordimas)
+* Fix the Eole converter import with eole 0.7.0 (#2234) by [@chsu-amd](https://github.com/chsu-amd)
+* Add primitive ops and kernels for Silero VAD (#2179) by [@jordimas](https://github.com/jordimas)
+* Guard lazy Drama3 reference encoder initialization with a mutex (#2237) by [@jordimas](https://github.com/jordimas)
+* Document retained host memory after GPU model loading (#2220) by [@jordimas](https://github.com/jordimas)
+* Update spdlog to v1.14.1 (#2215) by [@jordimas](https://github.com/jordimas)
+* Speed up CI on pull requests, fix the macOS Intel wheel job, and let GPU tests skip themselves without a device (#2217, #2236, #2245, #2248) by [@jordimas](https://github.com/jordimas)
+
+## [v4.9.3](https://github.com/OpenNMT/CTranslate2/releases/tag/v4.9.3) (2026-12-12)
+
+### New features
+
+* Add an experimental, opt-in CPU caching allocator that reuses freed buffers to cut page-fault overhead; it is disabled by default. Enable it by setting `CT2_CPU_ALLOCATOR_CACHE_MB` to the cache size in MiB (up to `1024` recommended), e.g. `export CT2_CPU_ALLOCATOR_CACHE_MB=1024` (#2197) by [@jordimas](https://github.com/jordimas)
+* Add experimental Windows ARM64 build and CI support. This initial support uses OpenBLAS, so `int8` compute types are not yet supported on Windows ARM64 (#2099) by [@Harishmcw](https://github.com/Harishmcw)
+
+### Fixes and improvements
+
+* Fix `set_random_seed` not reseeding the thread-local CPU, CUDA, and MPS generators (#2193) by [@Mayalevich](https://github.com/Mayalevich)
+* Document the Eole converter and fix decoder-only model detection (#2191) by [@jordimas](https://github.com/jordimas)
+* Guard the empty-string rule lookup in `VocabularyMap` when the map file is empty (#2196) by [@jamesburtonnz](https://github.com/jamesburtonnz)
+* Validate `Whisper.align` `num_frames` against the feature frame count (#2199) by [@Mayalevich](https://github.com/Mayalevich)
+* Fix Windows CI unzip and limit release-gate runs (#2207) by [@jordimas](https://github.com/jordimas)
+* Update ruy to 922de12 (#2201) by [@jordimas](https://github.com/jordimas)
+* Avoid a redundant copy when moving `StorageView` data to a device (#2198) by [@jordimas](https://github.com/jordimas)
+* Synchronize returned `Translator` logits on MPS (#2210) by [@eaglstun](https://github.com/eaglstun)
+* Fix 32-bit row offset overflow in CUDA softmax and ALiBi kernels (#2205) by [@vveerrgg](https://github.com/vveerrgg)
+* Save the Llama 3 RoPE scaling factor and original context length (#2203) by [@vveerrgg](https://github.com/vveerrgg)
+* Document Wav2Vec2 support (#2212) by [@jordimas](https://github.com/jordimas)
+
+## [v4.9.2](https://github.com/OpenNMT/CTranslate2/releases/tag/v4.9.2) (2026-12-04)
+
+### Fixes and improvements
+
+* Fix T5Gemma conversion scales and output projections (#2174) by [@TBO22](https://github.com/TBO22)
+* Keep the model's `rope_theta` when RoPE scaling is set (#2173) by [@kyo-zzz](https://github.com/kyo-zzz)
+* Fix INT8 tensor-parallel inference on packed inputs (#2185) by [@jordimas](https://github.com/jordimas)
+* Avoid synchronizing the CUDA stream after tensor-parallel collectives (#2177) by [@hellomiku831](https://github.com/hellomiku831)
+* Fix NCCL cleanup during tensor-parallel shutdown (#2187) by [@jordimas](https://github.com/jordimas)
+* Use the native vector floor in the AArch64 NEON `exp` (#2186) by [@jordimas](https://github.com/jordimas)
+* Share overlap helpers across ops and Drama layers (#2180) by [@jordimas](https://github.com/jordimas)
+* Add the Generator task to the release gates (#2178) by [@jordimas](https://github.com/jordimas)
+* Skip the Whisper `flash_attention` test on ROCm builds (#2184) by [@chsu-amd](https://github.com/chsu-amd)
+* Add Gemma 2/3 converter regression coverage (#2188) by [@eaglstun](https://github.com/eaglstun)
+
+## [v4.9.1](https://github.com/OpenNMT/CTranslate2/releases/tag/v4.9.1) (2026-11-22)
+
+### New features
+
+* Add Blackwell targets to the CUDA 12 release builds (#2156) by [@arcusbuilds](https://github.com/arcusbuilds)
+
+### Fixes and improvements
+
+* Fix Gemma 2/3 softcapping, query scaling, and RoPE conversion (#2164) by [@jordimas](https://github.com/jordimas)
+* Fix Phi-3/Phi-4 conversion with Transformers 4.x and 5.x (#2169) by [@jordimas](https://github.com/jordimas)
+* Test with Transformers 5.24.0 and 4.x, fix converters, and add real-model conversion tests (#2170) by [@jordimas](https://github.com/jordimas)
+* Fix decoder output scaling for T5 and mT5 with Transformers 5 (#2161) by [@jvamvas](https://github.com/jvamvas)
+* Make `flash_attention` effective for the Whisper encoder (#2083) by [@nilsreck](https://github.com/nilsreck)
+* Fix MPS GPT-2 NaNs and T5Gemma2 beam expansion (#2155) by [@TBO22](https://github.com/TBO22)
+* Validate token ids used to disable logits during decoding (#2159) by [@jordimas](https://github.com/jordimas)
+* Strip debug info from the Python extension on Linux (#2162) by [@jordimas](https://github.com/jordimas)
+* Enable GPU test suites for HIP builds and add ROCm-specific Python tests (#2042) by [@T0nd3](https://github.com/T0nd3)
+* Fix CUDA test builds (#2158) by [@arcusbuilds](https://github.com/arcusbuilds)
+* Fix the thread sanitizer job dependency build step in CI (#2167) by [@3manifold](https://github.com/3manifold)
+* Simplify and improve release gates (#2151) by [@jordimas](https://github.com/jordimas)
+* Align Docker installation image tags in the documentation (#2168) by [@cloudgpuapp](https://github.com/cloudgpuapp)
+
 ## [v4.9.0](https://github.com/OpenNMT/CTranslate2/releases/tag/v4.9.0) (2026-11-10)
 
 ### New features

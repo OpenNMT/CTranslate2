@@ -2,6 +2,7 @@
 #include <cstdlib>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -128,6 +129,27 @@ void benchmark_topk() {
                samples);
 }
 
+void benchmark_timestamp_rules() {
+  const size_t samples = samples_from_env(100);
+  constexpr dim_t vocabulary_size = 51865, timestamp_begin = 50364;
+  for (const dim_t rows : {1, 5, 8, 40}) {
+    StorageView input({rows, vocabulary_size}, float16_t(0.f), Device::MPS);
+    StorageView logits(DataType::FLOAT16, Device::MPS);
+    std::vector<int32_t> ranges(rows * ops::TimestampRules::rule_size, 0);
+    for (dim_t row = 0; row < rows; ++row) {
+      ranges[row * ops::TimestampRules::rule_size] = timestamp_begin - 1;
+      ranges[row * ops::TimestampRules::rule_size + 1] = timestamp_begin;
+      ranges[row * ops::TimestampRules::rule_size + 6] = 1;
+    }
+    const StorageView rules({rows, ops::TimestampRules::rule_size}, ranges, Device::MPS);
+    const ops::TimestampRules op(timestamp_begin, vocabulary_size - 1,
+                                std::numeric_limits<float>::lowest());
+    print_result("fp16_timestamp_rules_" + std::to_string(rows),
+                 benchmark([&]() { logits.copy_from(input); op(logits, rules); }, samples),
+                 samples);
+  }
+}
+
 void benchmark_beam_topk() {
   const size_t samples = samples_from_env(50);
   constexpr dim_t batch_size = 32;
@@ -183,6 +205,57 @@ void benchmark_concat() {
                samples);
 }
 
+void benchmark_matrix_and_indexing() {
+  const size_t samples = samples_from_env(20);
+  for (DataType dtype : {DataType::FLOAT16, DataType::FLOAT32}) {
+    const std::string prefix = dtype_name(dtype) + "_";
+    StorageView x = StorageView({65, 512}, .01f).to(dtype).to(Device::MPS);
+    StorageView w = StorageView({1025, 512}, .01f).to(dtype).to(Device::MPS);
+    StorageView y(dtype, Device::MPS);
+    print_result(prefix + "odd_gemm", benchmark([&]() {
+      ops::Gemm(1, 0, false, true)(x, w, y);
+    }, samples), samples);
+
+    x = StorageView({12, 1500, 64}, .01f).to(dtype).to(Device::MPS);
+    print_result(prefix + "whisper_qk", benchmark([&]() {
+      ops::MatMul(false, true)(x, x, y);
+    }, samples), samples);
+
+    w = x;
+    x = StorageView({12, 5, 64}, .01f).to(dtype).to(Device::MPS);
+    print_result(prefix + "whisper_qk_beam5", benchmark([&]() {
+      ops::MatMul(false, true)(x, w, y);
+    }, samples), samples);
+    x = StorageView({12, 5, 1500}, .01f).to(dtype).to(Device::MPS);
+    print_result(prefix + "whisper_pv_beam5", benchmark([&]() {
+      ops::MatMul()(x, w, y);
+    }, samples), samples);
+
+    x = StorageView({2, 256, 151}, .01f).to(dtype).to(Device::MPS);
+    w = StorageView({256, 256, 1}, .01f).to(dtype).to(Device::MPS);
+    print_result(prefix + "pointwise_conv", benchmark([&]() {
+      ops::Conv1D()(x, w, y);
+    }, samples), samples);
+
+    x = StorageView({2, 80, 3000}, .01f).to(dtype).to(Device::MPS);
+    w = StorageView({384, 80, 3}, .01f).to(dtype).to(Device::MPS);
+    print_result(prefix + "whisper_conv", benchmark([&]() {
+      ops::Conv1D(1, 1)(x, w, y);
+    }, samples), samples);
+
+    x = StorageView({2, 32, 512, 128}, .01f).to(dtype).to(Device::MPS);
+    print_result(prefix + "transpose_0213", benchmark([&]() {
+      ops::Transpose({0, 2, 1, 3})(x, y);
+    }, samples), samples);
+
+    StorageView s = StorageView({512, 128}, .1f).to(dtype).to(Device::MPS);
+    StorageView c = StorageView({512, 128}, .9f).to(dtype).to(Device::MPS);
+    print_result(prefix + "rotary", benchmark([&]() {
+      ops::Rotary(128, false)(x, s, c, y);
+    }, samples), samples);
+  }
+}
+
 }  // namespace
 
 int main(int argc, char* argv[]) {
@@ -199,6 +272,8 @@ int main(int argc, char* argv[]) {
     benchmark_marian_batch_gemms();
   if (requested == "all" || requested == "topk")
     benchmark_topk();
+  if (requested == "all" || requested == "timestamps")
+    benchmark_timestamp_rules();
   if (requested == "all" || requested == "beam") {
     benchmark_batched_vocab_gemm();
     benchmark_beam_logsoftmax();
@@ -206,5 +281,7 @@ int main(int argc, char* argv[]) {
   }
   if (requested == "all" || requested == "concat")
     benchmark_concat();
+  if (requested == "matrix-indexing")
+    benchmark_matrix_and_indexing();
   return 0;
 }

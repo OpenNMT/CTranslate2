@@ -320,6 +320,38 @@ namespace ctranslate2 {
       vocabulary_size);
   }
 
+  template <typename T>
+  __global__ void mask_attention_window_kernel(T* scores, const int32_t* lengths, dim_t rows,
+                                               dim_t queries, dim_t keys,
+                                               dim_t offset, dim_t window,
+                                               T masked_value) {
+    for (dim_t row = blockIdx.x; row < rows; row += gridDim.x) {
+      dim_t position = offset + row % queries + 1;
+      if (lengths) {
+        const dim_t end = lengths[row] > 0 ? lengths[row] : 0;
+        position = position < end ? position : end;
+      }
+      const dim_t start = position > window ? position - window : 0;
+      const dim_t first = start < keys ? start : keys;
+      for (dim_t key = threadIdx.x; key < first; key += blockDim.x)
+        scores[row * keys + key] = masked_value;
+    }
+  }
+
+  template<>
+  template <typename T>
+  void primitives<Device::CUDA>::mask_attention_window(T* scores, const int32_t* lengths, dim_t rows,
+                                                        dim_t queries, dim_t keys,
+                                                        dim_t offset, dim_t window) {
+    if (!rows || !keys)
+      return;
+    mask_attention_window_kernel<<<std::min(rows, dim_t(cuda::max_blocks)),
+                                    std::min(keys, dim_t(cuda::max_threads)),
+                                    0, cuda::get_cuda_stream()>>>(
+      cuda::device_cast(scores), lengths, rows, queries, keys, offset, window,
+      cuda::device_type<T>(-std::numeric_limits<float>::infinity()));
+  }
+
   __global__ void prepare_length_mask_kernel(const int32_t* lengths,
                                              cuda::index_t num_heads,
                                              cuda::index_t num_queries,
@@ -351,6 +383,55 @@ namespace ctranslate2 {
                                                                                 multi_query,
                                                                                 mask);
   }
+
+  template <typename T>
+  __global__ void mask_merged_attention_kernel(
+      T* scores, const int32_t* self_lengths, const int32_t* memory_lengths,
+      dim_t rows, dim_t self_size, dim_t memory_size, dim_t query_size,
+      dim_t offset, dim_t window, dim_t right_window) {
+    const dim_t width = self_size + memory_size;
+    for (dim_t row = blockIdx.x; row < rows; row += gridDim.x) {
+      const dim_t length = self_lengths ? self_lengths[row] : self_size;
+      const dim_t first = window && !(right_window && row % query_size >= length)
+        ? max(dim_t(0), offset + row % query_size + 1 - window) : 0;
+      const dim_t self_end =
+          right_window ? min(length, offset + row % query_size + right_window)
+                       : length;
+      const dim_t memory_end =
+          memory_lengths ? memory_lengths[row] : memory_size;
+      for (dim_t col = threadIdx.x; col < width; col += blockDim.x) {
+        if (col < self_size ? (col < first || col >= self_end)
+                            : col - self_size >= memory_end)
+          scores[row * width + col] = T(-INFINITY);
+      }
+    }
+  }
+
+  template <>
+  template <typename T>
+  void primitives<Device::CUDA>::mask_merged_attention(
+      T* scores, const int32_t* self_lengths, const int32_t* memory_lengths,
+      dim_t rows, dim_t self_size, dim_t memory_size, dim_t query_size,
+      dim_t offset, dim_t window, dim_t right_window) {
+    if (rows == 0 || self_size + memory_size == 0)
+      return;
+    mask_merged_attention_kernel<<<std::min(rows, cuda::max_blocks),
+                                   std::min(self_size + memory_size,
+                                            cuda::max_threads),
+                                   0, cuda::get_cuda_stream()>>>(
+        cuda::device_cast(scores), self_lengths, memory_lengths, rows,
+        self_size, memory_size, query_size, offset, window, right_window);
+  }
+
+  template void primitives<Device::CUDA>::mask_merged_attention(
+      float*, const int32_t*, const int32_t*, dim_t, dim_t, dim_t, dim_t, dim_t,
+      dim_t, dim_t);
+  template void primitives<Device::CUDA>::mask_merged_attention(
+      float16_t*, const int32_t*, const int32_t*, dim_t, dim_t, dim_t, dim_t,
+      dim_t, dim_t, dim_t);
+  template void primitives<Device::CUDA>::mask_merged_attention(
+      bfloat16_t*, const int32_t*, const int32_t*, dim_t, dim_t, dim_t, dim_t,
+      dim_t, dim_t, dim_t);
 
   template<>
   template <typename T>
@@ -743,6 +824,12 @@ namespace ctranslate2 {
 
   template<>
   template <typename T>
+  void primitives<Device::CUDA>::sqr(const T* x, T* y, dim_t size) {
+    cuda::unary_transform(x, y, size, cuda::sqr_func<cuda::device_type<T>>());
+  }
+
+  template<>
+  template <typename T>
   void cross_device_primitives<Device::CPU, Device::CUDA>::copy(const T* x, T* y, dim_t size) {
     CUDA_CHECK(cudaMemcpyAsync(y, x, size * sizeof (T), cudaMemcpyHostToDevice, cuda::get_cuda_stream()));
   }
@@ -831,6 +918,7 @@ namespace ctranslate2 {
 
 
 #define DECLARE_FLOAT_IMPL(T)                                           \
+  template void primitives<Device::CUDA>::mask_attention_window(T*, const int32_t*, dim_t, dim_t, dim_t, dim_t, dim_t); \
   template void primitives<Device::CUDA>::relu(const T*, T*, dim_t);    \
   template void primitives<Device::CUDA>::gelu(const T*, T*, dim_t);    \
   template void primitives<Device::CUDA>::gelu_tanh(const T*, T*, dim_t); \
@@ -842,7 +930,8 @@ namespace ctranslate2 {
   template void primitives<Device::CUDA>::cos(const T*, T*, dim_t);     \
   template void primitives<Device::CUDA>::tanh(const T*, T*, dim_t);    \
   template void primitives<Device::CUDA>::exp(const T*, T*, dim_t);     \
-  template void primitives<Device::CUDA>::log(const T*, T*, dim_t);
+  template void primitives<Device::CUDA>::log(const T*, T*, dim_t);     \
+  template void primitives<Device::CUDA>::sqr(const T*, T*, dim_t);
 
   DECLARE_FLOAT_IMPL(float)
   DECLARE_FLOAT_IMPL(float16_t)

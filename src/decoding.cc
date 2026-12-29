@@ -228,9 +228,16 @@ namespace ctranslate2 {
     else
       result.attention.clear();
 
-    if (keep_logits_vocab)
+    if (keep_logits_vocab) {
       result.logits_vocab = index_vector(result.logits_vocab, idx);
-    else
+      // These deep copies belong to the producing worker's Metal stream.
+      // Complete them before handing the result to a different caller thread.
+      for (const auto& hypothesis : result.logits_vocab)
+        if (!hypothesis.empty() && hypothesis.front().device() == Device::MPS) {
+          synchronize_stream(Device::MPS);
+          break;
+        }
+    } else
       result.logits_vocab.clear();
   }
 
@@ -921,7 +928,8 @@ namespace ctranslate2 {
 
         if (return_logits_vocab) {
           results[batch_id].logits_vocab.resize(1);
-          results[batch_id].logits_vocab[0].emplace_back(std::move(logits_vec[i]));
+          if (return_prefix || step >= prefix_length)
+            results[batch_id].logits_vocab[0].emplace_back(std::move(logits_vec[i]));
         }
 
         if ((!is_eos(word_id, end_ids) || include_eos_in_hypotheses)
@@ -1070,6 +1078,14 @@ namespace ctranslate2 {
       throw std::invalid_argument("The callback function is not compatible with "
                                   "beam_size > 1 or prefix_bias_beta > 0");
 
+    // Beam search needs 2 * beam_size candidates at each step, so random sampling cannot
+    // restrict them to fewer. A value of 1 disables sampling and 0 keeps all candidates.
+    if (options.sampling_topk > 1
+        && options.sampling_temperature != 0
+        && options.sampling_topk < 2 * options.beam_size)
+      throw std::invalid_argument("With beam_size = " + std::to_string(options.beam_size)
+                                  + ", sampling_topk must be 0, 1, or at least "
+                                  + std::to_string(2 * options.beam_size));
     if (options.sampling_topp <= 0 || options.sampling_topp > 1)
       throw std::invalid_argument("The sampling_topp parameter must be between 0 and 1");
     if (options.sampling_topp < 1
@@ -1239,6 +1255,8 @@ namespace ctranslate2 {
     }
 
     const size_t num_alternatives = start_ids.size();
+    if (num_alternatives == 0)
+      return {};
 
     for (auto& [name, value] : state) {
       if (decoder.replicate_state(name)) {

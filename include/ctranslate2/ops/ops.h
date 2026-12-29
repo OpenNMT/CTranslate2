@@ -26,6 +26,7 @@
 #include "sigmoid.h"
 #include "swish.h"
 #include "tile.h"
+#include "timestamp_rules.h"
 #include "topk.h"
 #include "topp_mask.h"
 #include "transpose.h"
@@ -42,11 +43,9 @@
 #include "nccl_ops.h"
 #include "flash_attention.h"
 #include "fused_attention.h"
-#ifndef CT2_USE_HIP
 #include "awq/gemm.h"
 #include "awq/gemv.h"
 #include "awq/dequantize_awq.h"
-#endif
 #include "sum.h"
 #include "causal_depthwise_conv1d.h"
 #include "conv_transpose1d.h"
@@ -54,3 +53,5 @@
 #include "gated_delta_net.h"
 #include "moe_topk.h"
 #include "snake.h"
+#include "pad.h"
+#include "lstm_cell.h"

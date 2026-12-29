@@ -12,11 +12,14 @@ class Converter(abc.ABC):
     """Base class for model converters."""
 
     @staticmethod
-    def declare_arguments(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
+    def declare_arguments(
+        parser: argparse.ArgumentParser, *, quantization_choices=ACCEPTED_MODEL_TYPES
+    ) -> argparse.ArgumentParser:
         """Adds common conversion options to the command line parser.
 
         Arguments:
           parser: Command line argument parser.
+          quantization_choices: Weight types supported by the converter.
         """
         parser.add_argument(
             "--output_dir", required=True, help="Output model directory."
@@ -27,7 +30,7 @@ class Converter(abc.ABC):
         parser.add_argument(
             "--quantization",
             default=None,
-            choices=ACCEPTED_MODEL_TYPES,
+            choices=quantization_choices,
             help="Weight quantization type.",
         )
         parser.add_argument(

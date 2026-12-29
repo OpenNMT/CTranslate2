@@ -1,6 +1,6 @@
 # Drama 3
 
-Drama 3 provides experimental offline text-to-speech on CPU, with optional
+[Drama 3](https://huggingface.co/fishaudio/drama-3) provides experimental offline text-to-speech on CPU, with optional
 CUDA or ROCm acceleration for backbone and tower projections. The native runtime
 generates audio codes and decodes them to a mono waveform.
 
@@ -10,25 +10,28 @@ Supported: offline synthesis, waveform decoding, and CPU reference-audio encodin
 for voice cloning. Unsupported: voice design, a dedicated multi-speaker API,
 speech editing or history, automatic long-text splitting, public streaming,
 and tensor batching. Independent requests can be submitted together and scheduled
-across execution replicas. Transcription is a separate speech-recognition task.
-
-Reference encoding requires a checkpoint converted with encoder weights. Existing
-decoder-only checkpoints still generate speech and accept precomputed reference codes.
+across execution replicas.
 
 ## Model conversion
 
-Convert the official Drama 3 checkpoint with the Transformers converter:
+Unlike other Transformers models, the converter needs a local directory, not a
+model ID. Download the official checkpoint first:
+
+```bash
+hf download fishaudio/drama-3 --local-dir /path/to/drama-3-official
+```
+
+Then convert it with the Transformers converter:
 
 ```bash
 ct2-transformers-converter \
   --model /path/to/drama-3-official \
   --output_dir /path/to/drama-3-ct2 \
-  --quantization float32 --dry-run
+  --quantization float32
 ```
 
-Remove `--dry-run` to convert. A dry run audits mappings and shapes without
-loading weights or creating the output directory; `--report plan.json` saves
-the audit. No files are downloaded. Use `--force` to replace an existing directory.
+No files are downloaded. Use `--force` to replace an existing directory. To check
+mappings and shapes without converting, add `--dry-run`.
 
 The Python API uses the standard CTranslate2 `Converter` interface:
 
@@ -44,8 +47,7 @@ with FLOAT32 activations; codec weights remain FLOAT32. See the
 [quantization guide](../quantization.md) for other options. Vocabulary mapping
 is unsupported.
 
-Conversion holds model and codec weights in RAM before saving. A dry run does
-not verify speech quality.
+Conversion holds model and codec weights in RAM before saving.
 
 ## Text-to-speech
 

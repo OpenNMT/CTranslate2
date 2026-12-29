@@ -56,6 +56,15 @@ _SUPPORTED_QUANTIZATION = {
     "gemv": common_spec.Quantization.AWQ_GEMV,
 }
 
+
+def _get_awq_quantization_type(quantization_config):
+    # Transformers 5.x renamed AwqConfig.version to format.
+    variant = getattr(quantization_config, "format", None)
+    if variant is None:
+        variant = quantization_config.version
+    return _SUPPORTED_QUANTIZATION.get(variant)
+
+
 _MODEL_LOADERS = {}
 
 
@@ -184,7 +193,9 @@ class TransformersConverter(Converter):
             return spec
         with torch.no_grad():
             config = transformers.AutoConfig.from_pretrained(
-                self._model_name_or_path, trust_remote_code=self._trust_remote_code
+                self._model_name_or_path,
+                trust_remote_code=self._trust_remote_code,
+                revision=self._revision,
             )
 
             config_name = config.__class__.__name__
@@ -231,7 +242,10 @@ class TransformersConverter(Converter):
                 tokenizer_kwargs["trust_remote_code"] = self._trust_remote_code
 
             tokenizer = self.load_tokenizer(
-                tokenizer_class, self._model_name_or_path, **tokenizer_kwargs
+                tokenizer_class,
+                self._model_name_or_path,
+                revision=self._revision,
+                **tokenizer_kwargs,
             )
 
             spec = loader(model, tokenizer)
@@ -260,7 +274,9 @@ class TransformersConverter(Converter):
         else:
             try:
                 path = huggingface_hub.hf_hub_download(
-                    repo_id=self._model_name_or_path, filename=filename
+                    repo_id=self._model_name_or_path,
+                    filename=filename,
+                    revision=self._revision,
                 )
             except huggingface_hub.utils.EntryNotFoundError:
                 path = None
@@ -288,6 +304,7 @@ class ModelLoader(abc.ABC):
     def __call__(self, model, tokenizer):
         spec = self.get_model_spec(model)
         self.set_config(spec.config, model, tokenizer)
+        spec.config.add_attribute("loader", type(self).__name__)
 
         tokens = self.get_vocabulary(model, tokenizer)
         self.set_vocabulary(spec, tokens)
@@ -355,7 +372,11 @@ class ModelLoader(abc.ABC):
                         % (rope_type, ", ".join(_SUPPORTED_ROPE_SCALING.keys()))
                     )
             rotary_scaling_factor = rope_scaling.get("factor", 1)
-            rope_theta = rope_scaling.get("rope_theta", default_rope_theta)
+            # Transformers 4.x keeps rope_theta at the top level of the config
+            # (not inside rope_scaling), so fall back to it before the default.
+            rope_theta = rope_scaling.get("rope_theta") or getattr(
+                config, "rope_theta", default_rope_theta
+            )
         else:
             rotary_scaling_type = None
             rotary_scaling_factor = 1
@@ -1415,13 +1436,17 @@ class GPTNeoXLoader(ModelLoader):
         return "GPTNeoXForCausalLM"
 
     def get_model_spec(self, model):
+        rotary_pct = getattr(model.config, "rotary_pct", None)
+        if rotary_pct is None:
+            rotary_pct = model.config.rope_parameters["partial_rotary_factor"]
+
         spec = transformer_spec.TransformerDecoderModelSpec.from_config(
             model.config.num_hidden_layers,
             model.config.num_attention_heads,
             pre_norm=True,
             activation=_SUPPORTED_ACTIVATIONS[model.config.hidden_act],
             rotary_dim=int(
-                model.config.rotary_pct
+                rotary_pct
                 * (model.config.hidden_size // model.config.num_attention_heads)
             ),
             rotary_interleave=False,
@@ -1430,7 +1455,10 @@ class GPTNeoXLoader(ModelLoader):
         )
 
         self.set_decoder(spec.decoder, model.gpt_neox, model.config.num_attention_heads)
-        self.set_linear(spec.decoder.projection, model.embed_out)
+        self.set_linear(
+            spec.decoder.projection,
+            model.embed_out if hasattr(model, "embed_out") else model.lm_head,
+        )
         return spec
 
     def get_vocabulary(self, model, tokenizer):
@@ -2256,9 +2284,39 @@ class Gemma2Loader(ModelLoader):
             pre_post_layer_norm=True,
         )
 
+        # Queries are scaled by query_pre_attn_scalar, which differs from head_dim
+        # in Gemma 2 27B.
+        queries_scale = np.float32(model.config.query_pre_attn_scalar**-0.5)
+        window = getattr(model.config, "sliding_window", None) or 0
+        layer_types = getattr(model.config, "layer_types", None)
+        if layer_types is None:
+            layer_types = [
+                "sliding_attention" if i % 2 == 0 else "full_attention"
+                for i in range(num_layers)
+            ]
+        if len(layer_types) != num_layers or any(
+            kind not in ("sliding_attention", "full_attention") for kind in layer_types
+        ):
+            raise ValueError("Unsupported Gemma 2 attention layer schedule")
+        softcap = getattr(model.config, "attn_logit_softcapping", None)
+        for layer_spec, kind in zip(spec.decoder.layer, layer_types):
+            layer_spec.self_attention.queries_scale = queries_scale
+            layer_spec.self_attention.sliding_window = np.int32(
+                window if kind == "sliding_attention" else 0
+            )
+            # Keep absolute cache positions for mixed local/global layers.
+            layer_spec.self_attention.absolute_window = (
+                kind == "sliding_attention" and window > 0
+            )
+            if softcap is not None and softcap > 0:
+                layer_spec.self_attention.attn_logit_softcapping = np.float32(softcap)
+
         self.set_decoder(spec.decoder, model.model)
         self.set_linear(spec.decoder.projection, model.lm_head)
         spec.decoder.embeddings.multiply_by_sqrt_depth = model.config.hidden_size**0.5
+        final_softcap = getattr(model.config, "final_logit_softcapping", None)
+        if final_softcap is not None and final_softcap > 0:
+            spec.decoder.final_logit_softcapping = np.float32(final_softcap)
         return spec
 
     def get_vocabulary(self, model, tokenizer):
@@ -2341,11 +2399,20 @@ class LlamaLoader(ModelLoader):
             model.config, 10_000
         )
 
+        # Llama 3 RoPE scaling needs the pre-extension context length, which
+        # Transformers keeps inside rope_scaling.
+        rope_scaling = getattr(model.config, "rope_scaling", None)
+        original_max_position_embeddings = 0
+        if rotary_scaling_type == attention_spec.RotaryScalingType.Llama3:
+            original_max_position_embeddings = rope_scaling[
+                "original_max_position_embeddings"
+            ]
+
         quantization_config = getattr(model.config, "quantization_config", None)
         if quantization_config:
             quant_type = None
             if quantization_config.quant_method == "awq":
-                quant_type = _SUPPORTED_QUANTIZATION.get(quantization_config.version)
+                quant_type = _get_awq_quantization_type(quantization_config)
             if quant_type is None:
                 raise NotImplementedError(
                     "Quantization type '%s' is not yet implemented. "
@@ -2374,6 +2441,7 @@ class LlamaLoader(ModelLoader):
             rotary_scaling_type=rotary_scaling_type,
             rotary_scaling_factor=rotary_scaling_factor,
             rotary_base=rope_theta,
+            original_max_position_embeddings=original_max_position_embeddings,
             num_heads_kv=num_heads_kv,
             quant_type=quant_type,
             quant_group_size=quant_group_size,
@@ -2384,7 +2452,6 @@ class LlamaLoader(ModelLoader):
         self.set_linear(spec.decoder.projection, model.lm_head)
 
         # set extra RoPE parameters for Llama-3.1
-        rope_scaling = getattr(model.config, "rope_scaling", None)
         if rotary_scaling_type == attention_spec.RotaryScalingType.Llama3:
             for layer in spec.decoder.layer:
                 layer.self_attention.rotary_low_freq_factor = rope_scaling[
@@ -2505,6 +2572,21 @@ class Gemma3Loader(ModelLoader):
         rope_local_base_freq = getattr(
             text_config, "rope_local_base_freq", 10_000
         )  # Local: 10k
+        rope_parameters = getattr(text_config, "rope_parameters", None) or {}
+        global_rope = rope_parameters.get("full_attention", {})
+        local_rope = rope_parameters.get("sliding_attention", {})
+        rope_theta = global_rope.get("rope_theta", rope_theta)
+        rope_local_base_freq = local_rope.get("rope_theta", rope_local_base_freq)
+        global_scaling = global_rope or getattr(text_config, "rope_scaling", None) or {}
+        global_rope_type = global_scaling.get(
+            "rope_type", global_scaling.get("type", "default")
+        )
+        if global_rope_type not in ("default", "linear"):
+            raise NotImplementedError(
+                "Unsupported Gemma 3 full-attention RoPE: %s" % global_rope_type
+            )
+        if local_rope.get("rope_type", "default") != "default":
+            raise NotImplementedError("Unsupported Gemma 3 sliding-attention RoPE")
 
         # Get sliding window configuration
         sliding_window = getattr(text_config, "sliding_window", 1024)
@@ -2526,7 +2608,7 @@ class Gemma3Loader(ModelLoader):
         quantization_config = getattr(text_config, "quantization_config", None)
         if quantization_config:
             if quantization_config.quant_method == "awq":
-                quant_type = _SUPPORTED_QUANTIZATION.get(quantization_config.version)
+                quant_type = _get_awq_quantization_type(quantization_config)
             if quant_type is None:
                 raise NotImplementedError(
                     "Quantization type '%s' is not yet implemented."
@@ -2556,7 +2638,6 @@ class Gemma3Loader(ModelLoader):
             rotary_base=rope_local_base_freq,  # Default to local base freq
             num_heads_kv=num_heads_kv,
             head_dim=head_dim,
-            sliding_window=sliding_window,  # Default to local sliding window
             pre_post_layer_norm=True,
             quant_type=quant_type,
             quant_group_size=quant_group_size,
@@ -2567,12 +2648,24 @@ class Gemma3Loader(ModelLoader):
         # Store layer_types for use in set_decoder
         self._layer_types = layer_types
 
+        # Queries are scaled by query_pre_attn_scalar, which differs from head_dim
+        # in Gemma 3 27B.
+        queries_scale = np.float32(text_config.query_pre_attn_scalar**-0.5)
+
         # Override per-layer settings for global vs local attention
         for i, layer_type in enumerate(layer_types):
             layer = spec.decoder.layer[i]
+            layer.self_attention.queries_scale = queries_scale
             if layer_type == "full_attention":
                 layer.self_attention.rotary_base = np.dtype("float32").type(rope_theta)
                 layer.self_attention.sliding_window = np.dtype("int32").type(0)
+                if global_rope_type == "linear":
+                    layer.self_attention.rotary_scaling_type = np.int8(
+                        attention_spec.RotaryScalingType.Linear
+                    )
+                    layer.self_attention.rotary_scaling_factor = np.float32(
+                        global_scaling["factor"]
+                    )
             elif layer_type == "sliding_attention":
                 layer.self_attention.rotary_base = np.dtype("float32").type(
                     rope_local_base_freq
@@ -2580,10 +2673,14 @@ class Gemma3Loader(ModelLoader):
                 layer.self_attention.sliding_window = np.dtype("int32").type(
                     sliding_window
                 )
+                layer.self_attention.absolute_window = sliding_window > 0
 
         text_model = getattr(model.model, "language_model", model.model)
         self.set_decoder(spec.decoder, text_model, quant_type)
         self.set_linear(spec.decoder.projection, model.lm_head)
+        final_softcap = getattr(text_config, "final_logit_softcapping", None)
+        if final_softcap is not None and final_softcap > 0:
+            spec.decoder.final_logit_softcapping = np.float32(final_softcap)
         return spec
 
     def get_vocabulary(self, model, tokenizer):
@@ -2707,6 +2804,8 @@ class Gemma4Loader(ModelLoader):
 
     def get_model_spec(self, model):
         text_config = getattr(model.config, "text_config", model.config)
+        # Transformers >= 5.15 raises on global reads of per-layer attributes.
+        text_config.allow_global_per_layer_attribute_access = True
         num_layers = text_config.num_hidden_layers
         num_heads = text_config.num_attention_heads
         num_heads_kv = getattr(text_config, "num_key_value_heads", num_heads)
@@ -2728,6 +2827,16 @@ class Gemma4Loader(ModelLoader):
 
         # num_global_key_value_heads overrides num_key_value_heads for full-attention layers
         num_global_kv_heads = getattr(text_config, "num_global_key_value_heads", None)
+        if hasattr(text_config, "per_layer_config") and "full_attention" in (
+            text_config.layer_types or []
+        ):  # Newer Transformers keep the global values only as per-layer overrides.
+            full = text_config.per_layer_config[
+                text_config.layer_types.index("full_attention")
+            ]
+            global_head_dim, num_global_kv_heads = (
+                full.head_dim,
+                full.num_key_value_heads,
+            )
 
         # attention_k_eq_v: full-attention layers reuse key projection as value projection
         attention_k_eq_v = getattr(text_config, "attention_k_eq_v", False)
@@ -2772,7 +2881,7 @@ class Gemma4Loader(ModelLoader):
         quantization_config = getattr(text_config, "quantization_config", None)
         if quantization_config:
             if quantization_config.quant_method == "awq":
-                quant_type = _SUPPORTED_QUANTIZATION.get(quantization_config.version)
+                quant_type = _get_awq_quantization_type(quantization_config)
             if quant_type is None:
                 raise NotImplementedError(
                     "Quantization type '%s' is not yet implemented."
@@ -2811,8 +2920,7 @@ class Gemma4Loader(ModelLoader):
             v_norm=True,
         )
 
-        # Set it to 0 so the decoder processes all tokens at once; per-layer sliding_window
-        # set below handles KV-cache trimming for sliding-attention layers.
+        # Process all tokens at once and apply the window per attention layer.
         spec.decoder.sliding_window = np.dtype("int32").type(0)
 
         self._layer_types = layer_types
@@ -2845,6 +2953,7 @@ class Gemma4Loader(ModelLoader):
                 layer.self_attention.sliding_window = np.dtype("int32").type(
                     sliding_window
                 )
+                layer.self_attention.absolute_window = sliding_window > 0
 
         text_config = getattr(model.config, "text_config", model.config)
         final_softcap = getattr(text_config, "final_logit_softcapping", None)
@@ -3026,7 +3135,7 @@ class MistralLoader(ModelLoader):
         quantization_config = getattr(model.config, "quantization_config", None)
         if quantization_config:
             if quantization_config.quant_method == "awq":
-                quant_type = _SUPPORTED_QUANTIZATION.get(quantization_config.version)
+                quant_type = _get_awq_quantization_type(quantization_config)
             if quant_type is None:
                 raise NotImplementedError(
                     "Quantization type '%s' is not yet implemented. "
@@ -3162,7 +3271,7 @@ class Qwen2Loader(ModelLoader):
         if quantization_config:
             quant_type = None
             if quantization_config.quant_method == "awq":
-                quant_type = _SUPPORTED_QUANTIZATION.get(quantization_config.version)
+                quant_type = _get_awq_quantization_type(quantization_config)
             if quant_type is None:
                 raise NotImplementedError(
                     "Quantization type '%s' is not yet implemented. "
@@ -3305,7 +3414,7 @@ class Qwen3Loader(ModelLoader):
         if quantization_config:
             quant_type = None
             if quantization_config.quant_method == "awq":
-                quant_type = _SUPPORTED_QUANTIZATION.get(quantization_config.version)
+                quant_type = _get_awq_quantization_type(quantization_config)
             if quant_type is None:
                 raise NotImplementedError(
                     "Quantization type '%s' is not yet implemented. "
@@ -3427,6 +3536,150 @@ class Qwen3Loader(ModelLoader):
             )
 
             delattr(layer, "self_attn")
+            delattr(layer, "mlp")
+            gc.collect()
+
+
+@register_loader("Qwen3_5TextConfig")
+@register_loader("Qwen3_5Config")
+class Qwen3_5Loader(Qwen3Loader):
+    """Qwen3.5/3.8 dense text model: gated DeltaNet and gated full-attention layers."""
+
+    @property
+    def architecture_name(self):
+        return "Qwen3_5ForCausalLM"
+
+    def get_model_class(self, config, default_class):
+        if config.__class__.__name__ == "Qwen3_5Config":
+            default_class = transformers.Qwen3_5ForConditionalGeneration
+
+        # Preserve the checkpoint's FP32 DeltaNet weights during BF16/FP16 loading.
+        class Qwen3_5Model(default_class):
+            _keep_in_fp32_modules_strict = {"linear_attn.norm", "linear_attn.A_log"}
+
+        return Qwen3_5Model
+
+    def get_model_spec(self, model):
+        config = getattr(model.config, "text_config", model.config)
+        if getattr(model.config, "quantization_config", None):
+            raise NotImplementedError(
+                "Pre-quantized Qwen3.5 checkpoints are not supported"
+            )
+        if config.attention_bias:
+            raise NotImplementedError(
+                "Qwen3.5/3.8 checkpoints with attention_bias=True are not supported"
+            )
+        if config.num_key_value_heads >= config.num_attention_heads:
+            raise NotImplementedError(
+                "Qwen3.5/3.8 gated attention requires grouped-query attention"
+            )
+
+        rope = config.rope_parameters
+        if rope.get("rope_type", "default") != "default":
+            raise NotImplementedError("Qwen3.5 RoPE type '%s'" % rope["rope_type"])
+        head_dim = config.head_dim
+        spec = transformer_spec.TransformerDecoderModelSpec.from_config(
+            config.num_hidden_layers,
+            config.num_attention_heads,
+            activation=common_spec.Activation.SWISH,
+            pre_norm=True,
+            ffn_glu=True,
+            rms_norm=True,
+            rotary_dim=int(head_dim * rope.get("partial_rotary_factor", 1.0)),
+            rotary_interleave=False,
+            rotary_base=rope["rope_theta"],
+            num_heads_kv=config.num_key_value_heads,
+            head_dim=head_dim,
+            qk_norm=True,
+        )
+        self.set_decoder(
+            spec.decoder, getattr(model.model, "language_model", model.model), config
+        )
+        self.set_linear(spec.decoder.projection, model.lm_head)
+        return spec
+
+    def get_vocabulary(self, model, tokenizer):
+        tokens = ModelLoader.get_vocabulary(self, model, tokenizer)
+        config = getattr(model.config, "text_config", model.config)
+        tokens.extend(
+            "<extra_id_%d>" % i for i in range(config.vocab_size - len(tokens))
+        )
+        return tokens
+
+    def set_config(self, config, model, tokenizer):
+        config.bos_token = tokenizer.bos_token or tokenizer.pad_token
+        config.eos_token = tokenizer.eos_token
+        config.unk_token = tokenizer.unk_token or ""
+        config.layer_norm_epsilon = getattr(
+            model.config, "text_config", model.config
+        ).rms_norm_eps
+
+    def set_layer_norm(self, spec, layer_norm):
+        # Apply the +1 in FP32 inside the RMSNorm kernel.
+        spec.gamma = layer_norm.weight
+        spec.layer_norm_use_residual = True
+
+    def set_decoder(self, spec, module, config):
+        spec.scale_embeddings = False
+        self.set_embeddings(spec.embeddings, module.embed_tokens)
+        self.set_layer_norm(spec.layer_norm, module.norm)
+
+        for layer_spec, layer, kind in zip(
+            spec.layer, module.layers, config.layer_types
+        ):
+            self.set_layer_norm(
+                layer_spec.ffn.layer_norm, layer.post_attention_layernorm
+            )
+            self.set_linear(layer_spec.ffn.linear_0, layer.mlp.gate_proj)
+            self.set_linear(layer_spec.ffn.linear_0_noact, layer.mlp.up_proj)
+            self.set_linear(layer_spec.ffn.linear_1, layer.mlp.down_proj)
+
+            if kind == "linear_attention":
+                module_ = layer.linear_attn
+                delattr(layer_spec, "self_attention")
+                attn = attention_spec.GatedDeltaNetAttentionSpec(
+                    config.linear_num_key_heads,
+                    config.linear_num_value_heads,
+                    config.linear_key_head_dim,
+                    config.linear_value_head_dim,
+                )
+                layer_spec.linear_attention = attn
+                self.set_layer_norm(attn.layer_norm, layer.input_layernorm)
+                attn.in_proj.weight = torch.cat(
+                    [
+                        module_.in_proj_qkv.weight,
+                        module_.in_proj_z.weight,
+                        module_.in_proj_b.weight,
+                        module_.in_proj_a.weight,
+                    ]
+                )
+                attn.conv_kernel = module_.conv1d.weight.squeeze(1)
+                attn.a_log = module_.A_log.float()
+                attn.dt_bias = module_.dt_bias.float()
+                attn.norm.gamma = module_.norm.weight
+                self.set_linear(attn.out_proj, module_.out_proj)
+                delattr(layer, "linear_attn")
+            elif kind == "full_attention":
+                module_ = layer.self_attn
+                attn = layer_spec.self_attention
+                self.set_layer_norm(attn.layer_norm, layer.input_layernorm)
+                self.set_layer_norm(attn.q_norm, module_.q_norm)
+                self.set_layer_norm(attn.k_norm, module_.k_norm)
+                # q_proj rows are [heads, (query | gate), head_dim].
+                q_proj = module_.q_proj.weight
+                query, gate = (
+                    q_proj.reshape(config.num_attention_heads, 2, config.head_dim, -1)
+                    .transpose(0, 1)
+                    .reshape(2, -1, q_proj.shape[-1])
+                )
+                attn.linear[0].weight = torch.cat(
+                    [query, module_.k_proj.weight, module_.v_proj.weight, gate]
+                )
+                attn.output_gate = True
+                self.set_linear(attn.linear[1], module_.o_proj)
+                delattr(layer, "self_attn")
+            else:
+                raise NotImplementedError("Qwen3.5 layer type '%s'" % kind)
             delattr(layer, "mlp")
             gc.collect()
 
@@ -3553,16 +3806,18 @@ class Phi3Loader(ModelLoader):
             model.config, "original_max_position_embeddings", 0
         )
         max_position_embeddings = getattr(model.config, "max_position_embeddings", 0)
-        rope_scaling = getattr(model.config, "rope_scaling", None)
-        if rope_scaling:
-            rotary_scaling_type = _SUPPORTED_ROPE_SCALING.get(rope_scaling["type"])
+        # transformers 4.x: rope_scaling["type"]; 5.x: rope_parameters["rope_type"].
+        rope_scaling = getattr(model.config, "rope_scaling", None) or {}
+        rope_type = rope_scaling.get("type") or rope_scaling.get("rope_type")
+        if rope_type not in (None, "default"):
+            rotary_scaling_type = _SUPPORTED_ROPE_SCALING.get(rope_type)
             rotary_scaling_factor = rope_scaling.get("factor", 1)
 
             if rotary_scaling_type is None:
                 raise NotImplementedError(
                     "RoPE scaling type '%s' is not yet implemented. "
                     "The following RoPE scaling types are currently supported: %s"
-                    % (rope_scaling["type"], ", ".join(_SUPPORTED_ROPE_SCALING.keys()))
+                    % (rope_type, ", ".join(_SUPPORTED_ROPE_SCALING.keys()))
                 )
         else:
             rotary_scaling_type = None
@@ -3573,7 +3828,7 @@ class Phi3Loader(ModelLoader):
         if quantization_config:
             quant_type = None
             if quantization_config.quant_method == "awq":
-                quant_type = _SUPPORTED_QUANTIZATION.get(quantization_config.version)
+                quant_type = _get_awq_quantization_type(quantization_config)
             if quant_type is None:
                 raise NotImplementedError(
                     "Quantization type '%s' is not yet implemented. "
@@ -3590,6 +3845,15 @@ class Phi3Loader(ModelLoader):
             quant_group_size = None
             quant_bits = None
 
+        # Phi-4-mini rotates only part of each head (5.x keeps the factor in rope_scaling).
+        partial_rotary_factor = getattr(
+            model.config, "partial_rotary_factor", None
+        ) or rope_scaling.get("partial_rotary_factor", 1.0)
+        head_dim = model.config.hidden_size // num_heads
+        rotary_dim = (
+            int(head_dim * partial_rotary_factor) if partial_rotary_factor < 1 else 0
+        )
+
         spec = transformer_spec.TransformerDecoderModelSpec.from_config(
             num_layers,
             num_heads,
@@ -3597,11 +3861,12 @@ class Phi3Loader(ModelLoader):
             pre_norm=True,
             ffn_glu=True,
             rms_norm=True,
-            rotary_dim=0,
+            rotary_dim=rotary_dim,
             rotary_interleave=False,
             rotary_scaling_type=rotary_scaling_type,
             rotary_scaling_factor=rotary_scaling_factor,
-            rotary_base=getattr(model.config, "rope_theta", 10000),
+            rotary_base=getattr(model.config, "rope_theta", None)
+            or rope_scaling.get("rope_theta", 10000),
             original_max_position_embeddings=original_max_position_embeddings,
             max_position_embeddings=max_position_embeddings,
             num_heads_kv=num_heads_kv,
@@ -3630,6 +3895,7 @@ class Phi3Loader(ModelLoader):
         config.bos_token = tokenizer.bos_token
         config.eos_token = tokenizer.eos_token
         config.unk_token = tokenizer.unk_token
+        config.layer_norm_epsilon = model.config.rms_norm_eps
 
     def set_layer_norm(self, spec, layer_norm):
         spec.gamma = layer_norm.weight
@@ -3646,6 +3912,7 @@ class Phi3Loader(ModelLoader):
 
     def set_decoder(self, spec, module, quant_type=common_spec.Quantization.CT2):
         spec.scale_embeddings = False
+        rope_scaling = getattr(module.config, "rope_scaling", None) or {}
         self.set_embeddings(spec.embeddings, module.embed_tokens)
         self.set_layer_norm(spec.layer_norm, module.norm)
 
@@ -3667,15 +3934,14 @@ class Phi3Loader(ModelLoader):
                 layer.self_attn.o_proj,
                 quant_type=quant_type,
             )
-            if (
-                layer.self_attn.rotary_emb.long_factor is not None
-                and layer.self_attn.rotary_emb.short_factor is not None
-            ):
-                self.set_rotary_embeddings(
-                    layer_spec.self_attention,
-                    layer.self_attn.rotary_emb.long_factor,
-                    layer.self_attn.rotary_emb.short_factor,
-                )
+            # The factors are on rotary_emb in older transformers, only in the config in newer ones.
+            rotary_emb = getattr(layer.self_attn, "rotary_emb", None)
+            factors = [
+                getattr(rotary_emb, name, rope_scaling.get(name))
+                for name in ("long_factor", "short_factor")
+            ]
+            if None not in factors:
+                self.set_rotary_embeddings(layer_spec.self_attention, *factors)
 
             # Handle gate_up_proj differently for AWQ vs regular models
             if quant_type == common_spec.Quantization.CT2:
@@ -3683,12 +3949,18 @@ class Phi3Loader(ModelLoader):
                 layer_spec.ffn.linear_0.weight = gate_proj
                 layer_spec.ffn.linear_0_noact.weight = up_proj
             else:
-                # AWQ: chunk qweight, scales, and qzeros
+                # AWQ: chunk qweight, scales, and qzeros. GEMM stores the output
+                # features on axis 1; GEMV stores them on axis 0.
+                chunk_dim = 1 if quant_type == common_spec.Quantization.AWQ_GEMM else 0
                 gate_qweight, up_qweight = layer.mlp.gate_up_proj.qweight.chunk(
-                    2, dim=1
+                    2, dim=chunk_dim
                 )
-                gate_scales, up_scales = layer.mlp.gate_up_proj.scales.chunk(2, dim=1)
-                gate_qzeros, up_qzeros = layer.mlp.gate_up_proj.qzeros.chunk(2, dim=1)
+                gate_scales, up_scales = layer.mlp.gate_up_proj.scales.chunk(
+                    2, dim=chunk_dim
+                )
+                gate_qzeros, up_qzeros = layer.mlp.gate_up_proj.qzeros.chunk(
+                    2, dim=chunk_dim
+                )
 
                 layer_spec.ffn.linear_0.weight = gate_qweight
                 layer_spec.ffn.linear_0.weight_scale = gate_scales
@@ -3921,7 +4193,9 @@ class BertLoader(ModelLoader):
         return "BertModel"
 
     def get_model_spec(self, model):
-        assert model.config.position_embedding_type == "absolute"
+        assert (
+            getattr(model.config, "position_embedding_type", "absolute") == "absolute"
+        )
 
         encoder_spec = transformer_spec.TransformerEncoderSpec(
             model.config.num_hidden_layers,
@@ -4000,7 +4274,9 @@ class XLMRobertaLoader(ModelLoader):
         return "XLMRobertaForSequenceClassification"
 
     def get_model_spec(self, model):
-        assert model.config.position_embedding_type == "absolute"
+        assert (
+            getattr(model.config, "position_embedding_type", "absolute") == "absolute"
+        )
 
         encoder_spec = transformer_spec.TransformerEncoderSpec(
             model.config.num_hidden_layers,
@@ -4082,7 +4358,9 @@ class RobertaLoader(ModelLoader):
         return "RobertaModel"
 
     def get_model_spec(self, model):
-        assert model.config.position_embedding_type == "absolute"
+        assert (
+            getattr(model.config, "position_embedding_type", "absolute") == "absolute"
+        )
 
         encoder_spec = transformer_spec.TransformerEncoderSpec(
             model.config.num_hidden_layers,
@@ -4164,7 +4442,9 @@ class CamembertLoader(ModelLoader):
         return "CamembertModel"
 
     def get_model_spec(self, model):
-        assert model.config.position_embedding_type == "absolute"
+        assert (
+            getattr(model.config, "position_embedding_type", "absolute") == "absolute"
+        )
 
         encoder_spec = transformer_spec.TransformerEncoderSpec(
             model.config.num_hidden_layers,
@@ -4464,7 +4744,7 @@ class T5GemmaLoader(ModelLoader):
         return "T5GemmaForConditionalGeneration"
 
     def set_layer_norm(self, spec, layer_norm):
-        spec.gamma = (layer_norm.weight.data + 1.0).float()
+        spec.gamma = layer_norm.weight.data.float() + 1.0
 
     def get_model_spec(self, model):
         encoder_config = model.config.encoder
@@ -4532,6 +4812,9 @@ class T5GemmaLoader(ModelLoader):
 
         # Tie_word_embeddings
         self.set_linear(spec.decoder.projection, model.model.decoder.embed_tokens)
+        final_softcap = getattr(decoder_config, "final_logit_softcapping", None)
+        if final_softcap is not None and final_softcap > 0:
+            spec.decoder.final_logit_softcapping = np.float32(final_softcap)
         return spec
 
     def set_vocabulary(self, spec, tokens):
@@ -4586,6 +4869,9 @@ class T5GemmaLoader(ModelLoader):
                 qkv_split_layers[2], layer.self_attn.v_proj, quant_type=quant_type
             )
             utils.fuse_linear(layer_spec.self_attention.linear[0], qkv_split_layers)
+            softcap = getattr(encoder_config, "attn_logit_softcapping", None)
+            if softcap:
+                layer_spec.self_attention.attn_logit_softcapping = np.float32(softcap)
             self.set_linear(
                 layer_spec.self_attention.linear[1],
                 layer.self_attn.o_proj,
@@ -4648,6 +4934,9 @@ class T5GemmaLoader(ModelLoader):
                 qkv_split_layers[2], layer.self_attn.v_proj, quant_type=quant_type
             )
             utils.fuse_linear(layer_spec.self_attention.linear[0], qkv_split_layers)
+            softcap = getattr(decoder_config, "attn_logit_softcapping", None)
+            if softcap:
+                layer_spec.self_attention.attn_logit_softcapping = np.float32(softcap)
             self.set_linear(
                 layer_spec.self_attention.linear[1],
                 layer.self_attn.o_proj,
@@ -4664,6 +4953,10 @@ class T5GemmaLoader(ModelLoader):
                 layer_spec.external_post_encoder_attention_layer_norm,
                 layer.post_cross_attn_layernorm,
             )
+
+            softcap = getattr(decoder_config, "attn_logit_softcapping", None)
+            if softcap:
+                layer_spec.attention.attn_logit_softcapping = np.float32(softcap)
 
             # Cross-attention Q projection
             self.set_linear(
@@ -4800,8 +5093,9 @@ class T5Gemma2Loader(ModelLoader):
         self.set_decoder(spec.decoder, model.model.decoder)
         self._apply_layer_types(decoder_config, spec.decoder.layer)
 
-        if hasattr(model.lm_head, "weight"):
-            self.set_linear(spec.decoder.projection, model.lm_head)
+        lm_head = getattr(model.lm_head, "out_proj", model.lm_head)
+        if hasattr(lm_head, "weight"):
+            self.set_linear(spec.decoder.projection, lm_head)
         else:
             self.set_linear(spec.decoder.projection, model.model.decoder.embed_tokens)
         return spec
@@ -4855,7 +5149,13 @@ class T5Gemma2Loader(ModelLoader):
             gc.collect()
 
     def set_decoder(self, spec, module, quant_type=common_spec.Quantization.CT2):
-        embed_scale = getattr(module.embed_tokens, "embed_scale", None)
+        # The decoder's canonical FP32 initialization uses this original scalar.
+        # Loading weights in BF16 otherwise rounds its nonpersistent buffer.
+        embed_scale = getattr(
+            module.embed_tokens,
+            "scalar_embed_scale",
+            getattr(module.embed_tokens, "embed_scale", None),
+        )
         spec.scale_embeddings = float(embed_scale) if embed_scale is not None else False
         spec.start_from_zero_embedding = False
         self.set_embeddings(spec.embeddings, module.embed_tokens)
@@ -4915,4 +5215,6 @@ class T5Gemma2Loader(ModelLoader):
         self.set_layer_norm(attn_spec.k_norm, layer.self_attn.k_norm)
 
     def set_layer_norm(self, spec, layer_norm):
-        spec.gamma = (layer_norm.weight.data + 1.0).float()
+        # T5Gemma2 applies the offset in FP32, even with BF16 source weights.
+        # Adding in BF16 first can lose the unit offset for large trained norms.
+        spec.gamma = layer_norm.weight.data.float() + 1.0

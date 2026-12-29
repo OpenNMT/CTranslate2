@@ -399,6 +399,8 @@ class TransformerDecoderLayerSpec(model_spec.LayerSpec):
                 has_norm=external_pre_post_encoder_layers is False,
             )
 
+        # Hybrid models replace self_attention by a gated DeltaNet token mixer.
+        self.linear_attention = model_spec.OPTIONAL
         self.ffn = FeedForwardSpec(glu=ffn_glu, rms_norm=rms_norm)
 
         if parallel_residual:
@@ -624,6 +626,15 @@ class TransformerDecoderModelSpec(model_spec.LanguageModelSpec):
         self.decoder = decoder
         for key, value in self.decoder.config.items():
             self._config.add_attribute(key, value)
+
+    def validate(self) -> None:
+        # The loader needs the projection layout before it reads any weights.
+        for layer in self.decoder.layer:
+            attention = getattr(layer, "self_attention", None)
+            if getattr(attention, "output_gate", None) is True:
+                self._config.add_attribute("output_gate", True)
+                break
+        super().validate()
 
     @classmethod
     def from_config(

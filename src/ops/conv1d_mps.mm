@@ -66,6 +66,22 @@ void Conv1D::compute(const StorageView& input,
   const dim_t out_channels_per_group = out_channels / _groups;
   const dim_t k = in_channels_per_group * kernel_size;
 
+  if (!qscale && kernel_size == 1 && _stride == 1 && _padding == 0) {
+    // NCT already is the matrix needed by a pointwise convolution. Expanding
+    // it to [N,T,C] would add a full activation copy and another allocation.
+    for (dim_t g = 0; g < _groups; ++g)
+      primitives<Device::MPS>::gemm_batch_strided(
+        false, false, out_channels_per_group, input_length, in_channels_per_group,
+        1.f, weight.data<T>() + g * out_channels_per_group * in_channels_per_group,
+        in_channels_per_group, 0,
+        input.data<T>() + g * in_channels_per_group * input_length,
+        input_length, in_channels * input_length,
+        0.f, output.data<T>() + g * out_channels_per_group * input_length,
+        input_length, out_channels * input_length, batch_size);
+    apply_bias_and_activation(output, bias, _activation_type, nullptr, -2);
+    return;
+  }
+
   StorageView col_buffer(
       {batch_size, _groups, output_length, k},
       input.dtype(),

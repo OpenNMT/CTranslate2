@@ -107,6 +107,10 @@ namespace ctranslate2 {
         return log_ps(a);
       }
 
+      static inline value_type sqr(value_type a) {
+        return vmulq_f32(a, a);
+      }
+
       static inline value_type sin(value_type a) {
         return sin_ps(a);
       }
@@ -160,7 +164,7 @@ namespace ctranslate2 {
       }
 
       static inline value_type round(value_type v) {
-#ifdef __aarch64__
+#if defined(__aarch64__) || defined(_M_ARM64)
         return vrndiq_f32(v);
 #else
         float temp[4] = {std::nearbyintf(v[0]), std::nearbyintf(v[1]), std::nearbyintf(v[2]), std::nearbyintf(v[3])};

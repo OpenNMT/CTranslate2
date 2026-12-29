@@ -11,11 +11,9 @@ namespace ctranslate2 {
                                      const StorageView& weight_b, StorageView& a, StorageView& b);
     void drama_conv_gpu(const StorageView&, const StorageView&, const StorageView*, StorageView&,
                         StorageView&);
+    // Normalizes q/k in place; a and b are gates prepared by GatedDeltaGates.
     void drama_delta_gpu(StorageView& mixed, const StorageView& a, const StorageView& b,
-                         const StorageView& a_log, const StorageView& dt_bias, StorageView& state,
-                         dim_t key_heads, dim_t heads, dim_t key_dim, dim_t value_dim,
-                         StorageView& core);
-    void drama_swigate_gpu(StorageView&, const StorageView&);
+                         StorageView& state, dim_t key_heads, StorageView& core);
     void drama_extract_queries_gpu(const StorageView&, dim_t heads, dim_t depth, StorageView&);
     void drama_pack_attention_gpu(const StorageView& query, const StorageView& keys,
                                   const StorageView& values, StorageView& cache_keys,

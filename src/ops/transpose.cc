@@ -24,7 +24,9 @@ namespace ctranslate2 {
           perm[i] = x.rank() - i - 1;
         identity = false;
       } else {
-        assert(_perm.size() == x.rank());
+        if (dim_t(_perm.size()) != x.rank())
+          throw std::invalid_argument("Transpose: the permutation should have "
+                                      + std::to_string(x.rank()) + " dimensions");
         perm = _perm;
         for (dim_t i = 0; i < x.rank(); ++i) {
           if (perm[i] != i) {

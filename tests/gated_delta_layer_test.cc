@@ -52,8 +52,7 @@ namespace {
 
 #ifdef CT2_WITH_CUDA
 TEST(GatedDeltaLayerTest, PairedGpuProjectionsMatchSeparateProjections) {
-  if (!get_device_count(Device::CUDA))
-    GTEST_SKIP() << "No CUDA/HIP device";
+  SKIP_IF_NO_DEVICE(Device::CUDA);
   GatedDeltaModel model(257, 1, 5, 2, 2);
   StorageView wa({5, 257}), wb(wa.shape()), host({1, 257});
   for (dim_t i = 0; i < wa.size(); ++i) {

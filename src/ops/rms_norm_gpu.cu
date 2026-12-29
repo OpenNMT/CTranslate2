@@ -16,13 +16,53 @@ namespace ctranslate2 {
 
     constexpr dim_t num_threads = 512;
 
+    // Give each row a warp and process four rows per block. Small rows do not
+    // need the shared memory and block-wide synchronization of BlockReduce.
+    template <typename T>
+    __global__ void rms_norm_warp_kernel(const T* input,
+                                         const T* gamma,
+                                         T* output,
+                                         dim_t rows,
+                                         cuda::index_t depth,
+                                         float epsilon,
+                                         bool use_residual) {
+      const dim_t row = dim_t(blockIdx.x) * 4 + threadIdx.x / 32;
+      if (row >= rows)
+        return;
+      const cuda::index_t lane = threadIdx.x % 32;
+      input += row * depth;
+      output += row * depth;
+
+      float sum_squares = 0;
+      for (cuda::index_t i = lane; i < depth; i += 32)
+        sum_squares += float(input[i]) * float(input[i]);
+#ifdef CT2_USE_HIP
+      // width = 32 keeps each row in its own 32-lane group on 64-wide wavefronts.
+      for (int offset = 16; offset > 0; offset /= 2)
+        sum_squares += __shfl_down(sum_squares, offset, 32);
+      const float inverse_rms = rsqrtf(__shfl(sum_squares, 0, 32) / depth + epsilon);
+#else
+      for (int offset = 16; offset > 0; offset /= 2)
+        sum_squares += __shfl_down_sync(0xffffffffu, sum_squares, offset);
+      const float inverse_rms = rsqrtf(__shfl_sync(0xffffffffu, sum_squares, 0) / depth + epsilon);
+#endif
+
+      for (cuda::index_t i = lane; i < depth; i += 32) {
+        if (use_residual)
+          output[i] = float(input[i]) * inverse_rms * (1 + float(gamma[i]));
+        else
+          output[i] = float(input[i]) * inverse_rms * float(gamma[i]);
+      }
+    }
+
     template <typename T>
     __global__ void rms_norm_kernel(const T* input,
                                     const T* gamma,
                                     T* output,
                                     cuda::index_t depth,
                                     float epsilon,
-                                    bool use_residual) {
+                                    bool use_residual,
+                                    bool round_before_scale) {
       typedef cub::BlockReduce<float, num_threads> BlockReduce;
       __shared__ typename BlockReduce::TempStorage temp_storage;
       __shared__ float s_inv_rms;
@@ -40,11 +80,12 @@ namespace ctranslate2 {
 
       __syncthreads();
 
-      for (cuda::index_t i = threadIdx.x; i < depth; i += blockDim.x)
-        if (use_residual)
-          output[i] = float(input[i]) * s_inv_rms * (1 + float(gamma[i]));
-        else
-          output[i] = float(input[i]) * s_inv_rms * float(gamma[i]);
+      for (cuda::index_t i = threadIdx.x; i < depth; i += blockDim.x) {
+        float value = float(input[i]) * s_inv_rms;
+        if (round_before_scale)
+          value = float(T(value));
+        output[i] = value * (use_residual ? 1 + float(gamma[i]) : float(gamma[i]));
+      }
     }
 
     template <Device D, typename T>
@@ -53,13 +94,23 @@ namespace ctranslate2 {
                           StorageView& output) const {
       const dim_t depth = input.dim(-1);
       const dim_t batch_size = input.size() / depth;
+      // Fewer rows cannot amortize the extra per-warp work at larger depths.
+      if (!_round_before_scale && depth <= 256 && batch_size >= 512) {
+        rms_norm_warp_kernel<<<(batch_size + 3) / 4, 128, 0, cuda::get_cuda_stream()>>>(
+          cuda::device_cast(input.data<T>()),
+          cuda::device_cast(gamma.data<T>()),
+          cuda::device_cast(output.data<T>()),
+          batch_size, depth, _epsilon, _use_residual);
+        return;
+      }
       rms_norm_kernel<<<batch_size, num_threads, 0, cuda::get_cuda_stream()>>>(
         cuda::device_cast(input.data<T>()),
         cuda::device_cast(gamma.data<T>()),
         cuda::device_cast(output.data<T>()),
         depth,
         _epsilon,
-        _use_residual);
+        _use_residual,
+        _round_before_scale);
     }
 
 #define DECLARE_IMPL(T)                                                 \

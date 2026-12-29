@@ -3,6 +3,7 @@ import inspect
 import io
 import logging
 import os
+import platform
 import shutil
 import subprocess
 import sys
@@ -39,6 +40,17 @@ def _get_model_path_with_vmap(tmp_dir, tokens):
 
 def _get_transliterator():
     return ctranslate2.Translator(_get_model_path())
+
+
+def _skip_if_no_cpu_int8():
+    # Windows ARM64 wheels are built with OpenBLAS only, which has no INT8 GEMM.
+    # Only skip there so that INT8 support is still asserted on the other wheels.
+    if (
+        sys.platform == "win32"
+        and platform.machine() == "ARM64"
+        and "int8" not in ctranslate2.get_supported_compute_types("cpu")
+    ):
+        pytest.skip("int8 compute type is not supported on Windows ARM64")
 
 
 def test_invalid_model_path():
@@ -79,6 +91,7 @@ def test_contains_model(tmp_dir):
 def test_get_supported_compute_types():
     compute_types = ctranslate2.get_supported_compute_types("cpu")
     assert "float32" in compute_types
+    _skip_if_no_cpu_int8()
     assert "int8" in compute_types
     assert "int8_float32" in compute_types
 
@@ -91,6 +104,11 @@ def test_translator_properties():
     assert translator.num_translators == 2
     assert translator.num_queued_batches == 0
 
+    with pytest.raises(ValueError, match="inter_threads"):
+        ctranslate2.Translator(_get_model_path(), inter_threads=0)
+    with pytest.raises(ValueError, match="inter_threads"):
+        ctranslate2.Generator(_get_model_path(), inter_threads=0)
+
 
 def test_compute_type():
     model_path = _get_model_path()
@@ -99,6 +117,8 @@ def test_compute_type():
     with pytest.raises(TypeError, match="incompatible constructor arguments"):
         ctranslate2.Translator(model_path, compute_type=["int8", "int16"])
 
+    _skip_if_no_cpu_int8()
+
     translator = ctranslate2.Translator(model_path, compute_type="int8")
     assert translator.compute_type == "int8_float32"
 
@@ -106,6 +126,32 @@ def test_compute_type():
         model_path, compute_type={"cuda": "float16", "cpu": "int8"}
     )
     assert translator.compute_type == "int8_float32"
+
+
+@pytest.mark.parametrize(
+    "device",
+    ["cpu"]
+    + (["cuda"] if ctranslate2.get_cuda_device_count() else [])
+    + (["mps"] if test_utils.has_mps() else []),
+)
+def test_unsupported_compute_types_fail_cleanly(device):
+    # Types this machine cannot run must raise, never crash or silently change.
+    supported = ctranslate2.get_supported_compute_types(device)
+    compute_types = {
+        "float32",
+        "float16",
+        "bfloat16",
+        "int8",
+        "int8_float32",
+        "int8_float16",
+        "int8_bfloat16",
+        "int16",
+    }
+    for compute_type in compute_types - supported:
+        with pytest.raises(ValueError, match="compute type"):
+            ctranslate2.Translator(
+                _get_model_path(), device=device, compute_type=compute_type
+            )
 
 
 @pytest.mark.parametrize("max_batch_size", [0, 1])
@@ -183,6 +229,33 @@ def test_mps_stored_int8_model_is_converted_once():
         max_decoding_length=12,
     )[0]
     assert result.hypotheses[0] == ["a", "t", "z", "m", "o", "n"]
+
+
+@test_utils.require_mps
+def test_mps_return_logits_vocab_matches_cpu():
+    # Returned logits must be complete when they reach the caller (#2190).
+    # The unsynchronized copy is a race, so repeat the request.
+    source = [["آ", "ت", "ز", "م", "و", "ن"]]
+    options = dict(
+        beam_size=1,
+        max_decoding_length=2,
+        min_decoding_length=2,
+        return_logits_vocab=True,
+    )
+    cpu = ctranslate2.Translator(_get_model_path(), device="cpu")
+    mps = ctranslate2.Translator(
+        _get_model_path(), device="mps", compute_type="float32"
+    )
+    expected = [
+        np.array(step) for step in cpu.translate_batch(source, **options)[0].logits[0]
+    ]
+
+    for _ in range(50):
+        steps = mps.translate_batch(source, **options)[0].logits[0]
+        assert len(steps) == len(expected)
+        for step, reference in zip(steps, expected):
+            output = np.array(step.to_device(ctranslate2.Device.cpu))
+            np.testing.assert_allclose(output, reference, rtol=1e-4, atol=1e-4)
 
 
 def test_batch_translation_async():
@@ -285,6 +358,22 @@ def test_callback_hypothesis_id():
     )
 
     assert len(hypotheses) == 3
+
+
+@pytest.mark.parametrize("return_alternatives", [False, True])
+def test_sampling_topk_smaller_than_beam_candidates(return_alternatives):
+    source = ["آ", "ت", "ز", "م", "و", "ن"]
+    translator = _get_transliterator()
+    options = dict(beam_size=5, return_alternatives=return_alternatives)
+
+    for sampling_topk in (2, 9):
+        with pytest.raises(ValueError, match="at least 10"):
+            translator.translate_batch([source], sampling_topk=sampling_topk, **options)
+
+    for sampling_topk in (0, 1, 10):
+        assert translator.translate_batch(
+            [source], sampling_topk=sampling_topk, **options
+        )
 
 
 def test_callback_batch_id():
@@ -924,6 +1013,7 @@ def test_shutdown_does_not_deadlock():
     # Run the whole lifecycle in a subprocess so a hang fails via `timeout` instead
     # of blocking the test runner. int8 selects the Ruy backend; the large batch (in
     # the child) ensures Ruy spawns the thread pool whose join deadlocks when unpatched.
+    _skip_if_no_cpu_int8()
     model_path = _get_model_path()
     try:
         subprocess.run(
@@ -1006,6 +1096,7 @@ def test_model_load_does_not_leak_threads():
     # the calling thread, which never reaches ReplicaWorker::finalize(). Loading on
     # short-lived threads should not leave threads behind. MKL is pinned to one
     # thread so that only threads owned by CTranslate2 are counted.
+    _skip_if_no_cpu_int8()
     model_path = _get_model_path()
     env = dict(os.environ, MKL_NUM_THREADS="1")
     try:

@@ -1,5 +1,7 @@
 #include "ctranslate2/thread_pool.h"
 
+#include <stdexcept>
+
 #include "ctranslate2/utils.h"
 
 namespace ctranslate2 {
@@ -128,6 +130,9 @@ namespace ctranslate2 {
     : _queue(maximum_queue_size)
     , _num_active_jobs(0)
   {
+    if (num_threads == 0)
+      throw std::invalid_argument("ThreadPool requires at least one worker");
+
     _workers.reserve(num_threads);
     for (size_t i = 0; i < num_threads; ++i)
       _workers.emplace_back(std::make_unique<Worker>());
@@ -142,6 +147,9 @@ namespace ctranslate2 {
     , _workers(std::move(workers))
     , _num_active_jobs(0)
   {
+    if (_workers.empty())
+      throw std::invalid_argument("ThreadPool requires at least one worker");
+
     start_workers(core_offset);
   }
 

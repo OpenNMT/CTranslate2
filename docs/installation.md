@@ -17,7 +17,7 @@ The Python wheels have the following requirements:
 ```{admonition} GPU support
 The Linux and Windows Python wheels support GPU execution. Install [CUDA](https://developer.nvidia.com/cuda-toolkit) 12.x to use the GPU.
 
-If you plan to run models with convolutional layers (e.g. for speech recognition), you should also install [cuDNN 8](https://developer.nvidia.com/cudnn) for CUDA 12.x.
+cuDNN is not required: since version 4.6.3, the wheels run convolutional layers (e.g. for speech recognition) with a native CUDA implementation.
 
 If you have an AMD ROCm GPU, prebuilt Python wheels are available on the [releases page](https://github.com/OpenNMT/CTranslate2/releases/). To build from source on Windows with ROCm, see the {doc}`building_rocm_windows` guide.
 ```
@@ -42,7 +42,7 @@ The images include:
 * the translator executable, which is the image entrypoint:
 
 ```bash
-docker run --rm ghcr.io/opennmt/ctranslate2:latest-ubuntu22.04-cuda11.2 --help
+docker run --rm ghcr.io/opennmt/ctranslate2:latest-ubuntu22.04-cuda12.8 --help
 ```
 
 To update to the new version that supports CUDA 12.
@@ -157,7 +157,7 @@ The following options can be set with `-DOPTION=VALUE` during the CMake configur
 | BUILD_TESTS | **OFF**, ON | Compiles the tests |
 | CMAKE_CXX_FLAGS | *compiler flags* | Defines additional compiler flags |
 | CMAKE_INSTALL_PREFIX | *path* | Defines the installation path of the library |
-| CMAKE_CUDA_ARCHITECTURES | *compiler default, or CUDAARCHS environment variable* | CUDA architectures to compile for; use `native` to target local GPUs. Release architectures are defined in the [Linux wheel build script](../python/tools/prepare_build_environment_linux.sh) (see also [CMake documentation](https://cmake.org/cmake/help/latest/prop_tgt/CUDA_ARCHITECTURES.html)) |
+| CMAKE_CUDA_ARCHITECTURES | *compiler default, or CUDAARCHS environment variable* | CUDA architectures to compile for; use `native` to target local GPUs. Release architectures are defined in the [Linux wheel build script](https://github.com/OpenNMT/CTranslate2/blob/master/python/tools/prepare_build_environment_linux.sh) (see also [CMake documentation](https://cmake.org/cmake/help/latest/prop_tgt/CUDA_ARCHITECTURES.html)) |
 | CUDA_DYNAMIC_LOADING | **OFF**, ON | Enables the dynamic loading of CUDA libraries at runtime instead of linking against them (requires CUDA >= 11) |
 | CMAKE_CUDA_FLAGS | *compiler flags* | Defines additional CUDA compiler flags |
 | ENABLE_CPU_DISPATCH | OFF, **ON** | Compiles CPU kernels for multiple ISA and dispatches at runtime (should be disabled when explicitly targeting an architecture with the `-march` compilation flag) |

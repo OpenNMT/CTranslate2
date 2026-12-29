@@ -14,6 +14,7 @@
 
 #include "dispatch.h"
 #include "cpu/parallel.h"
+#include "env.h"
 
 #ifdef CT2_WITH_CUDA
 #  include "cuda/utils.h"
@@ -215,16 +216,21 @@ namespace ctranslate2 {
                                dim_t beam_size,
                                Alibi* alibi,
                                StorageView* position_bias,
-                               bool interleaved_queries) {
+                               bool interleaved_queries,
+                               dim_t window, dim_t offset,
+                               float attn_logit_softcapping,
+                               dim_t bidirectional_window,
+                               bool allow_tiled_attention) {
       PROFILE("dot_product_attention");
 
-      if (!relative_position_keys
+      if (!window && !attn_logit_softcapping && !bidirectional_window
+          && !relative_position_keys
           && !relative_asymmetric_position_keys
           && !relative_position_values
           && !relative_attention_bias
           && !alibi
           && !attention
-          && ops::FusedAttention()(queries,
+          && ops::FusedAttention(allow_tiled_attention)(queries,
                                    keys,
                                    values,
                                    values_lengths,
@@ -260,7 +266,8 @@ namespace ctranslate2 {
                               beam_size,
                               alibi,
                               position_bias,
-                              false);
+                              false, window, offset, attn_logit_softcapping,
+                              bidirectional_window, allow_tiled_attention);
         transpose_op(standard_output, output);
         return;
       }
@@ -311,6 +318,12 @@ namespace ctranslate2 {
                                        keys_matmul,
                                        scores);
       }
+      if (attn_logit_softcapping) {
+        // Cap before masking: tanh(-inf) would make masked keys visible again.
+        ops::Mul()(scores, StorageView(1.f / attn_logit_softcapping).to(scores.dtype()), scores);
+        ops::Tanh()(scores, scores);
+        ops::Mul()(scores, StorageView(attn_logit_softcapping).to(scores.dtype()), scores);
+      }
       if (relative_attention_bias) {
         StorageView local_position_bias(scores.dtype(), scores.device());
 
@@ -346,8 +359,27 @@ namespace ctranslate2 {
                                                                     scores.size()));
       }
 
+      if (bidirectional_window) {
+        DEVICE_AND_FLOAT_DISPATCH(
+            "BidirectionalAttentionMask", scores.device(), scores.dtype(),
+            (primitives<D>::mask_merged_attention(
+                scores.data<T>(),
+                values_lengths ? values_lengths->data<int32_t>() : nullptr,
+                nullptr, scores.size() / scores.dim(-1), scores.dim(-1), 0,
+                queries.dim(2), 0, (bidirectional_window + 1) / 2,
+                bidirectional_window / 2 + 1)));
+      }
+
       if (alibi)
         alibi->apply(scores, queries_scale);
+
+      if (window) {
+        DEVICE_AND_FLOAT_DISPATCH(
+          "AttentionWindow", scores.device(), scores.dtype(),
+          (primitives<D>::mask_attention_window(scores.data<T>(),
+             values_lengths ? values_lengths->data<int32_t>() : nullptr,
+             scores.size() / scores.dim(-1), queries.dim(2), scores.dim(-1), offset, window)));
+      }
 
       StorageView attn(scores.dtype(), scores.device());
       if (attention && !return_normalized_attention) {
@@ -384,6 +416,19 @@ namespace ctranslate2 {
       x.reshape({x.dim(0), x.dim(1) * x.dim(2), x.dim(3), x.dim(4)});
     }
 
+    static bool prefer_tiled_attention(const models::Model& model, DataType dtype, dim_t head_dim) {
+#if defined(CT2_WITH_CUDA) && defined(CT2_WITH_FLASH_ATTN)
+      if (model.device() == Device::CUDA
+          && model.config.is_object() && model.config.value("model_type", "") == "omnivoice"
+          && (dtype == DataType::FLOAT16 || dtype == DataType::BFLOAT16)
+          && head_dim == 128 && cuda::get_device_properties(model.device_index()).major >= 8)
+        return read_bool_from_env("CT2_OMNIVOICE_FUSED_ATTENTION", true);
+#endif
+      return model.device() == Device::MPS
+        && dtype == DataType::FLOAT16
+        && model.config.is_object() && model.config.value("model_type", "") == "omnivoice";
+    }
+
     MultiHeadAttention::MultiHeadAttention(const models::Model& model,
                                            const std::string& scope,
                                            dim_t num_heads,
@@ -396,7 +441,14 @@ namespace ctranslate2 {
       , _relative_position_keys(model.get_variable_if_exists(scope + "/relative_position_keys"))
       , _relative_asymmetric_position_keys(model.get_variable_if_exists(scope + "/relative_asymmetric_position_keys"))
       , _relative_position_values(model.get_variable_if_exists(scope + "/relative_position_values"))
+      , _absolute_window(model.get_flag_with_default(scope + "/absolute_window", false))
+      , _attn_logit_softcapping(model.get_attribute_with_default<float>(
+                                 scope + "/attn_logit_softcapping", 0.f))
+      , _prefer_tiled_attention(prefer_tiled_attention(model, _linear[0].output_type(), _d_head))
+      , _output_gate(model.get_flag_with_default(scope + "/output_gate", false))
       , _merge_time_and_head_dims(_multi_query
+                                  && !_prefer_tiled_attention
+                                  && !_absolute_window
                                   && !_relative_attention_bias
                                   && !_relative_position_keys
                                   && !_relative_position_values)
@@ -408,7 +460,18 @@ namespace ctranslate2 {
                     || model.get_variable_if_exists(scope + "/memory_kv/weight_packed"))
                      ? std::make_unique<const Dense>(model, scope + "/memory_kv")
                      : nullptr)
+      , _bidirectional_window(
+          !is_decoder && self_attention
+              && (model.get_variable_if_exists("decoder/layer_0/self_attention/memory_kv/weight")
+                  || model.get_variable_if_exists("decoder/layer_0/self_attention/memory_kv/weight_packed"))
+            ? _sliding_window
+            : 0)
     {
+      if (!std::isfinite(_attn_logit_softcapping) || _attn_logit_softcapping < 0
+          || (_absolute_window && _sliding_window < 0))
+        throw std::invalid_argument("Invalid attention softcap or sliding window");
+      if (_output_gate && (!_self_attention || _num_heads_kv >= _num_heads))
+        throw std::invalid_argument("Attention output gate requires grouped-query self-attention");
       if (_relative_position_keys)
         _maximum_relative_position = (_relative_position_keys->dim(0) - 1) / 2;
       else if (_relative_asymmetric_position_keys) {
@@ -562,6 +625,7 @@ namespace ctranslate2 {
       StorageView queries_proj(dtype, device);
       StorageView keys_proj(dtype, device);
       StorageView values_proj(dtype, device);
+      StorageView gate(dtype, device);
 
       const StorageView* q = &queries;
       if (_layer_norm && _pre_norm) {
@@ -599,8 +663,14 @@ namespace ctranslate2 {
           if (queries_padder)
             queries_padder->add_padding(fused_proj);
 
-          const ops::Split split_op(2, {_num_heads * _d_head, _num_heads_kv * _d_head, _num_heads_kv * _d_head});
-          split_op(fused_proj, queries_proj, keys_proj, values_proj);
+          if (_output_gate) {
+            std::vector<StorageView*> outputs{&queries_proj, &keys_proj, &values_proj, &gate};
+            ops::Split(2, {_num_heads * _d_head, _num_heads_kv * _d_head,
+                           _num_heads_kv * _d_head, _num_heads * _d_head})(fused_proj, outputs);
+          } else {
+            const ops::Split split_op(2, {_num_heads * _d_head, _num_heads_kv * _d_head, _num_heads_kv * _d_head});
+            split_op(fused_proj, queries_proj, keys_proj, values_proj);
+          }
 
           if (_merge_time_and_head_dims) {
             queries_proj.reshape({queries_proj.dim(0), -1, _d_head});
@@ -662,7 +732,7 @@ namespace ctranslate2 {
             tmp = std::move(*cached_values);
             concat_op({&tmp, &values_proj}, *cached_values);
 
-            if (!prefilling && _sliding_window > 0 && cached_keys->shape()[2] > _sliding_window) {
+            if (!_absolute_window && !prefilling && _sliding_window > 0 && cached_keys->shape()[2] > _sliding_window) {
               // only for generation
               const ops::Slide slide_op(2, 1, cached_keys->shape()[2] - 1);
               slide_op(*cached_keys, tmp);
@@ -700,9 +770,12 @@ namespace ctranslate2 {
                             beam_size,
                             _alibi,
                             position_bias,
-                            interleaved_beam_layout);
+                            interleaved_beam_layout,
+                            _absolute_window ? _sliding_window : 0,
+                            offset, _attn_logit_softcapping,
+                            _bidirectional_window, _prefer_tiled_attention);
 
-      if (prefilling && cached_keys && cached_keys->shape()[2] > _sliding_window) {
+      if (!_absolute_window && prefilling && cached_keys && cached_keys->shape()[2] > _sliding_window) {
         // set only last sliding_window tokens to cached_keys and cached_values after computing attention
         const ops::Slide slide_op(2, cached_keys->shape()[2] - _sliding_window, _sliding_window);
         StorageView tmp(dtype, device);
@@ -720,6 +793,12 @@ namespace ctranslate2 {
         context.reshape(queries.shape());
       } else {
         combine_heads(context, _num_heads, queries_padder, beam_size);
+      }
+      if (_output_gate) {
+        if (queries_padder)
+          queries_padder->remove_padding(gate);
+        ops::Sigmoid()(gate, gate);
+        ops::Mul()(context, gate, context);
       }
       const bool fuse_post_norm = _layer_norm && !_pre_norm && !_tensor_parallel;
       if (fuse_post_norm)
@@ -744,6 +823,36 @@ namespace ctranslate2 {
       x.expand_dims(1);                         // [batch, 1, heads, time, d_head]
       ops::Tile(1, repeats)(x);                 // [batch, repeats, heads, time, d_head]
       x.reshape({x.dim(0) * x.dim(1), x.dim(2), x.dim(3), x.dim(4)});
+    }
+
+    // Merge self keys/values with encoder memory without first materializing
+    // the encoder's beam expansion. The output layout matches Tile + Concat.
+    static void merge_beamed_memory_cpu(const StorageView& self,
+                                        const StorageView& memory,
+                                        dim_t beam_size,
+                                        StorageView& output) {
+      const dim_t heads = self.dim(1);
+      const dim_t self_stride = self.dim(2) * self.dim(3);
+      const dim_t memory_stride = memory.dim(2) * memory.dim(3);
+      const dim_t output_stride = self_stride + memory_stride;
+      Shape shape(self.shape());
+      shape[2] += memory.dim(2);
+      output.resize(std::move(shape));
+      const auto* self_data = self.data<float>();
+      const auto* memory_data = memory.data<float>();
+      auto* output_data = output.data<float>();
+      cpu::parallel_for(
+        0, self.dim(0) * heads,
+        cpu::get_minimum_batch_copies_per_thread<float>(output_stride),
+        [&](dim_t begin, dim_t end) {
+          for (dim_t row = begin; row < end; ++row) {
+            const dim_t memory_row = (row / (beam_size * heads)) * heads + row % heads;
+            auto* dst = output_data + row * output_stride;
+            primitives<Device::CPU>::copy(self_data + row * self_stride, dst, self_stride);
+            primitives<Device::CPU>::copy(memory_data + memory_row * memory_stride,
+                                          dst + self_stride, memory_stride);
+          }
+        });
     }
 
     void MultiHeadAttention::forward_merged(const StorageView& queries,
@@ -856,57 +965,42 @@ namespace ctranslate2 {
       // their padding restored and always retain the encoder batch dimension.
       const dim_t beam_size = queries_proj.dim(0) / memory_keys.dim(0);
 
-      // Expand memory K/V from [batch, heads, src_len, d] to [batch*beam, heads, src_len, d].
-      if (beam_size > 1) {
-        replicate_batches(memory_keys, beam_size);
-        replicate_batches(memory_values, beam_size);
-      }
-
-      // Concatenate: self K/V (decoder steps) || memory K/V (src_len) along time dim.
-      // This matches HF: key_states = cat([self_keys, cross_keys], dim=2)
-      const ops::Concat time_concat(2);
       StorageView merged_keys(dtype, device);
       StorageView merged_values(dtype, device);
-      time_concat({&keys_proj, &memory_keys}, merged_keys);
-      time_concat({&values_proj, &memory_values}, merged_values);
-
-      // Build merged lengths mask.
-      // During prefix processing (training-style), both self_lengths_mask and
-      // memory_lengths_mask are provided; we add them to get the merged valid count.
-      // During single-step generation, self_lengths_mask is null; we create a
-      // full-coverage mask that allows attending to all merged keys.
-      const dim_t total_keys = merged_keys.dim(2);
-      const dim_t q_len = queries_proj.dim(2);
-
-      std::unique_ptr<StorageView> merged_lengths;
-      if (self_lengths_mask && memory_lengths_mask) {
-        // Normalise memory_lengths_mask shape to match self_lengths_mask if needed
-        // (beam search may produce different leading dims).
-        std::unique_ptr<StorageView> norm_mem_lengths;
-        const StorageView* mem_len_ptr = memory_lengths_mask;
-        if (memory_lengths_mask->shape() != self_lengths_mask->shape()) {
-          norm_mem_lengths = std::make_unique<StorageView>(*memory_lengths_mask);
-          norm_mem_lengths->reshape(self_lengths_mask->shape());
-          mem_len_ptr = norm_mem_lengths.get();
-        }
-        merged_lengths = std::make_unique<StorageView>(self_lengths_mask->dtype(), device);
-        merged_lengths->resize_as(*self_lengths_mask);
-        ops::Add()(*self_lengths_mask, *mem_len_ptr, *merged_lengths);
-      } else if (self_lengths_mask) {
-        merged_lengths = std::make_unique<StorageView>(*self_lengths_mask);
+      if (device == Device::CPU && dtype == DataType::FLOAT32 && beam_size > 1) {
+        merge_beamed_memory_cpu(keys_proj, memory_keys, beam_size, merged_keys);
+        merge_beamed_memory_cpu(values_proj, memory_values, beam_size, merged_values);
       } else {
-        // Single-step generation: no causal mask needed (only 1 query), and all
-        // merged keys are valid. Create a constant mask = total_keys for each query.
-        const dim_t batch_queries = queries_proj.dim(0) * _num_heads * q_len;
-        merged_lengths = std::make_unique<StorageView>(
-          Shape{batch_queries}, int32_t(total_keys), device);
+        if (beam_size > 1) {
+          replicate_batches(memory_keys, beam_size);
+          replicate_batches(memory_values, beam_size);
+        }
+        const ops::Concat time_concat(2);
+        time_concat({&keys_proj, &memory_keys}, merged_keys);
+        time_concat({&values_proj, &memory_values}, merged_values);
       }
 
+      // Decoder causal/window bounds and encoder padding are separate ranges;
+      // summing their lengths would expose future decoder keys or source pads.
+      const dim_t rows = queries_proj.dim(0) * _num_heads * queries_proj.dim(2);
+      if ((self_lengths_mask && self_lengths_mask->size() != rows) ||
+          (memory_lengths_mask && memory_lengths_mask->size() != rows))
+        throw std::invalid_argument(
+            "Merged attention length mask does not match query rows");
       StorageView context(dtype, device);
       const ops::MatMul keys_matmul(false, true, _queries_scale);
       keys_matmul(queries_proj, merged_keys, context);
+      DEVICE_AND_FLOAT_DISPATCH(
+          "MergedAttentionMask", device, dtype,
+          (primitives<D>::mask_merged_attention(
+              context.data<T>(),
+              self_lengths_mask ? self_lengths_mask->data<int32_t>() : nullptr,
+              memory_lengths_mask ? memory_lengths_mask->data<int32_t>()
+                                  : nullptr,
+              rows, keys_proj.dim(2), memory_keys.dim(2), queries_proj.dim(2),
+              offset, _sliding_window)));
       StorageView attn(dtype, device);
-      ops::SoftMax()(context, merged_lengths.get(), attn);
+      ops::SoftMax()(context, attn);
       const ops::MatMul values_matmul;
       values_matmul(attn, merged_values, context);
 

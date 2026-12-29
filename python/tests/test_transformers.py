@@ -3,6 +3,8 @@ import json
 import os
 import shutil
 
+from unittest import mock
+
 import numpy as np
 import pytest
 import test_utils
@@ -122,8 +124,8 @@ _TRANSFORMERS_TRANSLATION_TESTS = [
         "jordimas/t5gemma-2-270m-270m",
         ["<bos> Question : ▁Why ▁is ▁the ▁sky ▁blue ? ▁Answer :"],
         "",
-        "<unused6237> ▁The ▁sky ▁is ▁blue ▁because ▁the ▁sun ▁shines ▁on ▁it . "
-        "▁The ▁sun ▁is ▁the ▁source ▁of ▁all ▁the ▁light ▁in ▁the ▁sky .",
+        # Verified with the FP32 source model, beam 2 and length_penalty=0.
+        "<unused6237> ▁The ▁sky ▁is ▁blue ▁because ▁the ▁sun ▁shines ▁on ▁the ▁earth .",
         dict(max_decoding_length=50),
     ),
 ]
@@ -144,6 +146,11 @@ def test_transformers_translation(
     expected_tokens,
     kwargs,
 ):
+    if "t5gemma-2" in model:
+        transformers = pytest.importorskip("transformers")
+        if not hasattr(transformers, "T5Gemma2ForConditionalGeneration"):
+            pytest.skip("T5Gemma2 is not available in this Transformers version")
+
     converter = ctranslate2.converters.TransformersConverter(model)
     output_dir = str(tmp_dir.join("ctranslate2_model"))
     output_dir = converter.convert(output_dir)
@@ -226,6 +233,23 @@ _TRANSFORMERS_GENERATION_TESTS = [
         "<|im_start|> user Ċ What Ġis Ġthe Ġcapital Ġof ĠPortugal ? Ġ/ no _th ink Ċ <|im_end|> Ċ "
         "<|im_start|> assistant Ċ <think> ĊĊ </think> ĊĊ The Ġcapital Ġof ĠPortugal Ġis ĠLisbon .",
     ),
+    (
+        "Qwen/Qwen3.5-0.8B",
+        "<|im_start|> user Ċ What Ġis Ġthe Ġcapital Ġof ĠPortugal ? Ġ/ no _th ink Ċ <|im_end|> Ċ "
+        "<|im_start|> assistant Ċ",
+        50,
+        "<|im_start|> user Ċ What Ġis Ġthe Ġcapital Ġof ĠPortugal ? Ġ/ no _th ink Ċ <|im_end|> Ċ "
+        "<|im_start|> assistant Ċ <think> ĊĊ </think> ĊĊ The Ġcapital Ġof ĠPortugal Ġis "
+        "Ġ** Port o **. ĊĊ It Ġis Ġthe Ġlargest Ġcity Ġin ĠPortugal Ġand Ġthe Ġsecond -largest "
+        "Ġcity Ġin ĠEurope .",
+    ),
+    (
+        "EleutherAI/pythia-14m",
+        "The Ġcapital Ġof ĠFrance Ġis",
+        20,
+        "The Ġcapital Ġof ĠFrance Ġis Ġthe ĠUnited ĠStates . Ċ Ċ The Ġcapital Ġof "
+        "ĠFrance Ġis Ġthe Ġfirst Ġcity Ġof ĠParis",
+    ),
 ]
 
 
@@ -243,6 +267,9 @@ def test_transformers_generation(
     max_length,
     expected_tokens,
 ):
+    if model.startswith("Qwen/Qwen3.5"):
+        pytest.importorskip("transformers", minversion="5.22")
+
     converter = ctranslate2.converters.TransformersConverter(model)
     output_dir = str(tmp_dir.join("ctranslate2_model"))
     output_dir = converter.convert(output_dir)
@@ -257,6 +284,28 @@ def test_transformers_generation(
 
     with pytest.raises(ValueError, match="start token"):
         generator.generate_batch([[]])
+
+
+def test_revision_is_used_for_every_hub_load(monkeypatch, tmp_path):
+    transformers = pytest.importorskip("transformers")
+    converter = ctranslate2.converters.TransformersConverter(
+        "org/model", revision="abc"
+    )
+    config = mock.Mock(return_value=transformers.GPT2Config())
+    model = mock.Mock()
+    tokenizer = mock.Mock(side_effect=RuntimeError("stop"))
+    download = mock.Mock(return_value=__file__)
+    monkeypatch.setattr(transformers.AutoConfig, "from_pretrained", config)
+    monkeypatch.setattr(converter, "load_model", model)
+    monkeypatch.setattr(converter, "load_tokenizer", tokenizer)
+    monkeypatch.setattr("huggingface_hub.hf_hub_download", download)
+
+    with pytest.raises(RuntimeError, match="stop"):
+        converter.convert(str(tmp_path / "out"))
+    converter.get_model_file("file")
+
+    for load in (config, model, tokenizer, download):
+        assert load.call_args.kwargs["revision"] == "abc"
 
 
 @test_utils.only_on_linux
@@ -312,6 +361,7 @@ def test_transformers_marianmt_disable_unk(
         "distilbert-base-uncased",
         "distilbert-base-cased-distilled-squad",
         "typeform/distilbert-base-uncased-mnli",
+        "almanach/camembert-base",
     ],
 )
 def test_transformers_encoder(clear_transformers_cache, tmp_dir, device, model_name):
@@ -582,7 +632,10 @@ class TestGeneration:
 
     @test_utils.only_on_linux
     @pytest.mark.parametrize("beam_size", [1, 2])
-    def test_transformers_generator_ignore_prompt_batch(self, tmp_dir, beam_size):
+    @pytest.mark.parametrize("short_prompt", ["Ċ The Ġfirst", "Ċ"])
+    def test_transformers_generator_ignore_prompt_batch(
+        self, tmp_dir, beam_size, short_prompt
+    ):
         converter = ctranslate2.converters.TransformersConverter("gpt2")
         output_dir = str(tmp_dir.join("ctranslate2_model"))
         output_dir = converter.convert(output_dir)
@@ -591,7 +644,7 @@ class TestGeneration:
         new_tokens = 2
         prompt = [
             "Ċ The Ġfirst Ġtime ĠI".split(),
-            "Ċ The Ġfirst".split(),
+            short_prompt.split(),
         ]
 
         results = generator.generate_batch(
@@ -604,6 +657,47 @@ class TestGeneration:
 
         for tokens, result in zip(prompt, results):
             assert len(result.sequences[0]) == new_tokens
+
+            expected_result = generator.generate_batch(
+                [tokens],
+                beam_size=beam_size,
+                min_length=new_tokens,
+                max_length=new_tokens,
+                include_prompt_in_result=False,
+            )[0]
+            assert result.sequences[0] == expected_result.sequences[0]
+
+    @test_utils.only_on_linux
+    @pytest.mark.parametrize("short_prompt", ["Ċ The Ġfirst", "Ċ"])
+    def test_transformers_generator_ignore_prompt_batch_logits(
+        self, tmp_dir, short_prompt
+    ):
+        converter = ctranslate2.converters.TransformersConverter("gpt2")
+        output_dir = str(tmp_dir.join("ctranslate2_model"))
+        output_dir = converter.convert(output_dir)
+        generator = ctranslate2.Generator(output_dir)
+
+        new_tokens = 2
+        prompt = [
+            "Ċ The Ġfirst Ġtime ĠI".split(),
+            short_prompt.split(),
+        ]
+        options = dict(
+            min_length=new_tokens,
+            max_length=new_tokens,
+            include_prompt_in_result=False,
+            return_logits_vocab=True,
+        )
+
+        results = generator.generate_batch(prompt, **options)
+
+        for tokens, result in zip(prompt, results):
+            expected_result = generator.generate_batch([tokens], **options)[0]
+            assert len(result.logits[0]) == new_tokens
+            for logits, expected in zip(result.logits[0], expected_result.logits[0]):
+                np.testing.assert_allclose(
+                    np.array(logits), np.array(expected), atol=1e-2
+                )
 
     @test_utils.only_on_linux
     def test_transformers_generator_static_prompt(self, tmp_dir):
@@ -710,6 +804,69 @@ class TestGeneration:
             break
 
         results.close()
+
+
+@test_utils.only_on_linux
+@test_utils.on_available_devices
+@pytest.mark.parametrize("architecture", ["gpt2", "bert"])
+def test_transformers_forward_batch_invalid_inputs(tmp_dir, device, architecture):
+    import transformers
+
+    words = ["[PAD]", "[UNK]", "[CLS]", "[SEP]", "[MASK]", "a", "b", "c"]
+    vocabulary = tmp_dir.join("vocab.txt")
+    vocabulary.write("\n".join(words))
+    tokenizer = transformers.BertTokenizer(
+        str(vocabulary), bos_token="[CLS]", eos_token="[SEP]"
+    )
+    config_class, model_class, runtime = {
+        "gpt2": (
+            transformers.GPT2Config,
+            transformers.GPT2LMHeadModel,
+            ctranslate2.Generator,
+        ),
+        "bert": (
+            transformers.BertConfig,
+            transformers.BertModel,
+            ctranslate2.Encoder,
+        ),
+    }[architecture]
+    config = config_class(
+        vocab_size=len(words),
+        hidden_size=16,
+        num_hidden_layers=1,
+        num_attention_heads=2,
+        intermediate_size=32,
+    )
+
+    model_dir = str(tmp_dir.join(architecture))
+    model_class(config).save_pretrained(model_dir)
+    tokenizer.save_pretrained(model_dir)
+    converter = ctranslate2.converters.TransformersConverter(model_dir)
+    output_dir = converter.convert(str(tmp_dir.join("ctranslate2_model")))
+    forward = runtime(output_dir, device=device).forward_batch
+
+    def array(values):
+        return ctranslate2.StorageView.from_array(np.array(values, np.int32))
+
+    ids = array([[5, 6], [5, 6]])
+    invalid_inputs = [
+        (([[5, len(words)]],), "outside the vocabulary"),
+        (([[5, 10**9]],), "outside the vocabulary"),
+        (([[5, 2**32 + 1]],), "does not fit in int32"),
+        (([[], []],), "non-empty"),
+        ((ids, array([0, 0])), "non-empty"),
+        ((ids, array([-1, 2])), "lengths"),
+        ((ids, array([3, 2])), "lengths"),
+    ]
+    for args, message in invalid_inputs:
+        with pytest.raises(ValueError, match=message):
+            forward(*args)
+
+    if architecture == "bert":
+        with pytest.raises(ValueError, match="does not fit in int32"):
+            forward([[5, 6]], token_type_ids=[[0, 2**32 + 1]])
+
+    forward([[], [5, 6]])
 
 
 class TestWhisper:
@@ -822,6 +979,9 @@ class TestWhisper:
 
         assert model.is_multilingual == (not model_name.endswith(".en"))
 
+        with pytest.raises(ValueError, match="The number of prompts must match"):
+            model.generate(features, [])
+
         if model.is_multilingual:
             for result in model.detect_language(features):
                 best_lang, best_prob = result[0]
@@ -914,6 +1074,53 @@ class TestWhisper:
 
     @test_utils.only_on_linux
     @test_utils.on_available_devices
+    def test_transformers_whisper_invalid_inputs(self, tmp_dir, device):
+        model_name = "openai/whisper-tiny.en"
+        converter = ctranslate2.converters.TransformersConverter(model_name)
+        output_dir = str(tmp_dir.join("ctranslate2_model"))
+        output_dir = converter.convert(output_dir)
+
+        model = ctranslate2.models.Whisper(output_dir, device=device)
+
+        encoder_output = ctranslate2.StorageView.from_array(
+            np.zeros((2, 1500, 384), np.float32)
+        )
+        results = model.align(encoder_output, [50257], [[220], [220]], [2200, 3000])
+        assert len(results) == 2
+
+        for invalid_num_frames in ([2200, 3100], [2200, 3001], [3100, 3100]):
+            with pytest.raises(ValueError, match="Invalid num_frames value"):
+                model.align(encoder_output, [50257], [[220], [220]], invalid_num_frames)
+
+        mel_features = ctranslate2.StorageView.from_array(
+            np.zeros((2, 80, 3000), np.float32)
+        )
+        with pytest.raises(ValueError, match="Invalid num_frames value"):
+            model.align(mel_features, [50257], [[220], [220]], [2200, 3001])
+
+        for width in (0, 2):
+            with pytest.raises(ValueError, match="median filter width"):
+                model.align(
+                    mel_features,
+                    [50257],
+                    [[220], [220]],
+                    3000,
+                    median_filter_width=width,
+                )
+
+        # The vocabulary size, then a value that does not fit in 32 bits.
+        for bad_id in (51864, 2**32 + 1):
+            prompt = [50360, bad_id, 50257, 50362]
+            for call in (
+                lambda: model.generate(mel_features, [prompt] * 2),
+                lambda: model.align(mel_features, [50257], [[bad_id]] * 2, 3000),
+                lambda: model.align(mel_features, [bad_id], [[220]] * 2, 3000),
+            ):
+                with pytest.raises(ValueError, match="outside the vocabulary"):
+                    call()
+
+    @test_utils.only_on_linux
+    @test_utils.on_available_devices
     def test_transformers_whisper_encode(self, tmp_dir, device):
         import transformers
 
@@ -941,6 +1148,99 @@ class TestWhisper:
         assert transcription == (
             " And so my fellow Americans ask not what your country can do for you, "
             "ask what you can do for your country."
+        )
+
+    @test_utils.only_on_linux
+    @test_utils.require_cuda
+    @pytest.mark.parametrize(
+        "test_names", [["jfk"], ["mr_quilter", "jfk"]], ids=["single", "batch"]
+    )
+    def test_transformers_whisper_encoder_flash_attn(self, tmp_dir, test_names):
+        import transformers
+
+        audios = []
+
+        test_dir = os.path.join(test_utils.get_data_dir(), "audio")
+
+        for name in test_names:
+            audio_path = os.path.join(test_dir, "%s.npy" % name)
+            audios.append(np.load(audio_path))
+
+        model_name = "openai/whisper-tiny"
+        converter = ctranslate2.converters.TransformersConverter(model_name)
+        output_dir = str(tmp_dir.join("ctranslate2_model"))
+        output_dir = converter.convert(output_dir)
+
+        processor = transformers.WhisperProcessor.from_pretrained(model_name)
+
+        def _get_features(audio):
+            # Pad after computing the log-Mel spectrogram to match the openai/whisper behavior.
+            inputs = processor(audio, padding=False, sampling_rate=16000)
+            features = inputs.input_features[0]
+            features = np.pad(features, [(0, 0), (0, 3000 - features.shape[-1])])
+            return features
+
+        features = np.stack(list(map(_get_features, audios)))
+        features = ctranslate2.StorageView.from_array(features)
+
+        model = ctranslate2.models.Whisper(
+            output_dir, device="cuda", flash_attention=False, compute_type="float16"
+        )
+        try:
+            model_flash_attn = ctranslate2.models.Whisper(
+                output_dir, device="cuda", flash_attention=True, compute_type="float16"
+            )
+        except ValueError as e:
+            if "FlashAttention" in str(e) and "ROCm" in str(e):
+                pytest.skip("Flash attention is not available on this ROCm build")
+            if "only supports Ampere" not in str(e):
+                raise
+            pytest.skip(
+                "Flash attention requires a GPU with compute capability 8.0 or newer"
+            )
+
+        encoder_output = model.encode(features)
+        try:
+            encoder_output_flash_attn = model_flash_attn.encode(features)
+        except RuntimeError as e:
+            if "Flash attention 2 is not supported" not in str(e):
+                raise
+            pytest.skip("CTranslate2 was built without flash attention")
+
+        encoder_output = _to_numpy(encoder_output, "cuda")
+        encoder_output_flash_attn = _to_numpy(encoder_output_flash_attn, "cuda")
+
+        # 3000 log-Mel frames are halved by the stride-2 convolution; 384 is the
+        # hidden size of whisper-tiny.
+        expected_shape = (len(test_names), 1500, 384)
+        assert encoder_output.shape == expected_shape, (
+            f"Encoder output without flash attention has shape {encoder_output.shape}, "
+            f"expected {expected_shape}."
+        )
+        assert encoder_output_flash_attn.shape == expected_shape, (
+            f"Encoder output with flash attention has shape {encoder_output_flash_attn.shape}, "
+            f"expected {expected_shape}."
+        )
+        assert np.isfinite(
+            encoder_output
+        ).all(), "Encoder output without flash attention contains non-finite values (NaN or Inf)."
+        assert np.isfinite(
+            encoder_output_flash_attn
+        ).all(), "Encoder output with flash attention contains non-finite values (NaN or Inf)."
+
+        # The outputs would be bit-wise equal if the flash_attention option was ignored.
+        assert not np.array_equal(encoder_output, encoder_output_flash_attn), (
+            "Bit-wise equality between both encoder outputs indicates that the "
+            "flash_attention option is ignored by the encoder."
+        )
+
+        # FP16 noise between both paths was measured at ~1 (RTX PRO 6000), while
+        # causal masking in the encoder self-attention gives ~24.
+        # 5 separates both cases by geometric mean.
+        max_diff = np.max(np.abs(encoder_output - encoder_output_flash_attn), (-2, -1))
+        assert (max_diff < 5).all(), (
+            f"Max absolute difference per sample is {max_diff}. "
+            "This is larger than FP16 noise and indicates a wrong attention mask."
         )
 
     @test_utils.only_on_linux
@@ -1137,6 +1437,37 @@ class TestWav2Vec2Bert:
         transcription = transcription[0].replace(processor.tokenizer.unk_token, "")
 
         assert transcription == expected_transcription[0]
+
+    @test_utils.only_on_linux
+    def test_transformers_wav2vec2bert_logits(self, tmp_dir):
+        import torch
+        import transformers
+
+        # The hidden size (1024 by default) is fixed by the depthwise convolution.
+        # vocab_size counts the 9 tokens below, including the word delimiter "|".
+        config = transformers.Wav2Vec2BertConfig(
+            num_hidden_layers=1, intermediate_size=64, vocab_size=9, add_adapter=True
+        )
+        model = transformers.Wav2Vec2BertForCTC(config).eval()
+        model.save_pretrained(str(tmp_dir))
+        tokens = "<pad> <s> </s> <unk> | a b c d".split()
+        vocab = {t: i for i, t in enumerate(tokens)}
+        tmp_dir.join("vocab.json").write(json.dumps(vocab))
+        transformers.Wav2Vec2CTCTokenizer(
+            str(tmp_dir.join("vocab.json"))
+        ).save_pretrained(str(tmp_dir))
+
+        output_dir = str(tmp_dir.join("ct2"))
+        ctranslate2.converters.TransformersConverter(str(tmp_dir)).convert(
+            output_dir, quantization="float32"
+        )
+        features = torch.randn(1, 40, config.feature_projection_input_dim)
+        expected = model(input_features=features).logits[0].detach().numpy()
+
+        ct2_model = ctranslate2.models.Wav2Vec2Bert(output_dir, device="cpu")
+        output = ct2_model.encode(ctranslate2.StorageView.from_array(features.numpy()))
+
+        np.testing.assert_allclose(np.array(output)[0], expected, rtol=1e-3, atol=1e-4)
 
 
 @test_utils.only_on_linux
@@ -1592,3 +1923,167 @@ def test_t5_loader_shares_the_first_relative_attention_bias():
         assert len(biases) == 3
         # T5 only defines the table in the first layer and shares it with the others.
         assert all(bias is biases[0] for bias in biases)
+
+
+@test_utils.only_on_linux
+def test_get_rotary_params_keeps_rope_theta_when_scaling_is_set():
+    import transformers
+
+    from ctranslate2.converters.transformers import LlamaLoader
+
+    loader = LlamaLoader()
+
+    config = transformers.LlamaConfig(
+        vocab_size=64,
+        hidden_size=64,
+        intermediate_size=128,
+        num_hidden_layers=2,
+        num_attention_heads=2,
+        max_position_embeddings=16384,
+        rope_theta=500000.0,
+        rope_scaling={
+            "rope_type": "llama3",
+            "factor": 32.0,
+            "high_freq_factor": 4.0,
+            "low_freq_factor": 1.0,
+            "original_max_position_embeddings": 8192,
+        },
+    )
+
+    # Transformers 4.x keeps rope_theta at the top level of the config, outside
+    # rope_scaling, so the loader must fall back to it instead of its own default.
+    scaling_type, scaling_factor, rope_theta = loader.get_rotary_params(config, 10_000)
+
+    assert scaling_type is not None
+    assert scaling_factor == 32.0
+    assert rope_theta == 500000.0
+
+    config_without_scaling = transformers.LlamaConfig(
+        vocab_size=64,
+        hidden_size=64,
+        intermediate_size=128,
+        num_hidden_layers=2,
+        num_attention_heads=2,
+        rope_theta=123456.0,
+    )
+
+    scaling_type, scaling_factor, rope_theta = loader.get_rotary_params(
+        config_without_scaling, 10_000
+    )
+
+    assert scaling_type is None
+    assert scaling_factor == 1
+    assert rope_theta == 123456.0
+
+
+@test_utils.only_on_linux
+def test_transformers_llama3_rope_scaling(clear_transformers_cache, tmp_dir):
+    import torch
+    import transformers
+
+    model_name = "hf-internal-testing/tiny-random-LlamaForCausalLM"
+    config = transformers.AutoConfig.from_pretrained(model_name)
+    # With head_dim 4 and rope_theta 10000 the two RoPE wavelengths are about 6
+    # and 628 positions: the first is kept, the second is divided by the factor.
+    config.rope_scaling = {
+        "rope_type": "llama3",
+        "rope_theta": 10000.0,
+        "factor": 8.0,
+        "low_freq_factor": 1.0,
+        "high_freq_factor": 4.0,
+        "original_max_position_embeddings": 64,
+    }
+    model = transformers.AutoModelForCausalLM.from_pretrained(model_name, config=config)
+    tokenizer = transformers.AutoTokenizer.from_pretrained(model_name)
+
+    # The random weights barely use position; sharpen attention so that a RoPE
+    # error shows in the logits (about 3e-2 instead of 3e-4).
+    with torch.no_grad():
+        for layer in model.model.layers:
+            layer.self_attn.q_proj.weight.mul_(10)
+            layer.self_attn.k_proj.weight.mul_(10)
+
+    model_dir = str(tmp_dir.join("llama3_rope_model"))
+    model.save_pretrained(model_dir)
+    tokenizer.save_pretrained(model_dir)
+
+    converter = ctranslate2.converters.TransformersConverter(model_dir)
+    output_dir = converter.convert(str(tmp_dir.join("ctranslate2_model")))
+
+    # Past original_max_position_embeddings, where the scaling changes the result.
+    ids = list(range(100, 300))
+    with torch.no_grad():
+        ref_logits = model(torch.tensor([ids])).logits.numpy()
+
+    generator = ctranslate2.Generator(output_dir)
+    logits = np.array(generator.forward_batch([tokenizer.convert_ids_to_tokens(ids)]))
+
+    assert logits.shape == ref_logits.shape
+    np.testing.assert_array_almost_equal(logits, ref_logits)
+
+
+@test_utils.only_on_linux
+@pytest.mark.parametrize("version", ["gemm", "gemv"])
+def test_phi3_awq_splits_gate_up_proj_on_the_output_axis(version):
+    import torch
+    import transformers
+
+    from ctranslate2.converters.transformers import Phi3Loader
+
+    class FakeAwqLinear(torch.nn.Module):
+        """AWQ layout: GEMM stores the output features on axis 1, GEMV on axis 0."""
+
+        def __init__(self, in_features, out_features, group_size=32, bits=4):
+            super().__init__()
+            pack = 32 // bits
+            if version == "gemm":
+                shapes = {
+                    "qweight": (in_features, out_features // pack),
+                    "qzeros": (in_features // group_size, out_features // pack),
+                    "scales": (in_features // group_size, out_features),
+                }
+            else:
+                shapes = {
+                    "qweight": (out_features, in_features // pack),
+                    "qzeros": (out_features, in_features // group_size // pack),
+                    "scales": (out_features, in_features // group_size),
+                }
+            for name, shape in shapes.items():
+                dtype = torch.float16 if name == "scales" else torch.int32
+                self.__dict__[name] = torch.zeros(shape, dtype=dtype)
+
+    config = transformers.Phi3Config(
+        vocab_size=128,
+        hidden_size=64,
+        intermediate_size=128,
+        num_hidden_layers=2,
+        num_attention_heads=4,
+        num_key_value_heads=2,
+        head_dim=16,
+        max_position_embeddings=64,
+        original_max_position_embeddings=32,
+        pad_token_id=0,
+        bos_token_id=1,
+        eos_token_id=2,
+    )
+    model = transformers.Phi3ForCausalLM(config).eval()
+    model.config.quantization_config = transformers.AwqConfig(
+        version=version, group_size=32, bits=4
+    )
+    qkv_out = config.num_attention_heads * config.head_dim + 2 * (
+        config.num_key_value_heads * config.head_dim
+    )
+    for layer in model.model.layers:
+        layer.self_attn.qkv_proj = FakeAwqLinear(64, qkv_out)
+        layer.self_attn.o_proj = FakeAwqLinear(64, 64)
+        layer.mlp.gate_up_proj = FakeAwqLinear(64, 2 * 128)
+        layer.mlp.down_proj = FakeAwqLinear(128, 64)
+
+    spec = Phi3Loader().get_model_spec(model)
+    ffn = spec.decoder.layer[0].ffn
+    if version == "gemm":
+        expected_shape = (64, 16)
+    else:
+        expected_shape = (128, 8)
+    assert ffn.linear_0.weight.shape == expected_shape
+    assert ffn.linear_0_noact.weight.shape == expected_shape

@@ -17,6 +17,9 @@ namespace ctranslate2 {
       T* dst = output.data<T>();
 
       if (axis == batch_dims) {
+        // Checked before the parallel loop: exceptions cannot leave an OpenMP region.
+        check_gather_indices(input, data.dim(axis));
+
         const dim_t copy_size = data.stride(axis);
         const dim_t batch_stride = axis > 0 ? data.stride(axis - 1) : data.size();
         const dim_t batch_size = data.size() / batch_stride;

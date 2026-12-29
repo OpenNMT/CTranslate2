@@ -13,6 +13,9 @@ namespace ctranslate2 {
         return 1;
       }
 
+      // Throws if an input id is outside the embedding tables.
+      virtual void check_input_ids(const std::vector<StorageView>& ids) const = 0;
+
       virtual void operator()(const StorageView& ids,
                               StorageView& output) {
         operator()({ids}, nullptr, output);

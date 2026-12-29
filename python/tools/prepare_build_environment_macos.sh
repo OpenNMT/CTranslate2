@@ -13,9 +13,9 @@ export CPPFLAGS="-I${LIBOMP_PREFIX}/include"
 export CMAKE_PREFIX_PATH="${LIBOMP_PREFIX}"
 
 # Critical: Set OpenMP flags explicitly for CMake
-export OpenMP_C_FLAGS="-Xpreprocessor;-fopenmp;-I${LIBOMP_PREFIX}/include"
+export OpenMP_C_FLAGS="-Xpreprocessor -fopenmp -I${LIBOMP_PREFIX}/include"
 export OpenMP_C_LIB_NAMES="omp"
-export OpenMP_CXX_FLAGS="-Xpreprocessor;-fopenmp;-I${LIBOMP_PREFIX}/include"
+export OpenMP_CXX_FLAGS="-Xpreprocessor -fopenmp -I${LIBOMP_PREFIX}/include"
 export OpenMP_CXX_LIB_NAMES="omp"
 export OpenMP_omp_LIBRARY="${LIBOMP_PREFIX}/lib/libomp.dylib"
 
@@ -37,7 +37,7 @@ else
     hdiutil attach -noverify -noautofsck $(basename $ONEAPI_INSTALLER_URL)
     sudo /Volumes/$(basename $ONEAPI_INSTALLER_URL .dmg)/bootstrapper.app/Contents/MacOS/bootstrapper --silent --eula accept --components intel.oneapi.mac.mkl.devel
 
-    ONEDNN_VERSION=3.1.1
+    ONEDNN_VERSION=3.5.3
     wget -q https://github.com/oneapi-src/oneDNN/archive/refs/tags/v${ONEDNN_VERSION}.tar.gz
     tar xf *.tar.gz && rm *.tar.gz
     cd oneDNN-*
@@ -49,6 +49,8 @@ else
           -DONEDNN_ENABLE_WORKLOAD=INFERENCE \
           -DONEDNN_ENABLE_PRIMITIVE="CONVOLUTION;REORDER" \
           -DONEDNN_BUILD_GRAPH=OFF \
+          -DONEDNN_ENABLE_JIT_PROFILING=OFF \
+          -DONEDNN_ENABLE_ITT_TASKS=OFF \
           -DOpenMP_C_FLAGS="${OpenMP_C_FLAGS}" \
           -DOpenMP_CXX_FLAGS="${OpenMP_CXX_FLAGS}" \
           -DOpenMP_omp_LIBRARY="${OpenMP_omp_LIBRARY}" \

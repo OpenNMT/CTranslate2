@@ -1,5 +1,6 @@
 #include "random.h"
 
+#include <cstdint>
 #include <memory>
 
 #include "ctranslate2/allocator.h"
@@ -26,12 +27,20 @@ namespace ctranslate2 {
         const size_t blocks = ceil_divide(num_states, num_init_threads);
         _num_states = blocks * num_init_threads;
         _states = static_cast<curandState*>(_allocator.allocate(_num_states * sizeof (curandState)));
-        init_curand_states_kernel<<<blocks, num_init_threads, 0, cuda::get_cuda_stream()>>>(
-          _states, get_random_seed());
+        reseed();
       }
 
       ~ScopedCurandStates() {
         _allocator.free(_states);
+      }
+
+      void reseed() {
+        if (_num_states == 0)
+          return;
+        constexpr size_t num_init_threads = 32;
+        const size_t blocks = _num_states / num_init_threads;
+        init_curand_states_kernel<<<blocks, num_init_threads, 0, cuda::get_cuda_stream()>>>(
+          _states, get_random_seed());
       }
 
       size_t num_states() const {
@@ -49,10 +58,17 @@ namespace ctranslate2 {
     };
 
     static thread_local std::unique_ptr<ScopedCurandStates<curandStatePhilox4_32_10_t>> states;
+    static thread_local uint64_t states_seed_generation = 0;
 
     curandStatePhilox4_32_10_t* get_curand_states(size_t num_states) {
-      if (!states || num_states > states->num_states())
+      const uint64_t current_generation = get_random_seed_generation();
+      if (!states || num_states > states->num_states()) {
         states = std::make_unique<ScopedCurandStates<curandStatePhilox4_32_10_t>>(num_states);
+        states_seed_generation = current_generation;
+      } else if (states_seed_generation != current_generation) {
+        states->reseed();
+        states_seed_generation = current_generation;
+      }
       return states->states();
     }
 

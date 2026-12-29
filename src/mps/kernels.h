@@ -5,7 +5,37 @@
 #include "ctranslate2/types.h"
 
 namespace ctranslate2 {
+  class StorageView;
+
   namespace mps {
+    void snake(const float* x, const float* alpha, float* y,
+               dim_t size, dim_t channels, dim_t time);
+    void convtranspose_pack(const float* x, float* y, dim_t channels, dim_t time,
+                             dim_t start, dim_t count);
+    void convtranspose_col2im(const float* columns, const float* bias, float* y,
+                              dim_t channels, dim_t length, dim_t kernel, dim_t stride,
+                              dim_t padding, dim_t dilation, dim_t start, dim_t count);
+
+    void omnivoice_unmask(const float* logits, const int32_t* metadata, int32_t* ids,
+                          dim_t batch, dim_t books, dim_t time, dim_t vocab,
+                          int32_t mask_id, float guidance, float penalty, float temperature,
+                          uint32_t step, int32_t* invalid_logits);
+
+    void audio_embedding(DataType dtype, const int32_t* ids, const int32_t* mask,
+                          const void* text, const void* audio, void* output,
+                          dim_t batch, dim_t books, dim_t time, dim_t text_vocab,
+                          dim_t audio_vocab, dim_t depth);
+
+    void causal_depthwise_conv1d(const StorageView& input, const StorageView& weight,
+                                 const StorageView* bias, StorageView& history,
+                                 StorageView& output, bool apply_silu);
+
+    void gated_delta_gates(StorageView& a, StorageView& b, const StorageView& neg_exp_a_log,
+                           const StorageView& dt_bias);
+
+    void gated_delta_net(const StorageView& query, const StorageView& key,
+                         const StorageView& value, const StorageView& log_decay,
+                         const StorageView& beta, StorageView& state, StorageView& output);
 
     enum class UnaryOp {
       EXP,
@@ -130,6 +160,10 @@ namespace ctranslate2 {
                                              dim_t k,
                                              int activation);
 
+    void dense_f16_fp32(const float* input, const float16_t* weight,
+                         const float16_t* bias, const float* residual, float* output,
+                         dim_t rows, dim_t columns, dim_t depth);
+
     void gemv(DataType dtype,
               bool transpose_a,
               bool transpose_b,
@@ -189,6 +223,13 @@ namespace ctranslate2 {
                                   dim_t batch_size,
                                   dim_t length,
                                   dim_t vocabulary_size);
+    void mask_attention_window(DataType dtype, void* scores, const int32_t* lengths, dim_t rows,
+                                dim_t queries, dim_t keys, dim_t offset, dim_t window);
+
+    void timestamp_rules(DataType dtype, void* logits, const int32_t* rules,
+                          dim_t batch_size, dim_t vocabulary_size,
+                          dim_t timestamp_begin, dim_t timestamp_end, float mask_value);
+
     void prepare_length_mask(const int32_t* lengths,
                              dim_t batch_size,
                              dim_t num_heads,
@@ -257,6 +298,9 @@ namespace ctranslate2 {
                 dim_t b_block_size,
                 dim_t outer_size);
 
+    void split4(const StorageView& input, StorageView& a, StorageView& b,
+                StorageView& c, StorageView& d, dim_t outer_size);
+
     void split3(DataType dtype,
                 const void* input,
                 void* a,
@@ -321,9 +365,26 @@ namespace ctranslate2 {
                  dim_t depth,
                  bool log);
 
+    void mask_merged_attention(DataType dtype, void* scores,
+                               const int32_t* self_lengths,
+                               const int32_t* memory_lengths, dim_t rows,
+                               dim_t self_size, dim_t memory_size,
+                               dim_t query_size, dim_t offset, dim_t window,
+                               dim_t right_window);
+
     // Computes softmax(scale * Q * K^T) * V for contiguous FP16 attention
     // matrices. Returns false when the shape is outside the specialized
     // decoder path so callers can use the generic operators.
+    // Capability only: dispatch also checks shapes, aliases and the disable flag.
+    bool supports_tiled_attention(DataType dtype, dim_t depth);
+
+    // Contiguous BHTD FP32/FP16 attention with optional BHT prefix lengths.
+    // Uses FP32 online softmax without materializing the attention matrix.
+    bool tiled_attention(DataType dtype, const void* queries, const void* keys,
+                         const void* values, const int32_t* lengths, void* output,
+                         dim_t matrix_batch, dim_t queries_length, dim_t keys_length,
+                         dim_t depth, float scale);
+
     bool fused_attention(DataType dtype,
                          const void* queries,
                          const void* keys,
@@ -389,7 +450,8 @@ namespace ctranslate2 {
                   dim_t batch_size,
                   dim_t depth,
                   float epsilon,
-                  bool use_residual);
+                  bool use_residual,
+                  bool round_before_scale = false);
 
     void rotary(DataType dtype,
                 const void* input,
@@ -400,7 +462,8 @@ namespace ctranslate2 {
                 dim_t max_time,
                 dim_t ndims,
                 dim_t depth,
-                bool interleave);
+                bool interleave,
+                bool round_products = false);
 
     void im2col_conv1d(DataType dtype,
                        const void* input,
@@ -423,6 +486,13 @@ namespace ctranslate2 {
                        dim_t rows,
                        dim_t depth,
                        dim_t width);
+
+    void pad1d(const float* input,
+               float* output,
+               dim_t rows,
+               dim_t length,
+               dim_t left,
+               dim_t right);
 
     void top_p_mask(DataType dtype,
                     const void* input,

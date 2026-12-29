@@ -38,12 +38,13 @@ namespace {
   }
 
   models::ModelMemoryReader mixed_fixture(const std::string& policy, bool fp8 = false,
-                                          const std::string& format = "e4m3fn_block128") {
+                                          const std::string& format = "e4m3fn_block128",
+                                          int extra_float_weights = 0) {
     std::string bytes;
     integer(bytes, 6, 4);
     string(bytes, "Drama3Spec");
     integer(bytes, 1, 4);
-    integer(bytes, fp8 ? 9 : 8, 4);
+    integer(bytes, (fp8 ? 9 : 8) + extra_float_weights, 4);
     if (fp8) {
       tensor<int8_t>(bytes, "backbone/layers_0/mlp/experts_0/gate_proj/weight", {2, 2}, 1,
                      {0x38, 0x40, -72, -64});
@@ -65,6 +66,9 @@ namespace {
     tensor<float>(bytes, "backbone/norm/weight", {2}, 0, {.25f, -.5f});
     tensor<float>(bytes, "codec/quantizer/upsample/0/1/pwconv1/weight", {2, 2}, 0,
                   {.125f, -.375f, .5f, .75f});
+    for (int i = 0; i < extra_float_weights; ++i)
+      tensor<float>(bytes, "backbone/layers_0/mlp/extra_" + std::to_string(i) + "/weight", {2, 2},
+                    0, {.125f, -.375f, .5f, .75f});
     integer(bytes, 0, 4);
     models::ModelMemoryReader reader("mixed_precision_fixture");
     reader.register_file("model.bin", std::move(bytes));
@@ -125,6 +129,14 @@ TEST(Drama3MixedPrecisionTest, SourceFp8RejectsAmbiguousPolicy) {
                std::invalid_argument);
 }
 
+TEST(Drama3MixedPrecisionTest, DefaultComputeTypeDoesNotDependOnVariableOrder) {
+  // Many float weights next to one int8 weight: the inferred type must be INT8
+  // wherever the int8 weight lands in the variable index.
+  auto reader = mixed_fixture("standard", false, "e4m3fn_block128", 32);
+  const auto model = models::Model::load(reader, Device::CPU, 0, ComputeType::DEFAULT);
+  EXPECT_EQ(model->saved_compute_type(), ComputeType::INT8_FLOAT32);
+}
+
 TEST(Drama3MixedPrecisionTest, StandardComputeTypesUseBackendResolutionAndDense) {
   for (bool fp8 : {false, true}) {
     for (const auto* compute : {"default", "auto", "float32", "int8", "int8_float32", "int16",
@@ -161,8 +173,7 @@ TEST(Drama3MixedPrecisionTest, StandardComputeTypesUseBackendResolutionAndDense)
 }
 
 TEST(Drama3MixedPrecisionTest, GpuProjectionsMatchCpuWithCachedAndSelectedWeights) {
-  if (!get_device_count(Device::CUDA))
-    GTEST_SKIP() << "No CUDA/HIP device";
+  SKIP_IF_NO_DEVICE(Device::CUDA);
   const std::string scope = "backbone/layers_0/mlp/experts_0/gate_proj";
   for (int index = 0; index < get_device_count(Device::CUDA); ++index) {
     const ScopedDeviceSetter setter(Device::CUDA, index);

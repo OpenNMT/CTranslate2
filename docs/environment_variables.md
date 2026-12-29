@@ -13,6 +13,15 @@ import ctranslate2
 Boolean environment variables can be enabled with `"1"` or `"true"`.
 ```
 
+## `CT2_CPU_ALLOCATOR_CACHE_MB`
+
+Set the maximum amount of freed CPU buffer memory to retain for reuse, in MiB.
+The cache is disabled by default (`0`). If enabling it, we recommend a value
+up to `1024`. This setting applies only to CPU allocations.
+
+glibc can retain temporary host memory after GPU model loading even when this
+cache is disabled. See {ref}`memory:host memory after gpu model loading on linux`.
+
 ## `CT2_CUDA_ALLOCATOR`
 
 Allocating memory on the GPU with `cudaMalloc` is costly and is best avoided in high-performance code. For this reason CTranslate2 integrates caching allocators which enable a fast reuse of previously allocated buffers. The following allocators are integrated:
@@ -51,6 +60,15 @@ export CT2_CUDA_CACHING_ALLOCATOR_CONFIG=8,3,7,6291455
 
 See the description of each parameter in the [allocator implementation](https://github.com/NVIDIA/cub/blob/main/cub/util_allocator.cuh).
 
+## `CT2_USE_FUSED_TIMESTAMP_RULES`
+
+Control the use of optimized Whisper timestamp rules on every backend. Enabled
+by default when unset. Only `1`, `true` and `TRUE` enable the optimized path.
+Any other value, including `0`, `false` or `yes`, selects the common
+implementation based on token masking and log-softmax, for troubleshooting or
+numerical comparisons.
+This setting is read once per timestamp-enabled generation request.
+
 ```{attention}
 **Apple Metal (experimental).** The `CT2_MPS_*` variables below configure the experimental Apple Metal (MPS) backend. It is included in Apple Silicon Python wheels and can be enabled in source builds with `-DWITH_MPS=ON`. It remains an explicit runtime opt-in with `device="mps"`; `device="auto"` continues to select CPU. The variables and their defaults may change.
 ```
@@ -72,6 +90,14 @@ which keeps useful CPU/GPU overlap while bounding Metal temporary resources on
 unified-memory systems. Increasing this value can help large-memory devices,
 but should be validated with cold, end-to-end inference rather than GEMM-only
 benchmarks.
+
+## `CT2_MPS_DISABLE_TILED_ATTENTION`
+
+Set to `1` to disable the opt-in tiled bidirectional attention kernels and use
+generic attention instead. The default is `0` (tiled attention is not disabled,
+but still requires an explicit opt-in and supported hardware, dtype and shape).
+Use this switch to compare attention performance or investigate numerical or
+driver issues. It does not enable tiled attention for any model.
 
 ## `CT2_MPS_PROFILE`
 
@@ -136,6 +162,17 @@ memory-mapped; floating-point CPU weights remain resident.
 
 This limits the expert cache, not total VRAM or RAM. Other weights, inference
 state, temporary allocations, and allocator overhead require additional memory.
+
+## `CT2_OMNIVOICE_CUDA_GRAPH`
+
+Control CUDA graph replay for OmniVoice on NVIDIA GPUs. Enabled by default, and
+only used with the `cuda_malloc_async` allocator. Set to `0` to disable it.
+
+## `CT2_OMNIVOICE_FUSED_ATTENTION`
+
+Control fused attention for OmniVoice on NVIDIA GPUs. Enabled by default in
+builds with FlashAttention, for supported hardware and compute types. Set to `0`
+to use generic attention.
 
 ## `CT2_PACKED_GEMM`
 

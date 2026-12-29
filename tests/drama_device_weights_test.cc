@@ -49,8 +49,7 @@ TEST(DramaDeviceWeightsTest, ConcurrentPreparationAndLastOwnerEviction) {
 }
 
 TEST(DramaDeviceWeightsTest, GpuReplicaMemoryAndConcurrentExecution) {
-  if (!get_device_count(Device::CUDA))
-    GTEST_SKIP() << "No CUDA/HIP device";
+  SKIP_IF_NO_DEVICE(Device::CUDA);
   const ScopedDeviceSetter setter(Device::CUDA, 0);
   SharedWeightsModel model;
   for (const auto type : {ComputeType::FLOAT32, ComputeType::FLOAT16, ComputeType::INT8_FLOAT32}) {
@@ -117,8 +116,7 @@ TEST(DramaDeviceWeightsTest, GpuReplicaMemoryAndConcurrentExecution) {
 }
 
 TEST(DramaDeviceWeightsTest, SelectedGpuWeightsShareOnlyMatchingSelections) {
-  if (!get_device_count(Device::CUDA))
-    GTEST_SKIP() << "No CUDA/HIP device";
+  SKIP_IF_NO_DEVICE(Device::CUDA);
   const ScopedDeviceSetter setter(Device::CUDA, 0);
   SharedWeightsModel model(16);
   layers::DramaExecutionOptions options;
@@ -143,8 +141,7 @@ TEST(DramaDeviceWeightsTest, SelectedGpuWeightsShareOnlyMatchingSelections) {
 }
 
 TEST(DramaDeviceWeightsTest, ImmutableParametersShareUploadsAcrossReplicas) {
-  if (!get_device_count(Device::CUDA))
-    GTEST_SKIP() << "No CUDA/HIP device";
+  SKIP_IF_NO_DEVICE(Device::CUDA);
   const ScopedDeviceSetter setter(Device::CUDA, 0);
   layers::DramaExecutionOptions options;
   options.device = Device::CUDA;

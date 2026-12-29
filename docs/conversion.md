@@ -6,11 +6,14 @@ The core CTranslate2 implementation is framework agnostic. The logic that is spe
 
 The Python module includes a [conversion API](python/ctranslate2.converters.rst) and conversion scripts for multiple frameworks:
 
+* Eole (`ct2-eole-converter --model_path <model_dir> --output_dir <output_dir>`). Requires the `eole` package. Rotary and ALiBi position encodings are not supported for encoder-decoder models.
 * [Fairseq](guides/fairseq.md)
 * [Marian](guides/marian.md)
 * [OpenNMT-py](guides/opennmt_py.md)
 * [OpenNMT-tf](guides/opennmt_tf.md)
 * [OPUS-MT](guides/opus_mt.md)
+* [OmniVoice](guides/omnivoice.md)
+* [Silero VAD](guides/silero_vad.md)
 * [Transformers](guides/transformers.md)
 
 ## Model structure

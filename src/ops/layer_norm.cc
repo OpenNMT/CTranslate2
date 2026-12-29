@@ -5,6 +5,15 @@
 namespace ctranslate2 {
   namespace ops {
 
+    // The kernels read size values from each parameter.
+    static void check_parameter_sizes(const StorageView* beta,
+                                      const StorageView* gamma,
+                                      const dim_t size) {
+      if ((beta && beta->size() != size) || (gamma && gamma->size() != size))
+        throw std::invalid_argument("LayerNorm: beta and gamma must have size "
+                                    + std::to_string(size));
+    }
+
     LayerNorm::LayerNorm(const dim_t axis, const float epsilon)
       : _axis(axis)
       , _epsilon(epsilon)
@@ -53,6 +62,7 @@ namespace ctranslate2 {
                                              const StorageView& bias,
                                              const StorageView& residual,
                                              StorageView& output) const {
+      check_parameter_sizes(&beta, &gamma, input.dim(-1));
       bool supported = false;
       DEVICE_DISPATCH(input.device(),
                       supported = try_fused_bias_residual<D>(beta,
@@ -88,6 +98,7 @@ namespace ctranslate2 {
 
       const dim_t axis = _axis < 0 ? input.rank() + _axis : _axis;
       const dim_t axis_size = input.dim(axis);
+      check_parameter_sizes(beta, gamma, axis_size);
 
       dim_t inner_size = 1;
       dim_t outer_size = 1;

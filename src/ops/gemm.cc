@@ -3,6 +3,13 @@
 #include "ctranslate2/ops/bias_add.h"
 
 #include "dispatch.h"
+#include "storage_view_overlap.h"
+
+#ifdef CT2_WITH_MPS
+#  include "mps/kernels.h"
+#elif defined(CT2_WITH_CUDA)
+#  include "gemm_gpu.h"
+#endif
 
 namespace ctranslate2 {
   namespace ops {
@@ -40,26 +47,6 @@ namespace ctranslate2 {
       , _a_is_packed(a_is_packed)
       , _b_is_packed(b_is_packed)
     {
-    }
-
-    template<>
-    bool Gemm::try_compute_with_epilogue<Device::CPU>(const StorageView&,
-                                                       const StorageView&,
-                                                       StorageView&,
-                                                       const StorageView*,
-                                                       const StorageView*,
-                                                       const StorageView*) const {
-      return false;
-    }
-
-    template<>
-    bool Gemm::try_compute_with_epilogue<Device::CUDA>(const StorageView&,
-                                                        const StorageView&,
-                                                        StorageView&,
-                                                        const StorageView*,
-                                                        const StorageView*,
-                                                        const StorageView*) const {
-      return false;
     }
 
     template<>
@@ -111,16 +98,52 @@ namespace ctranslate2 {
                           const StorageView* residual) const {
       PROFILE("Gemm");
 
-      bool fused = false;
-      DEVICE_DISPATCH(a.device(),
-                      fused = try_compute_with_epilogue<D>(a,
-                                                           b,
-                                                           c,
-                                                           a_shift_compensation,
-                                                           bias,
-                                                           residual));
-      if (fused)
+#ifdef CT2_WITH_MPS
+      using mps::dense_f16_fp32;
+      if (a.device() == Device::MPS
+          && try_compute_with_epilogue<Device::MPS>(a, b, c, a_shift_compensation, bias, residual))
         return;
+#endif
+
+#if defined(CT2_WITH_CUDA) || defined(CT2_WITH_MPS)
+      // GPU Dense projections with FP32 activations and FP16 weights.
+      if (a.device() != Device::CPU && a.dtype() == DataType::FLOAT32
+          && b.dtype() == DataType::FLOAT16 && c.dtype() == DataType::FLOAT32
+          && !_trans_a && _trans_b && !_a_is_packed && !_b_is_packed
+          && _alpha == 1 && _beta == 0 && !a_shift_compensation) {
+        if (a.rank() < 2 || b.rank() != 2 || a.dim(-1) <= 0 || b.dim(1) != a.dim(-1))
+          throw std::invalid_argument("Invalid mixed-precision GEMM dimensions");
+        const dim_t k = a.dim(-1), n = b.dim(0), m = a.size() / k;
+        const auto device = a.device();
+        if (b.device() != device || c.device() != device
+            || (bias && (bias->device() != device || bias->size() != n))
+            || (residual && (residual->device() != device || residual->size() != m * n)))
+          throw std::invalid_argument("Incompatible mixed-precision GEMM operands");
+
+        // Finish reading aliased inputs before replacing the output.
+        const bool in_place = input_aliases_output(a, c) || input_aliases_output(b, c)
+          || (bias && input_aliases_output(*bias, c))
+          || (residual && input_aliases_output(*residual, c));
+        StorageView temporary(DataType::FLOAT32, device);
+        StorageView& output = in_place ? temporary : c;
+        Shape shape(a.shape());
+        shape.back() = n;
+        output.resize(std::move(shape));
+        if (m && n) {
+          // Apply float bias and residual together to preserve addition order.
+          const bool float_bias = bias && bias->dtype() == DataType::FLOAT32;
+          dense_f16_fp32(a.data<float>(), b.data<float16_t>(),
+                         bias && !float_bias ? bias->data<float16_t>() : nullptr,
+                         residual && !float_bias ? residual->data<float>() : nullptr,
+                         output.data<float>(), m, n, k);
+          apply_bias_and_activation(output, float_bias ? bias : nullptr, _activation_type,
+                                    float_bias ? residual : nullptr);
+        }
+        if (in_place)
+          c = std::move(temporary);
+        return;
+      }
+#endif
 
       switch (a.dtype()) {
       case DataType::INT8:

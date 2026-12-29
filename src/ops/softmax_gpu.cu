@@ -204,14 +204,17 @@ namespace at {
       // forward pointers to batch[blockIdx.x]
       // each block handles a sample in the mini-batch
       const index_t row = blockIdx.x;
-      input += row * classes;
-      output += row * classes;
+      input += static_cast<size_t>(row) * classes;
+      output += static_cast<size_t>(row) * classes;
 
       index_t size = classes;
       if (lengths)
       {
         // Directly set 0 in output for out of range positions.
-        size = lengths[row];
+        // Prefix counts use the same clamped contract as tiled attention.
+        // In particular, a negative count must not index before the row.
+        const int32_t length = lengths[row];
+        size = length <= 0 ? index_t(0) : (length < classes ? index_t(length) : classes);
         for (index_t i = size + threadIdx.x; i < classes; i += blockDim.x)
           output[i] = 0.f;
       }

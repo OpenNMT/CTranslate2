@@ -25,4 +25,8 @@ namespace ctranslate2 {
   Allocator& get_allocator();
   Allocator& get_allocator(Device device);
 
+  // Releases unused buffers in the process-wide CTranslate2 CPU cache.
+  // Leaves the backing allocator's cache alone. Does nothing if CPU caching is disabled.
+  void clear_cpu_allocator_cache();
+
 }

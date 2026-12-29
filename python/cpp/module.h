@@ -9,6 +9,7 @@ namespace ctranslate2 {
 
     void register_encoder(py::module& m);
     void register_drama3(py::module& m);
+    void register_omnivoice(py::module& m);
     void register_generation_result(py::module& m);
     void register_generator(py::module& m);
     void register_logging(py::module& m);
@@ -20,6 +21,7 @@ namespace ctranslate2 {
     void register_whisper(py::module& m);
     void register_wav2vec2(py::module& m);
     void register_wav2vec2bert(py::module& m);
+    void register_silero_vad(py::module& m);
     void register_mpi(py::module& m);
 
   }

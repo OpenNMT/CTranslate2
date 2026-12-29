@@ -63,6 +63,21 @@ namespace ctranslate2 {
     }
 
     static void destroy_buffer(void* ptr);
+    static thread_local ScopedBufferRelease* g_buffer_release_scope = nullptr;
+
+    ScopedBufferRelease::ScopedBufferRelease(bool enabled)
+      : _enabled(enabled), _previous(g_buffer_release_scope) {
+      if (_enabled)
+        g_buffer_release_scope = this;
+    }
+
+    ScopedBufferRelease::~ScopedBufferRelease() {
+      if (!_enabled)
+        return;
+      g_buffer_release_scope = _previous;
+      for (void* buffer : _buffers)
+        free_buffer(buffer);
+    }
 
     static std::shared_ptr<std::vector<void*>> mark_inflight(
         std::unordered_set<void*>& active_buffers) {
@@ -740,6 +755,13 @@ namespace ctranslate2 {
     void free_buffer(void* ptr) {
       if (!ptr)
         return;
+
+      if (g_buffer_release_scope) {
+        // Keep the allocator's ownership reference, not only the GPU's use
+        // reference. A new allocation cannot alias these bytes in this scope.
+        g_buffer_release_scope->_buffers.push_back(ptr);
+        return;
+      }
 
       const bool active_on_current_stream = current_stream().has_active_buffer(ptr);
       bool defer = false;

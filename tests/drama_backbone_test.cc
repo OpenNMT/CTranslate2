@@ -213,8 +213,7 @@ TEST(DramaBackboneTest, CandidateHeadValidatesUniqueInRangeIds) {
 // same GPU INT8 Dense projections. Exercise recurrent state, grouped KV heads,
 // rotary positions, selected experts and multi-token prefill followed by decode.
 TEST(DramaBackboneTest, ResidentGpuMatchesHybridProjectionReference) {
-  if (!get_device_count(Device::CUDA))
-    GTEST_SKIP() << "No CUDA/HIP device";
+  SKIP_IF_NO_DEVICE(Device::CUDA);
 
   class Fixture : public models::Model {
   public:

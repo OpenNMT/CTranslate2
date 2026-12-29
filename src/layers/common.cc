@@ -1,6 +1,7 @@
 #include "ctranslate2/layers/common.h"
 
 #include <cmath>
+#include <limits>
 
 #include "ctranslate2/ops/activation.h"
 #include "cpu/backend.h"
@@ -36,8 +37,13 @@ namespace ctranslate2 {
       StorageView input({batch_size, max_length}, int32_t(0));
       for (dim_t i = 0; i < batch_size; ++i) {
         const dim_t length = ids[i].size();
-        for (dim_t t = 0; t < length; ++t)
-          input.at<int32_t>({i, t}) = ids[i][t];
+        for (dim_t t = 0; t < length; ++t) {
+          const size_t id = ids[i][t];
+          if (id > std::numeric_limits<int32_t>::max())
+            throw std::invalid_argument("Token id " + std::to_string(id)
+                                        + " does not fit in int32");
+          input.at<int32_t>({i, t}) = static_cast<int32_t>(id);
+        }
       }
 
       if (lengths)
@@ -49,6 +55,8 @@ namespace ctranslate2 {
     Embeddings::Embeddings(const models::Model& model, const std::string& scope)
       : _embeddings(model.get_variable(scope + "/weight"))
       , _output_type(get_default_float_type(model.effective_compute_type()))
+      , _promote_to_float32(model.device() != Device::CPU
+                           && model.get_flag_with_default("float32_activations", false))
       , _qscale(model.get_variable_if_exists(scope + "/weight_scale"))
     {
     }
@@ -59,6 +67,15 @@ namespace ctranslate2 {
 
     dim_t Embeddings::output_size() const {
       return _embeddings.dim(1);
+    }
+
+    dim_t Embeddings::vocabulary_size() const {
+      return _embeddings.dim(0);
+    }
+
+    void Embeddings::check_ids(const StorageView& ids) const {
+      const StorageView cpu_ids = ids.device() == Device::CPU ? ids : ids.to(Device::CPU);
+      check_token_ids(cpu_ids.data<int32_t>(), cpu_ids.size(), vocabulary_size());
     }
 
     void Embeddings::operator()(const StorageView& ids,
@@ -75,6 +92,10 @@ namespace ctranslate2 {
           _gather_op(*_qscale, ids, scale);
           ops::Dequantize()(gathered, scale, output);
         }
+      } else if (_promote_to_float32) {
+        StorageView gathered(_embeddings.dtype(), output.device());
+        _gather_op(_embeddings, ids, gathered);
+        output = gathered.to(_output_type);
       } else {
         _gather_op(_embeddings, ids, output);
       }
@@ -111,6 +132,11 @@ namespace ctranslate2 {
       };
 
       return size;
+    }
+
+    void ParallelEmbeddings::check_ids(const std::vector<StorageView>& ids) const {
+      for (size_t i = 0; i < std::min(ids.size(), _layers.size()); ++i)
+        _layers[i]->check_ids(ids[i]);
     }
 
     void ParallelEmbeddings::operator()(const std::vector<StorageView>& ids,
@@ -283,6 +309,9 @@ namespace ctranslate2 {
       , _partial_u8_shift_compensation(_weight.device(), DataType::INT32)
       , _output_type(get_default_float_type(model.effective_compute_type()))
       , _quant_method(model.quant_method())
+      , _quant_group_size(_quant_method == models::QUANTIZATION_TYPE::AWQ_GEMV
+                            ? model.config.at("quantization_group_size").get<dim_t>()
+                            : 0)
       , _quantized_gemm(_weight.dtype() == DataType::INT16 || _weight.dtype() == DataType::INT8)
       , _gemm_op(/*alpha=*/1,
                  /*beta=*/0,
@@ -367,35 +396,28 @@ namespace ctranslate2 {
 
         StorageView qinput(_weight.dtype(), device);
         StorageView qinput_scale(_qscale->dtype(), device);
-        const StorageView* pinput = &input;
-
         if (affected_by_tp) {
           StorageView input_reshaped(input.shape(), input.dtype(), input.device());
           Shape shape = input.shape();
-          dim_t batch_size = shape[0];
           dim_t depth = shape[shape.size() - 1];
-          dim_t length = shape[shape.size() - 2];
-          StorageView input_gather_all({1, depth * ScopedMPISetter::getNRanks(), batch_size * length}, input.dtype(), input.device());
+          dim_t rows = input.size() / depth;
+          StorageView input_gather_all({1, depth * ScopedMPISetter::getNRanks(), rows}, input.dtype(), input.device());
           ops::Transpose transpose_op({0, 2, 1});
-          // Transpose input B x L x D -> B x D x L
-          if (batch_size > 1) {
-            input_reshaped.shallow_copy(const_cast<StorageView&>(input));
-            input_reshaped.reshape({1, batch_size * length, depth});
-            pinput = &input_reshaped;
-          }
+          // Flatten leading dimensions before gathering across ranks.
+          input_reshaped.shallow_copy(const_cast<StorageView&>(input));
+          input_reshaped.reshape({1, rows, depth});
           StorageView input_t(input.dtype(), input.device());
-          transpose_op(*pinput, input_t);
+          transpose_op(input_reshaped, input_t);
           ops::GatherAll gather_ops;
           gather_ops(input_t, input_gather_all);
-          input_t.resize({1, batch_size * length, depth * ScopedMPISetter::getNRanks()});
+          input_t.resize({1, rows, depth * ScopedMPISetter::getNRanks()});
           transpose_op(input_gather_all, input_t);
           StorageView qinput_tmp(_weight.dtype(), device);
           _quantize_op(input_t, qinput_tmp, qinput_scale);
           dim_t index = _weight.dim(-1) * ScopedMPISetter::getCurRank();
           dim_t size = _weight.dim(-1);
           ops::Slide(-1, index, size)(qinput_tmp, qinput);
-          if (batch_size > 1)
-            qinput.reshape({batch_size, length, depth});
+          qinput.reshape(shape);
         }
         else {
           _quantize_op(input, qinput, qinput_scale);
@@ -413,10 +435,6 @@ namespace ctranslate2 {
         if (residual)
           ops::Add()(*residual, output, output);
       } else if (_qzero && _qscale) {
-#ifdef CT2_USE_HIP
-        (void)_activation_type;
-        throw std::invalid_argument("AWQ unsupported with ROCm");
-#else
         switch (_quant_method) {
           case models::QUANTIZATION_TYPE::AWQ_GEMM:
             if (input.dim(0) * input.dim(1) >= 1024) {
@@ -439,8 +457,7 @@ namespace ctranslate2 {
             break;
           case models::QUANTIZATION_TYPE::AWQ_GEMV:
           {
-            ops::GemvAwq gemv_awq_op(/*alpha=*/1, /*beta=*/0, /*trans_a=*/false, /*trans_b=*/false,
-              /*a_is_packed=*/false, /*b_is_packed=*/false, _activation_type);
+            ops::GemvAwq gemv_awq_op(_quant_group_size, _activation_type);
             gemv_awq_op(input, *weight, *qscale, *_qzero, output, bias, residual);
             break;
           }
@@ -448,7 +465,6 @@ namespace ctranslate2 {
             throw std::invalid_argument("Dense forward: invalid quantized type,"
                                         "support only ct2 and awq quantization");
         }
-#endif
       } else {
         _gemm_op(input, *weight, output, nullptr, bias, residual);
       }
@@ -477,7 +493,9 @@ namespace ctranslate2 {
     LayerNorm::LayerNorm(const models::Model& model, const std::string& scope)
       : _beta(model.get_variable_if_exists(scope + "/beta"))
       , _gamma(model.get_variable(scope + "/gamma"))
-      , _use_residual(model.get_flag_with_default((scope + "/layer_norm_use_residual"), false)) {
+      , _use_residual(model.get_flag_with_default((scope + "/layer_norm_use_residual"), false))
+      , _round_before_scale(model.config.contains("rms_norm_round_before_scale")
+                            && model.config.at("rms_norm_round_before_scale").get<bool>()) {
       auto epsilon_it = model.config.find("layer_norm_epsilon");
       if (epsilon_it == model.config.end() || epsilon_it->is_null())
         _epsilon = _beta ? 1e-5 : 1e-6;
@@ -498,7 +516,7 @@ namespace ctranslate2 {
         const ops::LayerNorm norm_op(-1, _epsilon);
         norm_op(*_beta, _gamma, input, output);
       } else {
-        const ops::RMSNorm norm_op(_epsilon, _use_residual);
+        const ops::RMSNorm norm_op(_epsilon, _use_residual, _round_before_scale);
         norm_op(_gamma, input, output);
       }
     }

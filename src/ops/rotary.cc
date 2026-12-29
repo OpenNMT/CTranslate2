@@ -5,9 +5,10 @@
 namespace ctranslate2 {
   namespace ops {
 
-    Rotary::Rotary(const dim_t ndims, const bool interleave)
+    Rotary::Rotary(const dim_t ndims, const bool interleave, const bool round_products)
       : _ndims(ndims)
       , _interleave(interleave)
+      , _round_products(round_products)
     {
     }
 
@@ -17,6 +18,12 @@ namespace ctranslate2 {
                             StorageView& output,
                             bool is_transposed) const {
       PROFILE("Rotary");
+
+      const dim_t depth = input.dim(-1);
+      const dim_t ndims = _ndims == 0 ? depth : _ndims;
+      if (ndims < 0 || ndims > depth || ndims % 2 != 0)
+        throw std::invalid_argument("Rotary: cannot rotate " + std::to_string(ndims)
+                                    + " dimensions of an input of depth " + std::to_string(depth));
 
       output.resize_as(input);
 

@@ -41,6 +41,17 @@ namespace ctranslate2 {
     }
 
 
+    void check_gather_indices(const StorageView& indices, const dim_t size) {
+      const auto* data = indices.data<int32_t>();
+      for (dim_t i = 0; i < indices.size(); ++i) {
+        if (data[i] < 0 || data[i] >= size)
+          throw std::invalid_argument("Gather: index " + std::to_string(data[i])
+                                      + " is out of range for a dimension of size "
+                                      + std::to_string(size));
+      }
+    }
+
+
     Gather::Gather(const dim_t axis, const dim_t batch_dims)
       : _axis(axis)
       , _batch_dims(batch_dims) {
@@ -49,6 +60,7 @@ namespace ctranslate2 {
     void Gather::operator()(StorageView& data, const StorageView& input) const {
       if (_axis == 0 && _batch_dims == 0 && support_gather_batch_inplace(data, input)) {
         PROFILE("Gather");
+        check_gather_indices(input, data.dim(0));
         TYPE_DISPATCH(data.dtype(), (gather_batch_inplace<T>(data, input)));
         data.resize(compute_output_shape(data, input, _axis));
       } else {
@@ -81,6 +93,8 @@ namespace ctranslate2 {
 
       const dim_t axis = _axis < 0 ? data.rank() + _axis : _axis;
       output.resize(compute_output_shape(data, input, axis));
+      if (output.empty())
+        return;
       DEVICE_AND_TYPE_DISPATCH(data.device(), data.dtype(),
                                (compute<D, T>(data, input, axis, _batch_dims, output)));
     }

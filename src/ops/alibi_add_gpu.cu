@@ -18,8 +18,8 @@ namespace ctranslate2 {
       const cuda::index_t i = blockIdx.x;
       const cuda::index_t h = (i / query_length) % num_heads;
 
-      input += i * key_length;
-      output += i * key_length;
+      input += static_cast<size_t>(i) * key_length;
+      output += static_cast<size_t>(i) * key_length;
       alibi += h * cached_key_length + alibi_offset;
 
       const cuda::plus<T> add;

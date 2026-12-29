@@ -128,8 +128,9 @@ namespace ctranslate2 {
                                             const bool transpose_b,
                                             const StorageView* bias,
                                             StorageView& y) const {
-      const dim_t batch_size = a_scale.size();
       const dim_t depth = c.dim(-1);
+      // Not a_scale.size(): it is the depth when a is transposed.
+      const dim_t batch_size = depth > 0 ? c.size() / depth : 0;
       dequantize_gemm_output_kernel_wrapper(
         c.data<int32_t>(),
         a_scale.data<float>(),

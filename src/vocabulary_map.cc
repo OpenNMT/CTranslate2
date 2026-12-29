@@ -44,9 +44,12 @@ namespace ctranslate2 {
     _fixed_candidates.insert(vocabulary.eos_id());
 
     // The field marked by the empty string are common tokens that are always candidates.
-    auto it = _map_rules[0].find("");
-    if (it != _map_rules[0].end())
-      _fixed_candidates.insert(it->second.begin(), it->second.end());
+    // An empty map file leaves _map_rules empty, so guard the lookup.
+    if (!_map_rules.empty()) {
+      auto it = _map_rules[0].find("");
+      if (it != _map_rules[0].end())
+        _fixed_candidates.insert(it->second.begin(), it->second.end());
+    }
   }
 
   std::vector<size_t>
