@@ -423,7 +423,7 @@ TEST_P(OpDeviceFPTest, MoeCudaRoutedExpertsMatchCpuForDecodeAndPrefill) {
   const ops::MoeExperts cpu(std::move(host_experts)), cuda(std::move(gpu_experts));
   const auto router = matrix(count, hidden, 31);
   const auto gpu_router = router.to(device);
-  for (dim_t rows : {3, 41}) {
+  for (dim_t rows : {1, 8, 9, 41}) {
     SCOPED_TRACE(rows);
     auto input = matrix(rows, hidden, 19).to(device).to(dtype);
     const auto host_input = input.to_float32().to(Device::CPU);
@@ -435,9 +435,9 @@ TEST_P(OpDeviceFPTest, MoeCudaRoutedExpertsMatchCpuForDecodeAndPrefill) {
     StorageView ids({rows, topk}, DataType::INT32);
     StorageView weights({rows, topk});
     for (dim_t r = 0; r < rows; ++r) {
-      // Expert 0 spans multiple tiles. Experts 1 and 3 remain empty.
+      // Experts 1 and 3 stay empty. Invalid routes must never reach Gather.
       ids.data<int32_t>()[r * topk] = 0;
-      ids.data<int32_t>()[r * topk + 1] = r % 2 == 0 ? 4 : 2;
+      ids.data<int32_t>()[r * topk + 1] = r == 5 ? -1 : (r % 2 == 0 ? 4 : 2);
       weights.data<float>()[r * topk] = .3f;
       weights.data<float>()[r * topk + 1] = .6f;
     }

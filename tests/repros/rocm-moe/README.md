@@ -1,27 +1,32 @@
-# ROCm routed-expert microbenchmark
+# ROCm routed-expert and router microbenchmarks
 
-Run from the CTranslate2 checkout at 5889d4f8 with a ROCm build in build/amd. The build script extracts routing, SwiGLU and combine kernels by line number from this revision. It targets the Radeon 8060S (gfx1151) and the local Clang 21 installation.
+Run from the project root with a ROCm build in `build/amd`, Clang 21 and a Radeon 8060S (gfx1151). The baseline requires commit `5889d4f8` in local Git history. The script extracts its routing kernels by line number. It compiles the current CUDA expert operator in an isolated HIP executable, adapting the warp shuffle for AMD. The installed library still rejects ROCm MoE models.
 
 ```sh
-d=/path/to/benchmark
+d=tests/repros/rocm-moe
 bash "$d/build.sh"
 CT2_CUDA_TRUE_FP16_GEMM=0 "$d/bench" 9 > raw.log 2> runtime.log
-grep -E '^(experts,|[0-9]+,)' raw.log > results.csv
+grep -E '^(experts,|[0-9]+,)' raw.log > prefill.csv
+echo 'experts,h,rows,maxabs,warp_us,gemm_us' > router.csv
+sed -n 's/^router,//p' raw.log >> router.csv
 ```
 
-Each row reports the median of nine synchronized wall-clock samples after two warmups per path. The test rotates measurement order, reuses the weights and generates synthetic inputs and uniform random distinct expert IDs with equal top-k weights. Dimensions are aligned to 64. Inputs and weights use FP16. The primary run uses FP32 accumulation. The script assumes one chunk and measures one layer.
+Each result is the median of nine samples after two warmups. Measurement order rotates. Timings use a host steady clock and stream synchronization because ROCm reported signal timestamp warnings. Runtime logging and concurrent CPU workloads can affect the timings. No NVIDIA kernel was timed.
 
-- wmma_ms includes GPU histogram, offsets, grouping, two AMD WMMA projections with fused SwiGLU, and weighted combination. The HIP adaptation uses four computing waves, a 16 by 64 output tile and 256 threads. It mirrors the CUDA tiling but uses AMD instructions and lane layouts.
-- ct2_ms includes GPU grouping, token index conversion, CT2 Gather, reading offsets on the host, CT2 Expert calls for nonempty groups, and GPU combination. This bypasses the unsupported ROCm model constructor.
-- The two projection columns exclude grouping and combination. CT2 starts with packed input and known offsets. WMMA indexes rows directly.
-- route_sync_ms measures grouping, index conversion, Gather, offset transfer and synchronization together. Independent medians are not additive.
-- maxabs and relL2 compare combined outputs. They measure disagreement between implementations, not error against a high precision reference.
+## Routed prefill
 
-The router, top-k selection, shared expert, attention, decode and model loading are excluded. No NVIDIA kernel was timed. ROCm emitted signal timestamp warnings, so timings use the host steady clock and explicit stream synchronization. Runtime logging overhead can affect short operations.
+The benchmark measures one layer with synthetic FP16 inputs and weights. Each token gets distinct random expert IDs with equal weights. This excludes the router, top-k, shared expert, attention and model loading.
 
-## Saved runs
+- `wmma_ms` includes GPU grouping, two AMD WMMA projections with fused SwiGLU and weighted combination. The baseline adapts the original CUDA tiling to AMD instructions and lane layouts.
+- `ct2_ms` invokes the current routed operator, including chunking, GPU grouping, host reads of expert offsets, Gather, CT2 expert calls and combination. FP16 projection GEMMs accumulate in FP32.
+- The projection-only columns measure unchunked projections separately. CT2 starts with packed input and known offsets. WMMA indexes rows directly.
+- `route_sync_ms` measures the prototype's separate grouping, token conversion, Gather and offset transfer. Independent medians are not additive.
+- `maxabs` and `relL2` measure disagreement between the two combined outputs.
 
-- shared32.csv uses CT2_CUDA_TRUE_FP16_GEMM=0, matching the WMMA kernel's FP32 accumulation.
-- shared16.csv uses CT2_CUDA_TRUE_FP16_GEMM=1, the local CT2 default. The WMMA path still accumulates in FP32.
+## Router
 
-Each file has its own measured baseline. Compare columns within the same file. Differences of a few percent can fall within run-to-run variation.
+Each sample averages 100 calls. The production router uses a warp kernel for up to eight rows and reads FP16 inputs directly. The comparison path converts them to FP32 before GEMM. Both use FP32 router weights. The timings include conversion and exclude top-k and expert execution.
+
+## Historical runs
+
+`shared32.csv` and `shared16.csv` are earlier prototype measurements with FP32 and FP16 GEMM accumulation respectively. That prototype used one chunk. Compare columns within the same run.

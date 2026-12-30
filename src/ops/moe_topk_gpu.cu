@@ -35,8 +35,8 @@ namespace ctranslate2 {
 
       __global__ void route(const float* logits, int32_t* indices, float* weights, dim_t experts,
                             dim_t k, bool normalize_selected) {
-        // Parallel selection preserves the lowest-index tie ordering. Normalization
-        // retains the original sequential double-precision arithmetic.
+        // Parallel selection preserves the lowest-index tie ordering. Full softmax
+        // reduces in parallel, selected softmax sums in rank order.
         using Reduction = cub::BlockReduce<RoutingCandidate, routing_threads>;
         __shared__ typename Reduction::TempStorage temporary;
         const dim_t row = blockIdx.x;
@@ -84,11 +84,7 @@ namespace ctranslate2 {
     void MoeTopK::compute(const StorageView& logits, StorageView& indices,
                           StorageView& weights) const {
       const bool normalize_selected = _signed_k > 0;
-      const dim_t k = normalize_selected ? _signed_k : -_signed_k;
-      indices.resize({logits.dim(0), k});
-      weights.resize({logits.dim(0), k});
-      if (logits.empty())
-        return;
+      const dim_t k = indices.dim(1);
       route<<<logits.dim(0), routing_threads, 0, cuda::get_cuda_stream()>>>(
           logits.data<T>(), indices.data<int32_t>(), weights.data<T>(), logits.dim(1), k,
           normalize_selected);

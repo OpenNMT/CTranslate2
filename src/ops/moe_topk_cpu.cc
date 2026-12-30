@@ -18,9 +18,7 @@ namespace ctranslate2 {
       const dim_t rows = router_logits.dim(0);
       const dim_t experts = router_logits.dim(1);
       const bool normalize_selected = _signed_k > 0;
-      const dim_t k = normalize_selected ? _signed_k : -_signed_k;
-      expert_indices.resize({rows, k});
-      routing_weights.resize({rows, k});
+      const dim_t k = expert_indices.dim(1);
       auto* indices = expert_indices.data<int32_t>();
       auto* weights = routing_weights.data<T>();
       cpu::parallel_for(0, rows, 1, [&](dim_t begin, dim_t end) {

@@ -8,9 +8,7 @@ namespace ctranslate2 {
                                               StorageView& indices,
                                               StorageView& weights) const {
       const bool normalize_selected = _signed_k > 0;
-      const dim_t k = normalize_selected ? _signed_k : -_signed_k;
-      indices.resize({logits.dim(0), k});
-      weights.resize(indices.shape());
+      const dim_t k = indices.dim(1);
       mps::moe_topk(logits.data<float>(), indices.data<int32_t>(),
                     weights.data<float>(), logits.dim(0), logits.dim(1), k, normalize_selected);
     }

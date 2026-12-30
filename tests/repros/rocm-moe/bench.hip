@@ -2,6 +2,7 @@
 #include <hip/hip_fp16.h>
 #include <ctranslate2/ops/moe_experts.h>
 #include <ctranslate2/ops/gather.h>
+#include <ctranslate2/ops/gemm.h>
 #include <chrono>
 #include <iostream>
 #include <numeric>
@@ -12,7 +13,7 @@ using namespace ctranslate2;
 namespace ctranslate2::cuda { hipStream_t get_cuda_stream(); bool use_true_fp16_gemm(); }
 constexpr int tile=16;
 #define CHECK(x) do {auto rc=(x);if(rc!=hipSuccess)throw std::runtime_error(hipGetErrorString(rc));}while(0)
-#include "kernels.h"
+#include <kernels.h>
 using H=_Float16;
 using V=H __attribute__((ext_vector_type(16)));
 using F=float __attribute__((ext_vector_type(8)));
@@ -79,6 +80,7 @@ int main(int argc,char**argv){
  std::cerr<<prop.name<<" "<<prop.gcnArchName<<" true_fp16="<<cuda::use_true_fp16_gemm()<<"\n";
  std::cout<<"experts,k,h,w,rows,active,maxabs,relL2,wmma_ms,ct2_ms,wmma_proj_ms,ct2_proj_ms,route_sync_ms"<<std::endl;
  int N=argc>1?atoi(argv[1]):9;
+ if(N<1)return 1;
  for(auto [E,K,h,w]:std::vector<std::array<int,4>>{{8,2,4096,14336},{64,4,2048,1408},{128,8,2048,768}}){
  std::vector<std::array<StorageView,3>> dev(E);
  std::vector<ops::MoeExperts::Expert> experts(E);
@@ -91,6 +93,33 @@ int main(int argc,char**argv){
  StorageView table({int(ptr.size()*sizeof(void*))},DataType::INT8,G);
  CHECK(hipMemcpyAsync(table.buffer(),ptr.data(),ptr.size()*sizeof(void*),hipMemcpyHostToDevice,s));
  sync();
+ for (int rows : {1, 4, 8}) {
+   StorageView input({rows,h},D,G), router({E,h},DataType::FLOAT32,G);
+   StorageView logits({rows,E},DataType::FLOAT32,G);
+   fill<<<(input.size()+255)/256,256,0,s>>>((H*)input.buffer(),input.size(),987,1.f);
+   auto tmp=StorageView({E,h},D,G);
+   fill<<<(tmp.size()+255)/256,256,0,s>>>((H*)tmp.buffer(),tmp.size(),111,1.f/sqrtf(h));
+   router=tmp.to_float32();
+   auto warp = [&] { ops::MoeRouter()(input, router, logits); };
+   auto gemm = [&] { ops::Gemm(1, 0, false, true)(input.to_float32(), router, logits); };
+   warp();sync();auto ref=logits.to_vector<float>();
+   gemm();sync();auto val=logits.to_vector<float>();
+   float mx=0;
+   for(int j=0;j<rows*E;++j)mx=std::max(mx,std::abs(ref[j]-val[j]));
+   if(!(mx<1e-4f))return 4;
+   std::vector<double> times[2];
+   for(int j=-2;j<N;++j)for(int q=0;q<2;++q){
+     int i=(j+q+2)%2;
+     auto t=std::chrono::steady_clock::now();
+     for(int r=0;r<100;++r){if(i)gemm();else warp();}
+     sync();
+     if(j>=0)times[i].push_back(std::chrono::duration<double,std::micro>(std::chrono::steady_clock::now()-t).count()/100);
+   }
+   std::cout<<"router,"<<E<<","<<h<<","<<rows<<","<<mx;
+   for(auto& v:times){std::sort(v.begin(),v.end());std::cout<<","<<v[N/2];}
+   std::cout<<std::endl;
+ }
+ const ops::MoeExperts routed(experts);
  for(int R:{32,128,512}){
  int A=R*K,B=(A+255)/256;
  StorageView x({R,h},D,G),mid({A,w},D,G),y({A,h},D,G),out({R,h},D,G),packed(D,G);
@@ -98,7 +127,7 @@ int main(int argc,char**argv){
  std::mt19937 rng(42);std::vector<int> choices(E),idx;
  std::iota(choices.begin(),choices.end(),0);
  for(int i=0;i<R;i++){std::shuffle(choices.begin(),choices.end(),rng);idx.insert(idx.end(),choices.begin(),choices.begin()+K);}
- auto ids=StorageView({A},idx).to(G); auto wt=StorageView({A},1.f/K).to(G);
+ auto ids=StorageView({R,K},idx).to(G); auto wt=StorageView({R,K},1.f/K).to(G);
  StorageView plan({3*E+2+2*A},DataType::INT32,G),tok({A},DataType::INT32,G);
  int *cur=plan.data<int>(),*off=cur+E,*tiles=off+E+1,*perm=tiles+E+1,*inv=perm+A;
  std::vector<int> host(E+1);
@@ -133,18 +162,18 @@ int main(int argc,char**argv){
  };
  auto run=[&](int i){
  if(i==0){route();mma();finish();}
- if(i==1){route();gather();read();blas();finish();}
+ if(i==1)routed(x,ids,wt,out);
  if(i==2)mma();
  if(i==3)blas();
  if(i==4){route();gather();read();}
  sync();
  };
  run(0);auto a=out.to(Device::CPU).to(DataType::FLOAT32);
- run(1);auto b=out.to(Device::CPU).to(DataType::FLOAT32);
+ run(4);run(1);auto b=out.to(Device::CPU).to(DataType::FLOAT32);
  double err=0,ref=0,mx=0;
  for(int i=0;i<R*h;i++){double v=a.data<float>()[i],diff=v-b.data<float>()[i];err+=diff*diff;ref+=v*v;mx=std::max(mx,std::abs(diff));}
  double rel=sqrt(err/ref);
- if(!(rel<0.05)){std::cerr<<"mismatch "<<mx<<" "<<rel<<std::endl;return 2;}
+ if(!(rel<0.002)){std::cerr<<"mismatch "<<mx<<" "<<rel<<std::endl;return 2;}
  int active=0;for(int i=0;i<E;i++)active+=host[i+1]>host[i];
  std::vector<double> times[5];
  for(int j=-2;j<N;j++)for(int q=0;q<5;q++){
