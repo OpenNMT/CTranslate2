@@ -23,12 +23,6 @@ namespace ctranslate2 {
         return blocks;
       }
 
-      template <typename T>
-      __device__ T swiglu(float gate, float up) {
-        gate = float(T(gate));
-        return T(float(T(gate / (1.f + expf(-gate)))) * float(T(up)));
-      }
-
       __device__ float warp_sum(float value) {
         for (int offset = 16; offset; offset /= 2) {
 #ifdef CT2_USE_HIP
@@ -115,8 +109,13 @@ namespace ctranslate2 {
         g = warp_sum(g);
         if (Gated)
           u = warp_sum(u);
-        if (lane == 0)
-          output[assignment * n + column] = Gated ? swiglu<T>(g, u) : T(g);
+        if (lane == 0) {
+          if (Gated) {
+            const T activated = T(cuda::swish_func<T>()(float(T(g))));
+            g = float(activated) * float(T(u));
+          }
+          output[assignment * n + column] = T(g);
+        }
       }
 
       __global__ void count_routes(const int32_t* ids, int32_t* counts,
