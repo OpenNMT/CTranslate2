@@ -242,7 +242,7 @@ def _check_tiny_decoder(
             spec, awq_group_size, backend.endswith("gemv"), floating_projection
         )
     spec.save(tmp_path)
-    generator = _make_generator(
+    generator = ctranslate2.Generator(
         str(tmp_path),
         device=device,
         compute_type=dtype,
@@ -373,15 +373,6 @@ np.savez(sys.argv[2], ids=result.sequences_ids[0], logits=logits)
                 assert token in allowed
 
 
-def _make_generator(model_path, **kwargs):
-    try:
-        return ctranslate2.Generator(model_path, **kwargs)
-    except ValueError as error:
-        if str(error) == "Decoder MoE experts are unavailable on ROCm":
-            pytest.skip(str(error))
-        raise
-
-
 @test_utils.require_cuda
 @pytest.mark.parametrize("dtype", ["float16", "bfloat16"])
 @pytest.mark.parametrize("topk", [2, 4])
@@ -419,7 +410,7 @@ def test_cuda_moe_low_precision_prefill_and_cache(tmp_path, dtype, topk):
     spec.validate()
     spec.optimize(dtype)
     spec.save(tmp_path)
-    generator = _make_generator(
+    generator = ctranslate2.Generator(
         str(tmp_path), device="cuda", compute_type=dtype, inter_threads=1
     )
     prompt = [3 + i % 28 for i in range(29)]

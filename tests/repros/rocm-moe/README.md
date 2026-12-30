@@ -1,6 +1,6 @@
 # ROCm routed-expert and router microbenchmarks
 
-Run from the project root with a ROCm build in `build/amd`, Clang 21 and a Radeon 8060S (gfx1151). The baseline requires commit `5889d4f8` in local Git history. The script extracts its routing kernels by line number. It compiles the current CUDA expert operator in an isolated HIP executable, adapting the warp shuffle for AMD. The installed library still rejects ROCm MoE models.
+Run from the project root with a ROCm build in `build/amd`, Clang 21 and a Radeon 8060S (gfx1151). The baseline requires commit `5889d4f8` in local Git history. The script extracts its routing kernels by line number. It compiles the current GPU expert operator directly with HIP.
 
 ```sh
 d=tests/repros/rocm-moe

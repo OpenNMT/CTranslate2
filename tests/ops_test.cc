@@ -323,21 +323,13 @@ TEST(OpTest, MoeIntegerExpertsReportUnsupportedDevice) {
     expert.validate(DataType::FLOAT32, 4);
     FAIL() << "Expected integer MoE weights to be rejected";
   } catch (const std::invalid_argument& error) {
-#ifdef CT2_USE_HIP
-    EXPECT_STREQ(error.what(), "Decoder MoE experts are unavailable on ROCm");
-#else
     EXPECT_STREQ(error.what(), "CUDA decoder MoE requires FP32, FP16, or BF16 expert weights");
-#endif
   }
 }
 #endif
 
 TEST_P(OpDeviceTest, MoeExpertsReuseFloatingExpertAndSharedAggregation) {
   const auto device = GetParam();
-#ifdef CT2_USE_HIP
-  if (device == Device::CUDA)
-    GTEST_SKIP() << "Decoder MoE experts are unavailable on ROCm";
-#endif
   StorageView gate({4, 3}, .07f, device), up({4, 3}, .11f, device),
     down({3, 4}, .13f, device), input({5, 3}, .2f, device);
   ops::MoeExperts::Expert expert;
@@ -360,10 +352,6 @@ TEST_P(OpDeviceTest, MoeExpertsReuseFloatingExpertAndSharedAggregation) {
 
 TEST_P(OpDeviceTest, MoeExpertsRejectInvalidMetadataShapesAndAliasing) {
   const auto device = GetParam();
-#ifdef CT2_USE_HIP
-  if (device == Device::CUDA)
-    GTEST_SKIP() << "Decoder MoE experts are unavailable on ROCm";
-#endif
   StorageView gate({4, 3}, .07f, device), up({4, 3}, .11f, device),
     down({3, 4}, .13f, device), input({5, 3}, .2f, device);
   ops::MoeExperts::Expert expert;
@@ -393,7 +381,7 @@ class OpDeviceFPTest : public ::testing::TestWithParam<FloatType> {
   }
 };
 
-#if defined(CT2_WITH_CUDA) && !defined(CT2_USE_HIP)
+#if defined(CT2_WITH_CUDA)
 TEST_P(OpDeviceFPTest, MoeCudaRoutedExpertsMatchCpuForDecodeAndPrefill) {
   const auto [device, dtype, tolerance] = GetParam();
   if (device != Device::CUDA

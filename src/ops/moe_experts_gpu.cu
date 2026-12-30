@@ -1,7 +1,5 @@
 #include "ctranslate2/ops/moe_experts.h"
 
-#ifndef CT2_USE_HIP
-
 #include "ctranslate2/ops/gather.h"
 #include "ctranslate2/ops/gemm.h"
 #include "cuda/helpers.h"
@@ -30,8 +28,13 @@ namespace ctranslate2 {
       }
 
       __device__ float warp_sum(float value) {
-        for (int offset = 16; offset; offset /= 2)
+        for (int offset = 16; offset; offset /= 2) {
+#ifdef CT2_USE_HIP
+          value += __shfl_down(value, offset, 32);
+#else
           value += __shfl_down_sync(0xffffffffu, value, offset);
+#endif
+        }
         return value;
       }
 
@@ -273,4 +276,3 @@ namespace ctranslate2 {
     }
   }
 }
-#endif

@@ -32,10 +32,6 @@ namespace ctranslate2 {
         if (!weights[i] || weights[i]->rank() != 2)
           throw std::invalid_argument("Invalid MoE expert matrix");
         const auto& weight = *weights[i];
-#ifdef CT2_USE_HIP
-        if (weight.device() == Device::CUDA)
-          throw std::invalid_argument("Decoder MoE experts are unavailable on ROCm");
-#endif
         const auto* zero = quantization.zeros[i];
         const auto* scale = quantization.scales[i];
         if (!zero) {
@@ -129,7 +125,7 @@ namespace ctranslate2 {
                           : first.weights[0]->dim(1);
       const dim_t intermediate = first.validate(_dtype, _hidden);
       const auto device = first.weights[0]->device();
-#if defined(CT2_WITH_CUDA) && !defined(CT2_USE_HIP)
+#if defined(CT2_WITH_CUDA)
       const bool use_cuda = device == Device::CUDA;
 #else
       const bool use_cuda = false;
@@ -255,7 +251,7 @@ namespace ctranslate2 {
       DEVICE_DISPATCH(shared.device(), compute<D>(shared, gate, output));
     }
 
-#if !defined(CT2_WITH_CUDA) || defined(CT2_USE_HIP)
+#if !defined(CT2_WITH_CUDA)
     template <>
     void MoeExperts::compute<Device::CUDA>(const StorageView&, const StorageView&,
                                            const StorageView&, StorageView&) const {
