@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "cpu/parallel.h"
+#include "moe_routing.h"
 
 namespace ctranslate2 {
   namespace ops {
@@ -37,18 +38,13 @@ namespace ctranslate2 {
           const double maximum = values[order[0]];
           double sum = 0;
           for (dim_t i = 0; i < k; ++i) {
-            const double value = values[order[i]];
-            probabilities[i] = std::isnan(value) || maximum == -INFINITY ? 0.
-              : maximum == INFINITY ? double(value == maximum) : std::exp(value - maximum);
+            probabilities[i] = routing_probability(values[order[i]], maximum);
             sum += probabilities[i];
           }
           if (!normalize_selected) {
             sum = 0;
-            for (dim_t e = 0; e < experts; ++e) {
-              const double value = values[e];
-              sum += std::isnan(value) || maximum == -INFINITY ? 0.
-                : maximum == INFINITY ? double(value == maximum) : std::exp(value - maximum);
-            }
+            for (dim_t e = 0; e < experts; ++e)
+              sum += routing_probability(values[e], maximum);
           }
           for (dim_t i = 0; i < k; ++i) {
             indices[row * k + i] = order[i];

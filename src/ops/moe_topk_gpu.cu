@@ -1,5 +1,6 @@
 #include "ctranslate2/ops/moe_topk.h"
 #include "cuda/helpers.h"
+#include "moe_routing.h"
 
 #ifdef CT2_USE_HIP
 #  include <hipcub/block/block_reduce.hpp>
@@ -27,11 +28,6 @@ namespace ctranslate2 {
       };
 
       constexpr int routing_threads = 256;
-
-      __device__ double routing_probability(double value, double maximum) {
-        return isnan(value) || maximum == -INFINITY ? 0.
-          : maximum == INFINITY ? double(value == maximum) : exp(value - maximum);
-      }
 
       __global__ void route(const float* logits, int32_t* indices, float* weights, dim_t experts,
                             dim_t k, bool normalize_selected) {

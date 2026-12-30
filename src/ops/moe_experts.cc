@@ -140,8 +140,7 @@ namespace ctranslate2 {
               || expert.weights[i]->device_index() != first.weights[0]->device_index())
             throw std::invalid_argument("MoE expert weights must be on the same device");
           if (use_cuda && (expert.packed[i] || expert.quantization.zeros[i]
-                           || (_dtype != DataType::FLOAT32 && _dtype != DataType::FLOAT16
-                               && _dtype != DataType::BFLOAT16)))
+                           || !is_float_type(_dtype)))
             throw std::invalid_argument("CUDA decoder MoE requires FP32, FP16, or BF16 expert weights");
           for (const auto* parameter : {expert.quantization.scales[i],
                                         expert.quantization.zeros[i], expert.shift_compensation[i]})
