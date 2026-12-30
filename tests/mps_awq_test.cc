@@ -89,3 +89,23 @@ TEST(MPSBackendTest, AwqRejectsInvalidShapesDtypesAndAliasing) {
   mps::awq_gemm(empty, w, scales, zeros, output, 64, false);
   EXPECT_EQ(output.shape(), (Shape{1, 0, 64}));
 }
+
+TEST(MPSBackendTest, AwqPreservesSubnormalInputsWithLargeFiniteWeights) {
+  constexpr dim_t k = 64;
+  for (bool gemv_layout : {false, true})
+    for (auto dtype : {DataType::FLOAT16, DataType::FLOAT32})
+      for (dim_t rows : {dim_t(1), dim_t(17)}) {
+        const dim_t n = gemv_layout ? 19 : 80;
+        StorageView weight(gemv_layout ? Shape{n, k / 8} : Shape{k, n / 8},
+                            int32_t(0x11111111), Device::MPS);
+        StorageView scales(gemv_layout ? Shape{n, 1} : Shape{1, n},
+                            float16_t(1024), Device::MPS);
+        StorageView zeros(gemv_layout ? Shape{n, 1} : Shape{1, n / 8}, int32_t(0), Device::MPS);
+        auto input = StorageView({rows, k}, std::ldexp(1.f, -20)).to(dtype).to(Device::MPS);
+        StorageView output(dtype, Device::MPS);
+        mps::awq_gemm(input, weight, scales, zeros, output, 64, gemv_layout);
+        // Every product is 2^-10 and the exact sum is 2^-4. Flushing the
+        // subnormal FP16 input to zero would produce a large relative error.
+        expect_storage_eq(output.to_float32(), StorageView({rows, n}, .0625f), 0.f);
+      }
+}

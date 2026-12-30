@@ -37,10 +37,27 @@ def test_awq_rejects_invalid_group_size(group_size):
         pack_gemm(np.ones((8, 128)), group_size)
 
 
-@pytest.mark.parametrize("value", [np.nan, np.inf, -np.inf, 1e30])
+@pytest.mark.parametrize(
+    "value", [np.nan, np.inf, -np.inf, 1e30, 65504, -65504, 100000, -100000]
+)
 def test_awq_rejects_nonfinite_or_unrepresentable_weights(value):
     with pytest.raises(ValueError):
         pack_gemm(np.full((8, 64), value, np.float32))
+
+
+def test_awq_large_representable_dequantized_weights():
+    values = np.full((8, 64), 65472, np.float32)
+    values[1::2] *= -1
+    weight, scales, zeros = pack_gemm(values)
+    for channel in range(8):
+        shift = 4 * (channel // 2 + channel % 2 * 4)
+        code = (weight.view(np.uint32)[:, 0] >> shift) & 15
+        zero = (zeros.view(np.uint32)[0, 0] >> shift) & 15
+        with np.errstate(over="raise"):
+            decoded = (
+                (code.astype(np.float32) - zero) * np.float32(scales[0, channel])
+            ).astype(np.float16)
+        np.testing.assert_array_equal(decoded, values[channel])
 
 
 def _gemv_layout(spec, group_size):

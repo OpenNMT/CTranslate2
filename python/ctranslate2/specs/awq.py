@@ -40,6 +40,17 @@ def pack_gemm(weight, group_size=64):
     codes = np.rint(
         blocks / scales32[..., None] + zeros.astype(np.float32)[..., None]
     ).clip(0, 15)
+    # Native AWQ rounds decoded weights to FP16. Even a finite input such as
+    # 65504 can overflow after its group scale rounds up to FP16.
+    if (scales32 > np.finfo(np.float16).max / np.float32(15)).any():
+        peak = np.maximum(
+            np.abs(codes.min(-1) - zeros.astype(np.float32)),
+            np.abs(codes.max(-1) - zeros.astype(np.float32)),
+        )
+        with np.errstate(over="ignore"):
+            decoded_peak = (peak * scales32).astype(np.float16)
+        if not np.isfinite(decoded_peak).all():
+            raise ValueError("AWQ dequantized weights are not representable in float16")
 
     def pack_channels(values):
         ordered = values.reshape(values.shape[0], -1, 8)[..., [0, 2, 4, 6, 1, 3, 5, 7]]
