@@ -687,6 +687,39 @@ TEST(MPSBackendTest, FlashDecodeStableLargeScoresMqaAndPoisonedUnusedCache) {
   }
 }
 
+TEST(MPSBackendTest, FlashDecodeUnalignedHalfViewsWithoutOptionalBuffers) {
+  // Metal API validation must accept absent int32 lengths and float workspace
+  // arguments even when the FP16/BF16 query starts at a two-byte offset.
+  for (auto dtype : {DataType::FLOAT16, DataType::BFLOAT16})
+    for (dim_t keys : {dim_t(33), dim_t(257)}) {
+      constexpr dim_t heads = 2, depth = 13;
+      const auto q = signal({1, 1, heads, depth}, dtype, .13f);
+      const auto k = signal({1, keys, 1, depth}, dtype, .07f);
+      const auto v = signal(k.shape(), dtype, .19f);
+      const auto shifted = [dtype](const StorageView& source) {
+        auto data = source.to_float32().to_vector<float>();
+        data.insert(data.begin(), 0.f);
+        return StorageView({dim_t(data.size())}, data).to(dtype).to(Device::MPS);
+      };
+      auto qg = shifted(q), kg = shifted(k), vg = shifted(v), out = shifted(q);
+      const auto at = [](StorageView& x) {
+        return static_cast<char*>(x.buffer()) + 2;
+      };
+      const dim_t splits = (keys + 255) / 256;
+      StorageView workspace({heads * splits * (depth + 2)}, DataType::FLOAT32, Device::MPS);
+      ASSERT_TRUE(mps::flash_decode(dtype, at(qg), at(kg), at(vg), nullptr,
+                                    at(out), splits > 1 ? workspace.data<float>() : nullptr,
+                                    workspace.size(), 1, heads, 1, keys, keys, depth,
+                                    1.f / std::sqrt(float(depth)), keys - 1));
+      auto actual = out.to_float32().to_vector<float>();
+      EXPECT_EQ(actual.front(), 0.f);
+      actual.erase(actual.begin());
+      expect_storage_eq(StorageView(q.shape(), actual),
+                        reference_attention(q, k, v, keys, keys - 1, 0),
+                        dtype == DataType::FLOAT16 ? .002f : .016f);
+    }
+}
+
 TEST(MPSBackendTest, FlashDecodeCooperativeChunksRespectMasksAndTokenOrder) {
   constexpr dim_t batch = 2, queries = 3, heads = 6, kvheads = 2;
   constexpr dim_t valid = 257, capacity = 512, offset = valid - queries;
@@ -769,6 +802,67 @@ TEST(MPSBackendTest,
         out(DataType::FLOAT16, Device::MPS);
     EXPECT_FALSE(ops::FusedAttention()(q, k, v, nullptr, .125f, false, out));
   }
+}
+
+TEST(MPSBackendTest, SharedFlashFallbackPreservesAliasedInputStorage) {
+  for (auto dtype : {DataType::FLOAT32, DataType::FLOAT16}) {
+    SCOPED_TRACE(int(dtype));
+    auto output = StorageView({32}, .2f).to(dtype).to(Device::MPS);
+    StorageView keys(dtype, Device::MPS);
+    keys.view(output.buffer(), {1, 1, 1, 32});
+    auto queries = StorageView({1, 1, dtype == DataType::FLOAT32 ? 33 : 1, 32}, .1f)
+        .to(dtype).to(Device::MPS);
+    auto values = StorageView(keys.shape(), .3f).to(dtype).to(Device::MPS);
+    const auto* allocation = output.buffer();
+    const auto shape = output.shape();
+    EXPECT_FALSE(ops::FusedAttention()(queries, keys, values, nullptr, .125f, false, output));
+    EXPECT_EQ(output.buffer(), allocation);
+    EXPECT_EQ(output.shape(), shape);
+  }
+  // A length mask can reference the output allocation with a different dtype.
+  auto queries = signal({1, 1, 1, 32}, DataType::FLOAT16, .13f).to(Device::MPS);
+  auto keys = signal(queries.shape(), DataType::FLOAT16, .07f).to(Device::MPS);
+  auto values = signal(queries.shape(), DataType::FLOAT16, .19f).to(Device::MPS);
+  StorageView output({2}, float16_t(0), Device::MPS),
+      lengths(DataType::INT32, Device::MPS);
+  lengths.view(output.buffer(), {1, 1, 1});
+  const auto* allocation = output.buffer();
+  EXPECT_FALSE(ops::FusedAttention()(queries, keys, values, &lengths, .125f, false, output));
+  EXPECT_EQ(output.buffer(), allocation);
+  EXPECT_EQ(output.shape(), Shape{2});
+
+  // Exact Q/output aliasing is safe and must retain the optimized path.
+  ASSERT_TRUE(ops::FusedAttention()(queries, keys, values, nullptr, .125f, false, queries));
+  expect_storage_eq(queries.to_float32(), values.to_float32(), 1e-6f);
+}
+
+TEST(MPSBackendTest, CompactFlashRejectsOverlappingKvCachesBeforeAppend) {
+  auto q = signal({1, 1, 1, 32}, DataType::FLOAT16, .13f).to(Device::MPS);
+  auto k = signal(q.shape(), DataType::FLOAT16, .07f).to(Device::MPS);
+  auto v = signal(q.shape(), DataType::FLOAT16, .19f).to(Device::MPS);
+  StorageView backing({1, 513, 1, 32}, float16_t(.5f), Device::MPS);
+  StorageView ck(DataType::FLOAT16, Device::MPS), cv(DataType::FLOAT16, Device::MPS),
+      output(DataType::FLOAT16, Device::MPS);
+  ck.view(backing.buffer(), {1, 512, 1, 32});
+  cv.view(backing.data<float16_t>() + 16, ck.shape());
+  EXPECT_THROW(mps::flash_attention(q, k, v, nullptr, output, &ck, &cv,
+                                   nullptr, true, .125f, 0, 0, true, false),
+               std::invalid_argument);
+  StorageView separate(cv.shape(), float16_t(.5f), Device::MPS);
+  cv = std::move(separate);
+  // Neither a read-only input nor a reusable output may share writable cache
+  // storage, even if clear() has hidden the output's logical elements.
+  for (bool alias_input : {false, true}) {
+    StorageView alias(DataType::FLOAT16, Device::MPS);
+    alias.view(backing.data<float16_t>() + 16, q.shape());
+    if (!alias_input)
+      alias.clear();
+    EXPECT_THROW(mps::flash_attention(alias_input ? alias : q, k, v, nullptr,
+                                     alias_input ? output : alias, &ck, &cv,
+                                     nullptr, true, .125f, 0, 0, true, false),
+                 std::invalid_argument);
+  }
+  expect_storage_eq(backing.to_float32(), StorageView(backing.shape(), .5f), 0.f);
 }
 
 TEST(MPSBackendTest,

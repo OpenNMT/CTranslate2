@@ -148,17 +148,28 @@ bool flash_decode(DataType dtype, const void* queries, const void* keys,
                   cache_bits,
                   uint32_t(key_start),
                   scale};
+  NSUInteger output_offset = 0;
+  id<MTLBuffer> output_buffer = mtl_buffer(output, qbytes, output_offset);
+  if (splits == 1 && output_buffer.length < sizeof(float))
+    return false;
   auto encoder = (__bridge id<MTLComputeCommandEncoder>)compute_encoder();
   [encoder setComputePipelineState:state];
   set_buffer(encoder, queries, qbytes, 0);
   set_buffer(encoder, keys, kvbytes, 1);
   set_buffer(encoder, values, kvbytes, 2);
-  set_buffer(encoder, lengths ? static_cast<const void*>(lengths) : queries,
-             lengths ? matrices * sizeof(int32_t) : sizeof(uint16_t), 3);
-  set_buffer(encoder,
-             splits > 1 ? static_cast<const void*>(workspace) : queries,
-             splits > 1 ? required * sizeof(float) : sizeof(uint16_t), 4);
-  set_buffer(encoder, output, qbytes, 5);
+  // Unused int/float arguments still require aligned bindings. A half view
+  // may start at a two-byte offset, so do not reuse it as a dummy buffer.
+  if (lengths)
+    set_buffer(encoder, lengths, matrices * sizeof(int32_t), 3);
+  else
+    [encoder setBytes:&args.has_lengths length:sizeof(uint32_t) atIndex:3];
+  if (splits > 1)
+    set_buffer(encoder, workspace, required * sizeof(float), 4);
+  else
+    // Unlike lengths, the optional workspace has write access. Reuse the
+    // output allocation at its aligned base; this argument is never accessed.
+    [encoder setBuffer:output_buffer offset:0 atIndex:4];
+  [encoder setBuffer:output_buffer offset:output_offset atIndex:5];
   [encoder setBytes:&args length:sizeof(args) atIndex:6];
   [encoder dispatchThreadgroups:MTLSizeMake(splits, matrices, 1)
           threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
@@ -290,8 +301,12 @@ bool flash_prefill(DataType dtype, const void* queries, const void* keys,
     buffers[i] = mtl_buffer(pointers[i], sizes[i], offsets[i]);
   auto encoder = (__bridge id<MTLComputeCommandEncoder>)compute_encoder();
   [encoder setComputePipelineState:state];
-  for (NSUInteger i = 0; i < 5; ++i)
-    [encoder setBuffer:buffers[i] offset:offsets[i] atIndex:i];
+  for (NSUInteger i = 0; i < 5; ++i) {
+    if (i == 3 && !lengths)
+      [encoder setBytes:&args.has_lengths length:sizeof(uint32_t) atIndex:i];
+    else
+      [encoder setBuffer:buffers[i] offset:offsets[i] atIndex:i];
+  }
   [encoder setBytes:&args length:sizeof(args) atIndex:5];
   const dim_t query_tile = portable ? 4 : 32;
   [encoder dispatchThreadgroups:MTLSizeMake((queries_length + query_tile - 1) / query_tile,

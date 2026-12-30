@@ -1,5 +1,6 @@
 #include "ctranslate2/ops/flash_attention.h"
 #include "ctranslate2/ops/ops.h"
+#include "storage_view_overlap.h"
 #include "mps/flash_attention.h"
 #include "mps/kernels.h"
 #include "mps/utils.h"
@@ -43,6 +44,20 @@ namespace ctranslate2 {
       if (!cached_keys && offset)
         throw std::invalid_argument(
             "MPS FlashAttention offset requires a KV cache");
+      // Cache append mutates storage and growth releases the old allocation.
+      // Distinct StorageView objects can still refer to overlapping buffers.
+      if (cached_keys) {
+        if (ops::storage_views_overlap(*cached_keys, *cached_values))
+          throw std::invalid_argument("MPS key and value caches must not overlap");
+        for (const auto* input : {&queries, &keys, &values, lengths,
+                                  static_cast<const StorageView*>(&output),
+                                  static_cast<const StorageView*>(attention)}) {
+          if (input && (input == cached_keys || input == cached_values ||
+                        ops::storage_views_overlap(*input, *cached_keys) ||
+                        ops::storage_views_overlap(*input, *cached_values)))
+            throw std::invalid_argument("MPS KV caches must not alias attention inputs or outputs");
+        }
+      }
       const dim_t cache_width =
           kv_cache_bits ? packed_kv_row_bytes(depth, kv_cache_bits) : depth;
       if (kv_cache_bits && dtype != DataType::FLOAT16)

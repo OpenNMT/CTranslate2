@@ -1,4 +1,5 @@
 #include "ctranslate2/ops/fused_attention.h"
+#include "storage_view_overlap.h"
 
 #include "mps/kernels.h"
 #include "mps/ops_utils.h"
@@ -74,7 +75,19 @@ namespace ctranslate2 {
       const dim_t num_heads = interleaved_layout ? queries.dim(2) : queries.dim(1);
       const dim_t query_length = interleaved_layout ? queries.dim(1) : queries.dim(2);
       const dim_t matrix_batch = queries.dim(0) * num_heads;
+      if ((queries.dtype() != DataType::FLOAT16 && queries.dtype() != DataType::BFLOAT16)
+          || !std::isfinite(queries_scale) || !queries.buffer()
+          || !keys.buffer() || !values.buffer())
+        return false;
       if (values_lengths && values_lengths->size() != matrix_batch * query_length)
+        return false;
+      // Check before resize_as: output may own storage referenced by an input
+      // view, including a length mask. A failed attempt must leave it intact
+      // for generic attention. Exact in-place Q/output remains supported.
+      if (input_aliases_output(keys, output) || input_aliases_output(values, output)
+          || (values_lengths && input_aliases_output(*values_lengths, output))
+          || (input_aliases_output(queries, output)
+              && (output.buffer() != queries.buffer() || output.size() != queries.size())))
         return false;
       if (_allow_tiled) {
         // Measured FP16 single-tile wins through fewer dispatches. Larger shapes,
@@ -85,8 +98,6 @@ namespace ctranslate2 {
             || query_length < 16 || query_length > 32
             || keys.dim(2) < 16 || keys.dim(2) > 32
             || (queries.dim(3) != 32 && queries.dim(3) != 64)
-            || !std::isfinite(queries_scale)
-            || !queries.buffer() || !keys.buffer() || !values.buffer()
             || (!output.buffer() && !output.empty()))
           return false;
         const auto aligned = [](const StorageView& x) {
@@ -95,22 +106,6 @@ namespace ctranslate2 {
         if (!aligned(queries) || !aligned(keys) || !aligned(values) || !aligned(output)
             || (values_lengths && (!values_lengths->buffer() || !aligned(*values_lengths)
                 || values_lengths->shape() != Shape{queries.dim(0), num_heads, query_length})))
-          return false;
-
-        // Validate views before resize_as: reallocating output could otherwise
-        // invalidate a non-owning input view into its current allocation.
-        const auto overlaps = [&](const StorageView& input) {
-          if (!output.buffer())
-            return false;
-          const auto a = reinterpret_cast<uintptr_t>(input.buffer());
-          const auto b = reinterpret_cast<uintptr_t>(output.buffer());
-          const uint64_t input_bytes = uint64_t(input.size()) * input.item_size();
-          const uint64_t output_bytes = uint64_t(queries.size()) * queries.item_size();
-          return a <= b ? b - a < input_bytes : a - b < output_bytes;
-        };
-        if (overlaps(keys) || overlaps(values) || (values_lengths && overlaps(*values_lengths))
-            || (overlaps(queries)
-                && (output.buffer() != queries.buffer() || output.size() != queries.size())))
           return false;
       }
       output.resize_as(queries);
