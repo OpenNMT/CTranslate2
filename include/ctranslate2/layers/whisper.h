@@ -54,7 +54,7 @@ namespace ctranslate2 {
 
     class WhisperDecoder : public TransformerDecoder {
     public:
-      using TransformerDecoder::TransformerDecoder;
+      WhisperDecoder(const models::Model& model, const std::string& scope);
 
       bool return_normalized_attention() const override {
         return false;
