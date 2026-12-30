@@ -87,16 +87,15 @@ python test_plan/benchmark_llama.py --compare cuda.json --output cuda-comparison
 <p>All 400 outputs per run were included in BLEU. Every run hit the 256-token limit and failed the completeness check. CPU INT8 also lost 1.32 BLEU, exceeding the 0.5-point tolerance. The Transformers reference was paused during GPU testing and shared CPU time with compilation, so its timing is omitted.</p>
 <p>ROCm logged timestamp warnings. Both GPU totals agreed with elapsed time within 0.4%. CT2 used HIP synchronization after each generation. All 29 llama.cpp layers ran on the GPU.</p>
 <h3>Qwen3 and Mixtral · ROCm retry</h3>
-<!-- qwen-progress -->
-<p><strong>Qwen3 CT2 ROCm FP16 · in progress</strong> · 340/400 translations completed.</p>
-<p>CT2 4.9.5 · 5b8e9ba2 · production ROCm wheel. Two allocation attempts ran out of GPU memory. The successful load used <code>HSA_DISABLE_FRAGMENT_ALLOCATOR=1</code> and <code>CT2_CUDA_CACHING_ALLOCATOR_CONFIG=4,3,9,209715200</code>. Conversion loaded FP16 weights and grouped potential duplicates before exact comparison.</p>
-<!-- /qwen-progress -->
-<p>Radeon 8060S · llama.cpp 533fce6b4d61 · Transformers 5.27.1 · 400 sentences each. These timings are preliminary because part of each run overlapped the CT2 wheel build.</p>
-<div><table><thead><tr><th>Model</th><th>Device</th><th>Precision</th><th>GPU layers</th><th>BLEU</th><th>Tokens/s</th><th>Prompt s</th><th>Decode s</th><th>Max RSS (GiB)</th><th>GPU GiB</th><th>Truncated</th></tr></thead><tbody>
-<tr><td>Qwen3-30B-A3B</td><td>GPU (ROCm)</td><td>FP16</td><td>49/49</td><td>37.79</td><td>13.51</td><td>156.58</td><td>1073.44</td><td>1.13</td><td>57.02</td><td>0</td></tr>
-<tr><td>Mixtral-8x7B-Instruct</td><td>GPU (ROCm)</td><td>Q8_0</td><td>33/33</td><td>20.43</td><td>9.46</td><td>193.96</td><td>2804.94</td><td>0.73</td><td>46.86</td><td>1</td></tr>
+<p>Radeon 8060S · 8 CPU threads · Transformers 5.27.1 · 400 translations per run. Both Qwen3 runs finished without empty or truncated outputs. CPU FP32 baselines for these models exceed available RAM.</p>
+<div><table><thead><tr><th>Model</th><th>Engine</th><th>Device</th><th>Precision</th><th>BLEU</th><th>Tokens/s</th><th>Seconds</th><th>Max RSS (GiB)</th><th>GPU GiB</th><th>Truncated</th></tr></thead><tbody>
+<tr><td>Qwen3-30B-A3B</td><td>CT2</td><td>GPU (ROCm)</td><td>FP16</td><td>37.73</td><td>7.37</td><td>2256.20</td><td>57.74</td><td>57.33</td><td>0</td></tr>
+<tr><td>Qwen3-30B-A3B</td><td>llama.cpp</td><td>GPU (ROCm)</td><td>FP16</td><td>37.79</td><td>15.55</td><td>1068.61</td><td>1.13</td><td>57.02</td><td>0</td></tr>
+<tr><td>Mixtral-8x7B-Instruct</td><td>llama.cpp</td><td>GPU (ROCm)</td><td>Q8_0</td><td>20.43</td><td>9.46</td><td>2998.90</td><td>0.73</td><td>46.86</td><td>1</td></tr>
 </tbody></table></div>
-<p>Mixtral added “Note:” in 131 outputs, and sentence 395 reached the limit. BLEU includes these additions. Q8_0 conversion emitted overflow and invalid-cast warnings. A one-layer probe using the pinned Mixtral weights confirmed that the CT2 production ROCm wheel at 5b8e9ba2 rejects INT8 experts. Full FP16 needs about 87 GiB for weights alone, above the 61.4 GiB GPU limit.</p>
+<p><strong>Qwen3 ran 2.11× faster in llama.cpp.</strong> The engines matched on 306 of 400 trimmed translations. The clean llama.cpp rerun reproduced all outputs from the earlier 13.51 tokens/s run during compilation. llama.cpp offloaded 49/49 Qwen3 and 33/33 Mixtral layers. Its Mixtral timing is preliminary because the CT2 build was finishing during the first translations.</p>
+<p>CT2 4.9.5 used the production ROCm wheel from <code>5b8e9ba2</code>. After two out-of-memory failures, the successful run used <code>HSA_DISABLE_FRAGMENT_ALLOCATOR=1</code>, <code>CT2_CUDA_CACHING_ALLOCATOR_CONFIG=4,3,9,209715200</code>, <code>CT2_USE_MKL=0</code> and <code>MKL_DISABLE_FAST_MM=1</code>. The local conversion loaded FP16 weights and grouped possible duplicates before exact comparison. GPU timing used HIP synchronization and a host timer. ROCm logged timestamp warnings.</p>
+<p>Mixtral added “Note:” in 131 outputs, and sentence 395 reached the limit. BLEU includes these additions. Q8_0 conversion emitted overflow and invalid-cast warnings. All stored scales were finite, including 18,048 zeros. A one-layer probe using the pinned Mixtral weights confirmed that the CT2 production ROCm wheel at 5b8e9ba2 rejects INT8 experts. Full FP16 needs about 87 GiB for weights alone, above the 61.4 GiB GPU limit.</p>
 <!-- tokens -->
 <h3>Token counts across 400 translations</h3>
 <div><table><thead><tr><th>Model</th><th>Run</th><th>Prefill tokens</th><th>Decode tokens</th><th>Output tokens</th></tr></thead><tbody>
@@ -105,6 +104,7 @@ python test_plan/benchmark_llama.py --compare cuda.json --output cuda-comparison
 <tr><td>Franken</td><td>CT2 CPU INT8</td><td>17,361</td><td>16,617</td><td>17,017</td></tr>
 <tr><td>Franken</td><td>CT2 ROCm FP16</td><td>17,361</td><td>15,970</td><td>16,370</td></tr>
 <tr><td>Franken</td><td>llama.cpp ROCm</td><td>17,361</td><td>15,738</td><td>16,138</td></tr>
+<tr><td>Qwen3</td><td>CT2 ROCm FP16</td><td>18,961</td><td>16,220</td><td>16,620</td></tr>
 <tr><td>Qwen3</td><td>llama.cpp ROCm</td><td>18,961</td><td>16,218</td><td>16,618</td></tr>
 <tr><td>Mixtral</td><td>llama.cpp ROCm</td><td>19,214</td><td>27,956</td><td>28,356</td></tr>
 </tbody></table></div>
@@ -113,11 +113,14 @@ python test_plan/benchmark_llama.py --compare cuda.json --output cuda-comparison
 <h3 id="phases">Prefill and decode throughput</h3>
 <div><table><thead><tr><th>Model · engine</th><th>Prefill s</th><th>Prefill tok/s</th><th>Decode s</th><th>Decode tok/s</th><th>Time decoding</th></tr></thead><tbody>
 <tr><td>Franken · llama.cpp</td><td>30.78</td><td>564.03</td><td>273.01</td><td>57.65</td><td>89.9%</td></tr>
-<tr><td>Qwen3 · llama.cpp</td><td>156.58</td><td>121.10</td><td>1073.44</td><td>15.11</td><td>87.3%</td></tr>
+<tr><td>Qwen3 · CT2 (estimate)</td><td>561.33</td><td>33.78</td><td>1694.87</td><td>9.57</td><td>75.1%</td></tr>
+<tr><td>Qwen3 · llama.cpp</td><td>147.36</td><td>128.67</td><td>921.25</td><td>17.60</td><td>86.2%</td></tr>
 <tr><td>Mixtral · llama.cpp</td><td>193.96</td><td>99.06</td><td>2804.94</td><td>9.97</td><td>93.5%</td></tr>
 </tbody></table></div>
 <p>llama.cpp reports the two phases directly. Decode rates exclude the first token of each translation. Decoding accounted for 87–94% of llama.cpp time, so improvements to prompt routing alone would affect only a small part of its runtime.</p>
+<p>CT2 prefill is estimated by replaying all 400 prompts with a one-token limit. Subtract this time from the full run to estimate decode time. The replay includes first-token sampling and call overhead. It does not isolate individual kernels.</p>
 <h3 id="analysis">Why llama.cpp may be faster</h3>
+<p><strong>Qwen3 timing breakdown.</strong> Decoding accounts for an estimated 774 seconds (65%) of the 1,188-second gap. Processing the prompt and producing the first token accounts for about 414 seconds (35%). This comparison identifies where to profile. It cannot establish a kernel-level cause.</p>
 <p><strong>MoE routing.</strong> For more than eight rows, <a href="https://github.com/jordimas/CTranslate2/blob/5b8e9ba2/src/ops/moe_experts_gpu.cu#L136-L177">CT2 prefill</a> copies expert offsets to the CPU, waits for the GPU and launches separate operations per active expert. This can leave the GPU waiting between small matrix multiplications. Single-token decoding uses a different path. Profile the synchronization and compare grouped expert operations before attributing the gap to routing.</p>
 <p><strong>General LLM inference.</strong> The llama.cpp logs show Flash Attention and graph reuse on Qwen3 and Mixtral. CT2 uses the default generator with Flash Attention disabled. These differences can affect memory traffic and launch overhead. Timing also differs because CT2 includes the Python call and synchronization while llama.cpp reports server evaluation time. A matched attention setting and identical timing boundaries would isolate these effects.</p>
 <!-- /results -->
