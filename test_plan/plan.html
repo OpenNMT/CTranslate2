@@ -117,7 +117,7 @@ python test_plan/benchmark_llama.py --compare cuda.json --output cuda-comparison
 <tr><td>Qwen3 · llama.cpp</td><td>147.36</td><td>128.67</td><td>921.25</td><td>17.60</td><td>86.2%</td></tr>
 <tr><td>Mixtral · llama.cpp</td><td>193.96</td><td>99.06</td><td>2804.94</td><td>9.97</td><td>93.5%</td></tr>
 </tbody></table></div>
-<p>llama.cpp reports the two phases directly. Decode rates exclude the first token of each translation. Decoding accounted for 87–94% of llama.cpp time, so improvements to prompt routing alone would affect only a small part of its runtime.</p>
+<p>llama.cpp reports the two phases directly. Decode rates exclude the first token of each translation. Decoding accounted for 86–94% of llama.cpp time, so improvements to prompt routing alone would affect only a small part of its runtime.</p>
 <p>CT2 prefill is estimated by replaying all 400 prompts with a one-token limit. Subtract this time from the full run to estimate decode time. The replay includes first-token sampling and call overhead. It does not isolate individual kernels.</p>
 <h3 id="analysis">Why llama.cpp may be faster</h3>
 <p><strong>Qwen3 timing breakdown.</strong> Decoding accounts for an estimated 774 seconds (65%) of the 1,188-second gap. Processing the prompt and producing the first token accounts for about 414 seconds (35%). This comparison identifies where to profile. It cannot establish a kernel-level cause.</p>
