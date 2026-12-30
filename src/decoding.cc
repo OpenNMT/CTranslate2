@@ -928,7 +928,8 @@ namespace ctranslate2 {
 
         if (return_logits_vocab) {
           results[batch_id].logits_vocab.resize(1);
-          results[batch_id].logits_vocab[0].emplace_back(std::move(logits_vec[i]));
+          if (return_prefix || step >= prefix_length)
+            results[batch_id].logits_vocab[0].emplace_back(std::move(logits_vec[i]));
         }
 
         if ((!is_eos(word_id, end_ids) || include_eos_in_hypotheses)
@@ -1254,6 +1255,8 @@ namespace ctranslate2 {
     }
 
     const size_t num_alternatives = start_ids.size();
+    if (num_alternatives == 0)
+      return {};
 
     for (auto& [name, value] : state) {
       if (decoder.replicate_state(name)) {

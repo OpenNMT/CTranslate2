@@ -74,7 +74,7 @@ if(NOT MSVC)
 endif()
 
 if(WITH_MPS)
-  target_sources(ctranslate2_test PRIVATE mps_error_test.cc mps_awq_test.cc)
+  target_sources(ctranslate2_test PRIVATE mps_error_test.cc mps_awq_test.cc mps_moe_test.cc)
 
   add_executable(benchmark_mps
     benchmark_mps.cc
