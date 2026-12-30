@@ -324,6 +324,39 @@ namespace ctranslate2 {
 
   template<>
   template <typename T>
+  void primitives<Device::MPS>::sub_batch_broadcast(const T* a, const T* b, T* c,
+                                                    dim_t a_size, dim_t b_size, bool reverse) {
+    if constexpr (is_mps_float_type_v<T>) {
+      mps::batch_broadcast(DataTypeToEnum<T>::value, mps::BinaryOp::SUB, a, b, c, a_size, b_size, reverse);
+      return;
+    }
+    mps::synchronize("host integer subtract broadcast");
+    for (dim_t i = 0; i < b_size; ++i) {
+      const T value = a[i % a_size];
+      c[i] = reverse ? b[i] - value : value - b[i];
+    }
+  }
+
+  template<>
+  template <typename T>
+  void primitives<Device::MPS>::sub_depth_broadcast(const T* a, const T* b, T* c,
+                                                    dim_t a_size, dim_t b_size, bool reverse) {
+    if (b_size == 0)
+      return;
+    if constexpr (is_mps_float_type_v<T>) {
+      mps::depth_broadcast(DataTypeToEnum<T>::value, mps::BinaryOp::SUB, a, b, c, a_size, b_size, reverse);
+      return;
+    }
+    mps::synchronize("host integer subtract broadcast");
+    const dim_t depth = b_size / a_size;
+    for (dim_t i = 0; i < b_size; ++i) {
+      const T value = a[i / depth];
+      c[i] = reverse ? b[i] - value : value - b[i];
+    }
+  }
+
+  template<>
+  template <typename T>
   void primitives<Device::MPS>::max(T a, const T* x, T* y, dim_t size) {
     if constexpr (is_mps_float_type_v<T>) {
       mps::scalar(DataTypeToEnum<T>::value, mps::BinaryOp::MAX, to_float(a), x, y, size);
@@ -405,6 +438,22 @@ namespace ctranslate2 {
     mps::synchronize("host integer multiply broadcast");
     for (dim_t i = 0; i < b_size; ++i)
       c[i] = a[i % a_size] * b[i];
+  }
+
+  template<>
+  template <typename T>
+  void primitives<Device::MPS>::mul_depth_broadcast(const T* a, const T* b, T* c,
+                                                    dim_t a_size, dim_t b_size) {
+    if (b_size == 0)
+      return;
+    if constexpr (is_mps_float_type_v<T>) {
+      mps::depth_broadcast(DataTypeToEnum<T>::value, mps::BinaryOp::MUL, a, b, c, a_size, b_size);
+      return;
+    }
+    mps::synchronize("host integer multiply broadcast");
+    const dim_t depth = b_size / a_size;
+    for (dim_t i = 0; i < b_size; ++i)
+      c[i] = a[i / depth] * b[i];
   }
 
   template<>
@@ -1052,6 +1101,8 @@ namespace ctranslate2 {
   template void primitives<Device::MPS>::add_depth_broadcast(const T*, const T*, T*, dim_t, dim_t); \
   template void primitives<Device::MPS>::add_block_broadcast(const T*, const T*, T*, dim_t, dim_t, dim_t); \
   template void primitives<Device::MPS>::sub(const T*, const T*, T*, dim_t); \
+  template void primitives<Device::MPS>::sub_batch_broadcast(const T*, const T*, T*, dim_t, dim_t, bool); \
+  template void primitives<Device::MPS>::sub_depth_broadcast(const T*, const T*, T*, dim_t, dim_t, bool); \
   template void primitives<Device::MPS>::min(T, const T*, T*, dim_t); \
   template void primitives<Device::MPS>::min(const T*, const T*, T*, dim_t); \
   template void primitives<Device::MPS>::max(T, const T*, T*, dim_t); \
@@ -1059,6 +1110,7 @@ namespace ctranslate2 {
   template void primitives<Device::MPS>::mul(T, const T*, T*, dim_t); \
   template void primitives<Device::MPS>::mul(const T*, const T*, T*, dim_t); \
   template void primitives<Device::MPS>::mul_batch_broadcast(const T*, const T*, T*, dim_t, dim_t); \
+  template void primitives<Device::MPS>::mul_depth_broadcast(const T*, const T*, T*, dim_t, dim_t); \
   template void primitives<Device::MPS>::penalize_previous_tokens(T*, const T*, const int32_t*, T, dim_t, dim_t, dim_t); \
   template void primitives<Device::MPS>::transpose_2d(const T*, const dim_t*, T*); \
   template void primitives<Device::MPS>::transpose_3d(const T*, const dim_t*, const dim_t*, T*); \

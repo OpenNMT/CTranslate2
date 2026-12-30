@@ -2128,7 +2128,7 @@ BIAS_ADD_KERNEL(bias_add_f32, float, load_value<float>, store_value<float>)
 BIAS_ADD_KERNEL(bias_add_f16, half, load_value<half>, store_value<half>)
 BIAS_ADD_KERNEL(bias_add_bf16, ushort, load_value_bf16, store_value_bf16)
 
-#define BROADCAST_KERNEL(NAME, TYPE, LOAD, STORE)                                      \
+#define BROADCAST_KERNEL(NAME, TYPE, LOAD, STORE, REVERSE_SUBTRACT)                    \
 kernel void NAME(device const TYPE* a [[buffer(0)]],                                   \
                  device const TYPE* b [[buffer(1)]],                                   \
                  device TYPE* c [[buffer(2)]],                                         \
@@ -2145,12 +2145,18 @@ kernel void NAME(device const TYPE* a [[buffer(0)]],                            
   } else {                                                                              \
     ai = (i / args.block) % args.a_size;                                                 \
   }                                                                                     \
-  STORE(c, i, apply_binary(LOAD(a, ai), LOAD(b, i), args.op));                          \
+  if (REVERSE_SUBTRACT)                                                                \
+    STORE(c, i, LOAD(b, i) - LOAD(a, ai));                                              \
+  else                                                                                 \
+    STORE(c, i, apply_binary(LOAD(a, ai), LOAD(b, i), args.op));                         \
 }
 
-BROADCAST_KERNEL(broadcast_f32, float, load_value<float>, store_value<float>)
-BROADCAST_KERNEL(broadcast_f16, half, load_value<half>, store_value<half>)
-BROADCAST_KERNEL(broadcast_bf16, ushort, load_value_bf16, store_value_bf16)
+BROADCAST_KERNEL(broadcast_f32, float, load_value<float>, store_value<float>, false)
+BROADCAST_KERNEL(broadcast_f16, half, load_value<half>, store_value<half>, false)
+BROADCAST_KERNEL(broadcast_bf16, ushort, load_value_bf16, store_value_bf16, false)
+BROADCAST_KERNEL(broadcast_reverse_sub_f32, float, load_value<float>, store_value<float>, true)
+BROADCAST_KERNEL(broadcast_reverse_sub_f16, half, load_value<half>, store_value<half>, true)
+BROADCAST_KERNEL(broadcast_reverse_sub_bf16, ushort, load_value_bf16, store_value_bf16, true)
 
 #define QUANTIZE_KERNEL(NAME, TYPE, LOAD)                                                \
 kernel void NAME(device const TYPE* input [[buffer(0)]],                                \
@@ -5955,7 +5961,8 @@ IM2COL_KERNEL(im2col_conv1d_bf16_u32, ushort, uint)
                          const void* b,
                          void* c,
                          dim_t a_size,
-                         dim_t b_size) {
+                         dim_t b_size,
+                         bool reverse_subtract) {
       StreamGuard stream_guard;
       const size_t element_size = dtype_size(dtype);
       const BroadcastArgs args{static_cast<uint64_t>(a_size),
@@ -5963,7 +5970,7 @@ IM2COL_KERNEL(im2col_conv1d_bf16_u32, ushort, uint)
                                0,
                                op_code(op),
                                0};
-      run_1d(kernel_name("broadcast", dtype),
+      run_1d(kernel_name(reverse_subtract ? "broadcast_reverse_sub" : "broadcast", dtype),
              b_size,
              {{a, static_cast<size_t>(a_size) * element_size},
               {b, static_cast<size_t>(b_size) * element_size},
@@ -5979,7 +5986,8 @@ IM2COL_KERNEL(im2col_conv1d_bf16_u32, ushort, uint)
                          const void* b,
                          void* c,
                          dim_t a_size,
-                         dim_t b_size) {
+                         dim_t b_size,
+                         bool reverse_subtract) {
       StreamGuard stream_guard;
       const size_t element_size = dtype_size(dtype);
       const BroadcastArgs args{static_cast<uint64_t>(a_size),
@@ -5987,7 +5995,7 @@ IM2COL_KERNEL(im2col_conv1d_bf16_u32, ushort, uint)
                                0,
                                op_code(op),
                                1};
-      run_1d(kernel_name("broadcast", dtype),
+      run_1d(kernel_name(reverse_subtract ? "broadcast_reverse_sub" : "broadcast", dtype),
              b_size,
              {{a, static_cast<size_t>(a_size) * element_size},
               {b, static_cast<size_t>(b_size) * element_size},
