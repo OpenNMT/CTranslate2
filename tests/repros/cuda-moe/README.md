@@ -17,6 +17,15 @@ Verify that CTranslate2 sees a CUDA device before running the suite. Report CUDA
 
 Use a fixed synthetic Qwen2 MoE checkpoint with four layers, hidden size 512, 16 routed experts, and two selected experts per token. Use fixed token IDs and batch size 1. Start with a 256-token prompt and set `beam_size=1`, `min_length=64`, `max_length=64`, `end_token=[]`, and `include_prompt_in_result=False`. Record the actual input and output token counts in each result. Warm up three times per workload and report the median of 12 measured runs. Load the model before timing and reserve the GPU for the benchmark.
 
+```sh
+for dtype in float32 float16; do
+  python tests/repros/cuda-moe/benchmark.py "$dtype" prefill
+  python tests/repros/cuda-moe/benchmark.py "$dtype" decode
+done
+```
+
+Run the same commands with `bfloat16` on a supported GPU.
+
 | Measurement | Tokens counted | Timing |
 | --- | --- | --- |
 | Prefill throughput | All 256 input tokens | Time `forward_batch` through completion of the CUDA work. Divide the prompt token count by that time. Record whether timing includes a logits transfer to the host. |
@@ -26,3 +35,7 @@ Use a fixed synthetic Qwen2 MoE checkpoint with four layers, hidden size 512, 16
 Use a monotonic host clock and timestamp the token callbacks without printing from them. Return `False` from each callback so generation continues. Use a fresh KV cache for each generation run. Keep standalone prefill timing separate from time to first token, which includes first-token sampling and callback overhead. If reporting whole-request throughput, label it as end-to-end and give the prompt length alongside the generated token count.
 
 Report sampled peak GPU memory for the standalone prefill workload and the full generation request. Report a decode-only memory peak only when samples are tagged to the first-to-last-token interval. Include the sampling interval and idle device memory.
+
+## HTML report
+
+Produce a standalone HTML report for each run and retain the native, Python, and benchmark logs alongside the run artifacts. Include the build configuration, test counts and skip reasons, and one row per compute type with prompt and output token counts, prefill throughput, time to first token, cached decode throughput, time per cached output token, and sampled peak GPU memory for prefill and generation. Mark any unsupported precision or unmeasured metric explicitly. See the [CUDA 12.8 T4 report](cuda12.8-moe-report.html) for the recorded run.
