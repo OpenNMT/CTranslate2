@@ -45,6 +45,7 @@ python test_plan/benchmark.py --backend rocm --build-wheel rocm --baselines cpu.
 <p>Use <code>--model franken</code> to run only Franken. Set <code>--ct2-commit SHA</code> if the installed build differs from HEAD. Allow disk space for cached checkpoints and one temporary conversion under <code>--work</code>.</p>
 <h2>Compare llama.cpp</h2>
 <p><a href="benchmark_llama.py">benchmark_llama.py</a> builds the latest upstream HEAD in native Release mode in a temporary directory and records the commit. Install Git, CMake, a C++ compiler and either CUDA with <code>nvcc</code> or ROCm with <code>hipcc</code>. The runner probes device 0 of each available runtime and chooses the one with more free GPU memory.</p>
+<p>For the CUDA 12.8 manylinux environment, install <code>cuda-nvml-devel-12-8</code> before building llama.cpp at the comparison revision <code>533fce6b4d61</code>. The NVIDIA driver supplies the NVML runtime, and compilation also requires <code>nvml.h</code> from the development package.</p>
 <pre>python -m pip install protobuf pyyaml requests tqdm
 python test_plan/benchmark_llama.py
 python test_plan/benchmark_llama.py --compare cuda.json --output cuda-comparison.json</pre>
@@ -59,6 +60,7 @@ python test_plan/benchmark_llama.py --compare cuda.json --output cuda-comparison
 <li>Prompt with “Translate into French. Return only the translation.” followed by a newline and the source. Use greedy decoding, batch size 1 and up to 256 new tokens. Save outputs in order.</li>
 <li>Use a fresh process per run. After one warm-up, measure generated tokens/s, peak RSS and peak GPU memory. Synchronize GPU work before stopping the timer.</li>
 <li>Exclude warm-up from all token counts. Sum the input IDs after chat formatting as <code>prefill_tokens</code>. The first output token comes from prefill. Count subsequent generated tokens as <code>decode_tokens</code>, including EOS when returned. Keep all generated tokens in <code>tokens</code> for end-to-end throughput. Record separate phase times when available and label estimates.</li>
+<li>For CT2, time from the start of generation to the first token callback and then from the first callback to the last. The prompt interval includes first-token sampling and host callback overhead. Compare phase rates across engines only when their timing boundaries match.</li>
 </ol>
 <h2 id="report">Results</h2>
 <p><strong>Qwen3 gave the highest llama.cpp BLEU score (37.79).</strong> All 400 translations finished within the limit. Mixtral generated 71% more output tokens than Qwen3, including extra commentary. Franken had the highest throughput at 53.12 tokens/s.</p>
@@ -73,6 +75,15 @@ python test_plan/benchmark_llama.py --compare cuda.json --output cuda-comparison
 <p>Score each run against the French references with case-sensitive corpus SacreBLEU (13a). Save the signature. Compare each CT2 run against both CPU FP32 baselines, skipping self-comparisons.</p>
 <p>Collect the final JSON files outside this directory. To replace the results below, pass all reports together. Use a different filename for each machine.</p>
 <pre>python test_plan/benchmark.py --publish cuda-comparison.json rocm-comparison.json</pre>
+<h3>CUDA 12.8 · Franken-MoE FP16</h3>
+<p>Tesla T4 · 400 WMT14 translations · 8 CPU threads · Transformers 5.27.1 · SacreBLEU 2.6.0. The CT2 production wheel at <code>1144b943</code> used cibuildwheel 4.2.1 and CPython 3.12. All runs fit without CPU offload.</p>
+<div><table><thead><tr><th>Build</th><th>BLEU</th><th>Prefill tokens</th><th>Decode tokens</th><th>Output tokens</th><th>Prompt s</th><th>Decode s</th><th>Total s</th><th>Output tok/s</th><th>Peak GPU GiB</th><th>Truncated sentences (1–400)</th></tr></thead><tbody>
+<tr><td>CT2 production wheel</td><td>17.14</td><td>17,361</td><td>16,794</td><td>17,194</td><td>22.50</td><td>177.71</td><td>200.35</td><td>85.82</td><td>8.84</td><td>33, 101, 103, 128, 244, 258, 323</td></tr>
+<tr><td>llama.cpp <code>533fce6b4d61</code></td><td>18.35</td><td>17,361</td><td>15,758</td><td>16,158</td><td>17.10</td><td>180.08</td><td>197.18</td><td>81.95</td><td>8.97</td><td>244, 258</td></tr>
+<tr><td>CT2 local SM75 (preliminary)</td><td>17.94</td><td>17,361</td><td>16,202</td><td>16,602</td><td>22.47</td><td>170.30</td><td>192.91</td><td>86.06</td><td>8.74</td><td>128, 244, 258, 323</td></tr>
+</tbody></table></div>
+<p>Production CT2 emitted more tokens per second. llama.cpp finished the corpus in less time, emitted fewer tokens, and scored 1.21 BLEU higher. The engines matched on 301 of 400 trimmed translations. Both failed the completeness criterion. Paired CPU scoring still requires the original baseline JSON.</p>
+<p>CT2 timing uses host callbacks, and llama.cpp uses server timings excluding HTTP overhead. The preliminary CT2 run overlapped compilation and used a different FP16 conversion. The production CT2 VRAM peak includes a 103 MiB idle CUDA context. See the <a href="../tests/repros/cuda-moe/cuda12.8-moe-report.html">MoE correctness report</a> for kernel and decoder coverage.</p>
 <!-- results -->
 <h3>Franken-MoE · 400 English to French translations</h3>
 <p>AMD Radeon 8060S · 8 CPU threads · Transformers 5.27.1 · CT2 4.9.5 · llama.cpp 533fce6b4d61</p>

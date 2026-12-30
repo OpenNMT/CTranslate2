@@ -150,10 +150,18 @@ def measure(job, sources, references, result):
                 f"Unexpected CT2 placement {model.device}/{model.compute_type}"
             )
 
+    phase_times = []
+
     @torch.inference_mode()
     def translate(text):
         ids = prompt_ids(tokenizer, text)
         inputs = torch.tensor([ids]) if hf else [tokenizer.convert_ids_to_tokens(ids)]
+        timestamps = []
+
+        def record_token(_):
+            timestamps.append(time.perf_counter())
+            return False
+
         start = time.perf_counter()
         if hf:
             output = model.generate(
@@ -174,10 +182,15 @@ def measure(job, sources, references, result):
                 return_end_token=True,
                 include_prompt_in_result=False,
                 max_length=LIMIT,
+                callback=record_token,
             )[0].sequences_ids[0]
         if gpu:
             torch.cuda.synchronize()
         elapsed = time.perf_counter() - start
+        if not hf:
+            if not timestamps or len(timestamps) != len(output):
+                raise RuntimeError("CT2 token callbacks do not match generated tokens")
+            phase_times.append((timestamps[0] - start, timestamps[-1] - timestamps[0]))
         text = tokenizer.decode(
             output, skip_special_tokens=True, clean_up_tokenization_spaces=False
         )
@@ -187,6 +200,13 @@ def measure(job, sources, references, result):
     evaluate(
         job, sources, references, translate, torch.cuda.mem_get_info if gpu else None
     )
+    if phase_times:
+        prompt_times, decode_times = zip(*phase_times[1:])
+        job.update(
+            prompt_seconds=sum(prompt_times),
+            decode_seconds=sum(decode_times),
+            phase_timing="CT2 host callbacks. Prompt time includes the first output token.",
+        )
     result.write_text(json.dumps(job), encoding="utf8")
 
 
@@ -210,8 +230,16 @@ def evaluate(job, sources, references, translate, memory, rss=None):
         sample()
         thread = threading.Thread(target=monitor, daemon=True)
         thread.start()
+    rows = []
     try:
-        rows = [translate(s) for s in sources]
+        for i, source in enumerate(sources, 1):
+            rows.append(translate(source))
+            if i % 50 == 0:
+                print(
+                    f"{job['model']}/{job['run']}: {i}/{len(sources)} translations",
+                    file=sys.stderr,
+                    flush=True,
+                )
     finally:
         if memory:
             stop.set()
@@ -265,6 +293,8 @@ def result_table(data):
             "Prefill tokens",
             "Decode tokens",
             "Output tokens",
+            "Prompt s",
+            "Decode s",
             "Tok/s",
             "Max RSS (GiB)",
             "GPU GiB",
@@ -338,6 +368,8 @@ def result_table(data):
                     r.get("prefill_tokens"),
                     r.get("decode_tokens"),
                     r.get("tokens"),
+                    r.get("prompt_seconds"),
+                    r.get("decode_seconds"),
                     r.get("tokens_s"),
                     r.get("rss_gib"),
                     r.get("gpu_gib"),
@@ -409,6 +441,9 @@ def publish(files):
                 + "</tr>"
             )
         sections.append("</table></div>")
+        methods = {r["phase_timing"] for r in data["runs"] if r.get("phase_timing")}
+        for method in sorted(methods):
+            sections.append(f"<p><strong>Phase timing method</strong> {escape(method)}</p>")
     plan.write_text(
         before + start + "\n" + "\n".join(sections) + "\n" + end + after,
         encoding="utf8",
