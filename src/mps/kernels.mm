@@ -21,6 +21,7 @@
 
 #include "mps/kernels.h"
 #include "ops/storage_view_overlap.h"
+#include "mps/moe.h"
 #include "ctranslate2/profiler.h"
 #include "mps/utils.h"
 #include "ctranslate2/random.h"
@@ -3138,6 +3139,9 @@ IM2COL_KERNEL(im2col_conv1d_bf16_u32, ushort, uint)
 #include "mps/flash_decode_metal.h"
 #include "mps/flash_prefill_metal.h"
 #include "mps/mixed_gemm_metal.h"
+#include "mps/moe_metal.h"
+#include "mps/moe_expert_metal.h"
+#include "mps/moe_prefill_metal.h"
 #include "mps/precise_dense_metal.h"
 #include "omnivoice_metal.inc"
 #include "tiled_attention_metal.inc"
@@ -4857,6 +4861,8 @@ IM2COL_KERNEL(im2col_conv1d_bf16_u32, ushort, uint)
                             bias, residual, activation);
       return true;
     }
+
+    #include "mps/moe_kernels.inc"
 
     void gemm(DataType dtype,
               bool transpose_a,

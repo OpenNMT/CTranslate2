@@ -1,10 +1,74 @@
 #include "test_utils.h"
 #include "ctranslate2/layers/layers.h"
+#include "ctranslate2/layers/moe.h"
 #include "ctranslate2/padder.h"
+#include "cpu/backend.h"
 
 #if defined(CT2_WITH_CUDA) && !defined(CT2_USE_HIP)
 #  include "cuda/utils.h"
 #endif
+
+TEST(LayerTest, IntegerMoeExpertsPreserveDenseArithmetic) {
+  class ExpertModel : public models::Model {
+  public:
+    ExpertModel(ComputeType type, bool global)
+      : _global(global) {
+      register_variable("moe/router/weight", StorageView({1, 8}, .1f));
+      register_variable("moe/num_experts_per_token", StorageView(int32_t(1)));
+      const char* names[] = {"linear_0", "linear_0_noact", "linear_1"};
+      for (size_t i = 0; i < 3; ++i) {
+        StorageView weight(i == 2 ? Shape{8, 16} : Shape{16, 8});
+        for (dim_t j = 0; j < weight.size(); ++j)
+          weight.data<float>()[j] = .17f * std::sin(float(j + i * 17) * .31f);
+        register_variable(std::string("moe/experts_0/") + names[i] + "/weight", std::move(weight));
+      }
+      set_compute_type(type, Device::CPU, 0);
+      for (const auto* projection : names) {
+        const std::string name = std::string("moe/experts_0/") + projection + "/weight";
+        const auto& weight = get_variable(name);
+        if (weight.dtype() == DataType::INT8 && cpu::prefer_u8s8s32_gemm())
+          register_variable(name + "_compensation",
+                            ops::Gemm::compensate_u8_input(weight, true, weight.dim(1), weight.dim(0), 1));
+        if (cpu::pack_gemm_weights(type)) {
+          register_variable(name + "_packed",
+                            ops::Gemm::pack_b_input(weight, true, weight.dim(1), weight.dim(0), 1));
+          remove_variable(name);
+        }
+      }
+    }
+    bool use_global_int16_scale() const override { return _global; }
+    bool is_quantizable(const std::string& name) const override {
+      return name.find("/experts_0/") != std::string::npos
+        && models::Model::is_quantizable(name);
+    }
+    bool is_linear_weight(const std::string& name) const override { return is_quantizable(name); }
+    std::unique_ptr<Model> clone() const override { return nullptr; }
+  private:
+    bool _global;
+  };
+  for (auto type : {ComputeType::INT8_FLOAT32, ComputeType::INT16}) {
+    if (type == ComputeType::INT16 ? !mayiuse_int16(Device::CPU) : !mayiuse_int8(Device::CPU))
+      continue;
+    for (bool global : {false, true}) {
+      SCOPED_TRACE(::testing::Message() << compute_type_to_str(type) << ' ' << global);
+      ExpertModel model(type, global);
+      const ops::ActivationType swish = ops::ActivationType::Swish;
+      layers::Dense gate(model, "moe/experts_0/linear_0", &swish),
+        up(model, "moe/experts_0/linear_0_noact"), down(model, "moe/experts_0/linear_1");
+      layers::MixtureOfExperts moe(model, "moe");
+      StorageView input({1, 3, 8});
+      for (dim_t i = 0; i < input.size(); ++i)
+        input.data<float>()[i] = std::cos(float(i) * .37f);
+      StorageView g, u, expected, actual;
+      gate(input, g);
+      up(input, u);
+      ops::Mul()(g, u, g);
+      down(g, expected);
+      moe(input, actual);
+      expect_storage_eq(actual, expected, 1e-6f);
+    }
+  }
+}
 
 TEST(LayerTest, AwqGemvRejectsUnsupportedGroupSize) {
   EXPECT_THROW(ops::GemvAwq(32), std::invalid_argument);

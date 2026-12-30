@@ -16,6 +16,7 @@ CTranslate2 supports selected models from Hugging Face's [Transformers](https://
 * MarianMT
 * MBART
 * MPT
+* Mixtral
 * NLLB
 * OpenAI GPT2
 * GPTBigCode
@@ -25,7 +26,8 @@ CTranslate2 supports selected models from Hugging Face's [Transformers](https://
 * Pegasus
 * Phi-3
 * Phi-4
-* Qwen 2.5, 3, 3.5/3.8 (dense, text only)
+* Qwen 2/2.5 and Qwen 3 (dense and MoE, text only)
+* Qwen 3.5/3.8 (dense, text only)
 * T5
 * T5Gemma
 * T5Gemma2
@@ -580,7 +582,17 @@ ct2-transformers-converter --model Qwen/Qwen3-4B --quantization float16 --output
 
 Usage Sample
 
-You can use the converted model for text generation with ctranslate2.Generator. For Qwen 3 instruction-tuned models, you should use the Hugging Face tokenizer's apply_chat_template method to correctly format your prompts, especially when dealing with the optional "thinking mode". Currently MoE models variants are not supported.
+You can use the converted model for text generation with ctranslate2.Generator. For Qwen 3 instruction-tuned models, you should use the Hugging Face tokenizer's apply_chat_template method to correctly format your prompts, especially when dealing with the optional "thinking mode".
+
+```{note}
+Mixtral, Qwen2 MoE and Qwen3 MoE checkpoints use the same converter and
+`ctranslate2.Generator` API. MoE decoder inference currently supports CPU with
+`compute_type="float32"` or `"int8_float32"` and Apple Metal with
+`device="mps"` (FP16 recommended).
+CUDA/ROCm MoE decoder inference and tensor parallelism are not supported.
+Biased experts, group-limited routing and incompatible expert dimensions
+are rejected. Sliding-window models retain their cache history.
+```
 
 ```python
 import ctranslate2

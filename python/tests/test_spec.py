@@ -225,6 +225,44 @@ def test_index_spec():
     )
 
 
+@pytest.mark.parametrize("shared", [False, True])
+def test_moe_expert_serialized_weights_keep_existing_paths(shared):
+    ffn = transformer_spec.MoEFeedForwardSpec(1, 1)
+    if shared:
+        ffn.shared_expert = transformer_spec.MoEExpertSpec()
+    expert = ffn.shared_expert if shared else ffn.experts[0]
+    prefix = "shared_expert" if shared else "experts_0"
+    matrices = {
+        "linear_0/weight": np.full((48, 32), 1, dtype=np.float32),
+        "linear_0_noact/weight": np.full((48, 32), 2, dtype=np.float32),
+        "linear_1/weight": np.full((32, 48), 3, dtype=np.float32),
+    }
+    for name, value in matrices.items():
+        projection = index_spec(expert, name.rsplit("/", 1)[0])
+        projection.weight = value
+    expert.validate()
+    variables = expert.variables(prefix=prefix)
+    assert set(variables) == {prefix + "/" + name for name in matrices}
+    for name, value in matrices.items():
+        np.testing.assert_array_equal(variables[prefix + "/" + name].numpy(), value)
+
+
+@pytest.mark.parametrize(
+    "quantization", ["float16", "bfloat16", "int8_float16", "int8_bfloat16"]
+)
+def test_moe_router_keeps_precision_during_optimization(quantization):
+    router = transformer_spec.MoERouterSpec()
+    router.weight = np.array([[1.0001, 0], [1.0002, 0]], dtype=np.float32)
+    expected = router.weight.copy()
+    router.validate()
+    router.optimize(quantization)
+    actual = router.variables()["weight"]
+    assert actual.dtype == "float32"
+    np.testing.assert_array_equal(actual.numpy(), expected)
+    assert actual.numpy()[:, 0].argmax() == 1
+    assert expected.astype(np.float16)[:, 0].argmax() == 0
+
+
 def test_fuse_linear_no_bias():
     layers = []
     for _ in range(3):

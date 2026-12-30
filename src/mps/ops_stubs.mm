@@ -91,14 +91,6 @@ namespace ctranslate2 {
       THROW_MPS(LSTMCell)
     }
 
-    template<>
-    void MoeTopK::compute<Device::MPS, float>(const StorageView&,
-                                              StorageView&,
-                                              StorageView&) const {
-      THROW_MPS(MoeTopK)
-    }
-
-
 #undef THROW_MPS
 
   }

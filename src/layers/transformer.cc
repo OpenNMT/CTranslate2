@@ -1,4 +1,5 @@
 #include "ctranslate2/layers/transformer.h"
+#include "ctranslate2/layers/moe.h"
 
 #include <algorithm>
 #include <cmath>
@@ -38,9 +39,10 @@ namespace ctranslate2 {
       : _layer_norm(build_optional_layer<LayerNorm>(model, scope + "/layer_norm"))
       , _pre_norm(pre_norm)
       , _activation_type(activation_type)
-      , _ff1(model, scope + "/linear_0", &_activation_type)
+      , _moe(model.layer_exists(scope + "/router") ? std::make_unique<MixtureOfExperts>(model, scope) : nullptr)
+      , _ff1(_moe ? nullptr : std::make_unique<Dense>(model, scope + "/linear_0", &_activation_type))
       , _ff1_noact(build_optional_layer<Dense>(model, scope + "/linear_0_noact"))
-      , _ff2(model, scope + "/linear_1", nullptr, true)
+      , _ff2(_moe ? nullptr : std::make_unique<Dense>(model, scope + "/linear_1", nullptr, true))
       , _tensor_parallel(model.tensor_parallel()) {
     }
 
@@ -55,7 +57,17 @@ namespace ctranslate2 {
       const DataType dtype = input.dtype();
 
       StorageView inner(dtype, device);
-      _ff1(*x, inner);
+      if (_moe) {
+        (*_moe)(*x, inner);
+        if (_layer_norm)
+          ops::Add()(inner, input, output);
+        else
+          output = std::move(inner);
+        if (_layer_norm && !_pre_norm)
+          (*_layer_norm)(output, output);
+        return;
+      }
+      (*_ff1)(*x, inner);
       if (_ff1_noact) {
         StorageView linear(dtype, device);
         (*_ff1_noact)(*x, linear);
@@ -64,9 +76,9 @@ namespace ctranslate2 {
 
       const bool fuse_post_norm = _layer_norm && !_pre_norm && !_tensor_parallel;
       if (fuse_post_norm)
-        _ff2.forward_with_post_layer_norm(inner, input, *_layer_norm, output);
+        _ff2->forward_with_post_layer_norm(inner, input, *_layer_norm, output);
       else
-        _ff2(inner, output, _layer_norm ? &input : nullptr);
+        (*_ff2)(inner, output, _layer_norm ? &input : nullptr);
 
       if (_tensor_parallel) {
         Shape shape = output.shape();

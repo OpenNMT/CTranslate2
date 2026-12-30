@@ -191,6 +191,9 @@ class LayerSpec(FrozenAttr, metaclass=FrozenMeta):
                     setattr(spec, attr_name, other_name)
                     break
 
+    def _is_convertible(self, name, value):
+        return value.dtype in ("float32", "float16", "bfloat16")
+
     def _quantize(self, quantization, variable_filter=None):
         """Possibly quantizes the variable of the layer."""
         if quantization is not None and quantization not in ACCEPTED_MODEL_TYPES:
@@ -222,9 +225,14 @@ class LayerSpec(FrozenAttr, metaclass=FrozenMeta):
                 # to FP16/BF16 changes long-context rotary frequencies.
                 setattr(spec, key, value.to("float32"))
                 return
+            if key == "weight" and value.dtype == "int32":
+                # Packed words stay intact even when zero points are aliases.
+                weight_zero = getattr(spec, "weight_zero", OPTIONAL)
+                if not isinstance(weight_zero, str) or weight_zero != OPTIONAL:
+                    return
             scale = None
             is_quantizable = hasattr(spec, "%s_scale" % key)
-            is_convertible = value.dtype in ("float32", "float16", "bfloat16")
+            is_convertible = spec._is_convertible(name, value)
 
             if is_quantizable:
                 if quantization == "int16":
