@@ -382,14 +382,14 @@ class OpDeviceFPTest : public ::testing::TestWithParam<FloatType> {
 };
 
 #if defined(CT2_WITH_CUDA)
-TEST_P(OpDeviceFPTest, MoeCudaRoutedExpertsMatchCpuForDecodeAndPrefill) {
-  const auto [device, dtype, tolerance] = GetParam();
+static void check_moe_routed_experts(const FloatType& param, dim_t hidden, dim_t width) {
+  const auto [device, dtype, tolerance] = param;
   if (device != Device::CUDA
       || (dtype == DataType::FLOAT16 && !mayiuse_float16(device))
       || (dtype == DataType::BFLOAT16 && !mayiuse_bfloat16(device)))
     GTEST_SKIP();
 
-  constexpr dim_t hidden = 35, width = 37, count = 5, topk = 2;
+  constexpr dim_t count = 5, topk = 2;
   const auto matrix = [](dim_t rows, dim_t cols, dim_t seed) {
     StorageView storage({rows, cols});
     for (dim_t i = 0; i < storage.size(); ++i)
@@ -436,6 +436,16 @@ TEST_P(OpDeviceFPTest, MoeCudaRoutedExpertsMatchCpuForDecodeAndPrefill) {
       : dtype == DataType::FLOAT16 ? 1e-4f : 8e-4f;
     expect_storage_eq(actual.to_float32(), expected, error);
   }
+}
+
+TEST_P(OpDeviceFPTest, MoeCudaRoutedExpertsMatchCpuForDecodeAndPrefill) {
+  check_moe_routed_experts(GetParam(), 35, 37);
+}
+
+TEST_P(OpDeviceFPTest, MoeCudaRoutedExpertsAlignedFp16) {
+  if (GetParam().dtype != DataType::FLOAT16)
+    GTEST_SKIP();
+  check_moe_routed_experts(GetParam(), 40, 48);
 }
 #endif
 

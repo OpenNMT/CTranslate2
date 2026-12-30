@@ -4,6 +4,9 @@
 #include "ctranslate2/ops/gemm.h"
 #include "cuda/helpers.h"
 #include "dispatch.h"
+#include "env.h"
+
+#include <type_traits>
 
 namespace ctranslate2 {
   namespace ops {
@@ -55,8 +58,19 @@ namespace ctranslate2 {
           output[i] = sum;
       }
 
+#ifdef CT2_USE_HIP
+      using Half8 = _Float16 __attribute__((ext_vector_type(8)));
+
+      // StorageView can wrap unaligned external memory.
+      __device__ Half8 load_half8(const __half* ptr) {
+        Half8 values;
+        __builtin_memcpy(&values, ptr, sizeof(values));
+        return values;
+      }
+#endif
+
       // Each warp computes one output feature for one routed token.
-      template <typename T, bool Gated>
+      template <typename T, bool Gated, bool Vectorized = false>
       __global__ void project_decode(const T* input, const void* const* experts,
                                      const int32_t* ids, T* output, dim_t count,
                                      dim_t assignments, dim_t topk, dim_t n, dim_t k) {
@@ -73,11 +87,31 @@ namespace ctranslate2 {
         const dim_t row = Gated ? assignment / topk : assignment;
         const int lane = threadIdx.x % 32;
         float g = 0.f, u = 0.f;
-        for (dim_t inner = lane; inner < k; inner += 32) {
-          const float x = float(input[row * k + inner]);
-          g = fmaf(x, float(gate[column * k + inner]), g);
-          if (Gated)
-            u = fmaf(x, float(up[column * k + inner]), u);
+#ifdef CT2_USE_HIP
+        if constexpr (Vectorized) {
+          // Read 128 bits per lane and keep the accumulation in FP32.
+          for (dim_t j = lane * 8; j < k; j += 32 * 8) {
+            const Half8 x = load_half8(input + row * k + j);
+            const Half8 w = load_half8(gate + column * k + j);
+            Half8 v{};
+            if constexpr (Gated)
+              v = load_half8(up + column * k + j);
+#pragma unroll
+            for (int i = 0; i < 8; ++i) {
+              g = fmaf(float(x[i]), float(w[i]), g);
+              if constexpr (Gated)
+                u = fmaf(float(x[i]), float(v[i]), u);
+            }
+          }
+        } else
+#endif
+        {
+          for (dim_t inner = lane; inner < k; inner += 32) {
+            const float x = float(input[row * k + inner]);
+            g = fmaf(x, float(gate[column * k + inner]), g);
+            if (Gated)
+              u = fmaf(x, float(up[column * k + inner]), u);
+          }
         }
         g = warp_sum(g);
         if (Gated)
@@ -202,14 +236,27 @@ namespace ctranslate2 {
             StorageView activated({assignments, width}, input.dtype(), Device::CUDA);
             auto* mid = cuda::device_cast(activated.data<T>());
             const auto* table = static_cast<const void* const*>(descriptors.buffer());
-            const dim_t gate_blocks = blocks_for(assignments * ((width + warps - 1) / warps), 1);
-            const dim_t down_blocks = blocks_for(assignments * ((hidden + warps - 1) / warps), 1);
-            project_decode<DeviceT, true><<<gate_blocks, threads, 0, stream>>>(
-              cuda::device_cast(x), table, routes, mid, count, assignments, topk, width, hidden);
-            CUDA_CHECK(cudaGetLastError());
-            project_decode<DeviceT, false><<<down_blocks, threads, 0, stream>>>(
-              mid, table, routes, result, count, assignments, topk, hidden, width);
-            CUDA_CHECK(cudaGetLastError());
+            const auto launch = [&](auto vectorized) {
+              constexpr bool use_vector = decltype(vectorized)::value;
+              const dim_t gate_blocks = blocks_for(assignments * ((width + warps - 1) / warps), 1);
+              const dim_t down_blocks = blocks_for(assignments * ((hidden + warps - 1) / warps), 1);
+              project_decode<DeviceT, true, use_vector><<<gate_blocks, threads, 0, stream>>>(
+                cuda::device_cast(x), table, routes, mid, count, assignments, topk, width, hidden);
+              CUDA_CHECK(cudaGetLastError());
+              project_decode<DeviceT, false, use_vector><<<down_blocks, threads, 0, stream>>>(
+                mid, table, routes, result, count, assignments, topk, hidden, width);
+              CUDA_CHECK(cudaGetLastError());
+            };
+#ifdef CT2_USE_HIP
+            if constexpr (std::is_same_v<T, float16_t>) {
+              static const bool enabled = read_bool_from_env("CT2_ROCM_MOE_VECTOR_GEMV");
+              if (enabled && hidden % 8 == 0 && width % 8 == 0)
+                launch(std::true_type{});
+              else
+                launch(std::false_type{});
+            } else
+#endif
+              launch(std::false_type{});
           } else {
             StorageView slice({rows, hidden}, const_cast<T*>(x), Device::CUDA);
             prefill<T>(slice, routes, topk, experts, inverse, projected);
