@@ -4,7 +4,6 @@
 #include "ctranslate2/ops/gemm.h"
 #include "cuda/helpers.h"
 #include "dispatch.h"
-#include "env.h"
 
 #include <type_traits>
 
@@ -249,8 +248,7 @@ namespace ctranslate2 {
             };
 #ifdef CT2_USE_HIP
             if constexpr (std::is_same_v<T, float16_t>) {
-              static const bool enabled = read_bool_from_env("CT2_ROCM_MOE_VECTOR_GEMV");
-              if (enabled && hidden % 8 == 0 && width % 8 == 0)
+              if (hidden % 8 == 0 && width % 8 == 0)
                 launch(std::true_type{});
               else
                 launch(std::false_type{});

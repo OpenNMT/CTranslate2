@@ -140,6 +140,26 @@ python test_plan/benchmark_llama.py --compare cuda.json --output cuda-comparison
 <p><strong>MoE routing.</strong> For more than eight rows, <a href="https://github.com/jordimas/CTranslate2/blob/5b8e9ba2/src/ops/moe_experts_gpu.cu#L136-L177">CT2 prefill</a> copies expert offsets to the CPU, waits for the GPU and launches separate operations per active expert. This can leave the GPU waiting between small matrix multiplications. Single-token decoding uses a different path. Profile the synchronization and compare grouped expert operations before attributing the gap to routing.</p>
 <p><strong>General LLM inference.</strong> The llama.cpp logs show Flash Attention and graph reuse on Qwen3 and Mixtral. CT2 uses the default generator with Flash Attention disabled. These differences can affect memory traffic and launch overhead. Timing also differs because CT2 includes the Python call and synchronization while llama.cpp reports server evaluation time. A matched attention setting and identical timing boundaries would isolate these effects.</p>
 <!-- /results -->
+<h3>ROCm FP16 expert optimizations · Radeon 8060S</h3>
+<p>Each operator test uses synthetic inputs with the model’s expert dimensions. The table reports median milliseconds per routed expert operation across three randomized rounds, with two warm-ups and 13 timed batches per round. Lower is faster. Decode uses one token and prefill uses 48.</p>
+<div><table><thead><tr><th>Change</th><th>Phase</th><th>Franken baseline → test (ms)</th><th>Throughput Δ</th><th>Qwen3 baseline → test (ms)</th><th>Throughput Δ</th></tr></thead><tbody>
+<tr><td>Vectorized GEMV, 256 threads</td><td>Decode</td><td>0.276 → 0.206</td><td>+33.8%</td><td>0.666 → 0.510</td><td>+30.4%</td></tr>
+<tr><td>GPU routing and grouped GEMM</td><td>Prefill</td><td>4.305 → 11.989</td><td>-64.1%</td><td>32.287 → 34.970</td><td>-7.7%</td></tr>
+<tr><td>Fused down projection and aggregation</td><td>Decode</td><td>0.276 → 0.304</td><td>-9.2%</td><td>0.666 → 0.674</td><td>-1.3%</td></tr>
+</tbody></table></div>
+<p>Only vectorized decoding advanced to the 400-sentence translation run. The experimental ROCm production-profile wheel uses FP16 loads of eight values per lane and 256 threads per block on gfx1151. Other variants were disabled.</p>
+<div><table><thead><tr><th>Franken · GPU (ROCm)</th><th>Prefill tokens</th><th>Decode tokens</th><th>BLEU</th><th>Tokens/s</th><th>Seconds</th><th>Max RSS (GiB)</th><th>GPU GiB</th><th>Truncated</th></tr></thead><tbody>
+<tr><td>Recorded baseline</td><td>17361</td><td>15970</td><td>18.03</td><td>33.41</td><td>490.04</td><td>9.31</td><td>22.36</td><td>3</td></tr>
+<tr><td>Vectorized GEMV</td><td>17361</td><td>15909</td><td>18.13</td><td>32.13</td><td>507.65</td><td>11.19</td><td>22.36</td><td>3</td></tr>
+</tbody></table></div>
+<p>Throughput changed by -3.8% and BLEU by +0.10. The runs matched on 258 of 400 trimmed translations. The new run measured 69.51 s through the first output token and 437.97 s between first and last tokens. Only the new run used per-token callbacks. Different timing overhead and output lengths limit attribution to the kernel change.</p>
+<h4>Franken-MoE FP16 · same-build comparison</h4>
+<p>On the Radeon 8060S, the scalar and vector runs used the same CT2 4.9.5 Release build, converted weights, 400 English-to-French prompts, batch size 1 and per-token callbacks. ROCm now decodes routed FP16 experts with eight values per lane by default when both projection dimensions are multiples of eight. Other shapes and data types use scalar loads.</p>
+<div><table><thead><tr><th>GEMV</th><th>Device</th><th>Output tokens</th><th>Decode tokens/s</th><th>Total tokens/s</th><th>Seconds</th><th>BLEU</th><th>Truncated sentences (1–400)</th></tr></thead><tbody>
+<tr><td>Scalar</td><td>GPU (ROCm)</td><td>16,370</td><td>30.96</td><td>27.86</td><td>587.58</td><td>18.03</td><td>103, 244, 258</td></tr>
+<tr><td>Vectorized</td><td>GPU (ROCm)</td><td>16,309</td><td>35.28</td><td>31.25</td><td>521.84</td><td>18.13</td><td>101, 244, 258</td></tr>
+</tbody></table></div>
+<p>Vectorization increased end-to-end throughput by 12.2% and decode throughput by 13.9%. The run finished 65.74 seconds sooner. Both runs peaked at 22.36 GiB of GPU memory. Only 258 of 400 trimmed translations matched, and both runs failed the completeness check. This was one scalar-first pair. ROCm emitted timestamp warnings, so timing used the host clock and HIP synchronization. Repeat in reverse order to check for timing bias.</p>
 <h3>Franken-MoE performance on the Radeon 8060S</h3>
 <p>At batch size 1, experimental CT2 GPU FP16 delivered <strong>33.41 tokens/s</strong>. CT2 CPU INT8 was 15% faster but scored 1.04 BLEU lower. On the same GPU at FP16, llama.cpp was 59% faster and scored 0.19 BLEU higher. These 400 translations establish the throughput gap. The run did not include a kernel profile to explain it.</p>
 <h4>Why CPU INT8 can win at batch size 1</h4>
