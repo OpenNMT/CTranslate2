@@ -340,7 +340,8 @@ namespace ctranslate2 {
                          const void* b,
                          void* c,
                          dim_t a_size,
-                         dim_t b_size);
+                         dim_t b_size,
+                         bool reverse_subtract = false);
 
     void depth_broadcast(DataType dtype,
                          BinaryOp op,
@@ -348,7 +349,8 @@ namespace ctranslate2 {
                          const void* b,
                          void* c,
                          dim_t a_size,
-                         dim_t b_size);
+                         dim_t b_size,
+                         bool reverse_subtract = false);
 
     void block_broadcast(DataType dtype,
                          BinaryOp op,

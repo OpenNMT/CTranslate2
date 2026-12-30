@@ -10,6 +10,18 @@ class PrimitiveTest : public ::testing::TestWithParam<Device> {
   }
 };
 
+TEST_P(PrimitiveTest, EmptyDepthBroadcast) {
+  const auto device = GetParam();
+  StorageView sentinel({1}, int32_t(17), device);
+  auto* output = sentinel.data<int32_t>();
+  DEVICE_DISPATCH(device, {
+    primitives<D>::add_depth_broadcast<int32_t>(nullptr, nullptr, output, 0, 0);
+    primitives<D>::mul_depth_broadcast<int32_t>(nullptr, nullptr, output, 0, 0);
+    primitives<D>::sub_depth_broadcast<int32_t>(nullptr, nullptr, output, 0, 0, false);
+  });
+  EXPECT_EQ(sentinel.to_vector<int32_t>(), std::vector<int32_t>{17});
+}
+
 TEST_P(PrimitiveTest, AttentionWindowMask) {
   const Device device = GetParam();
   for (DataType dtype : {DataType::FLOAT32, DataType::FLOAT16, DataType::BFLOAT16})

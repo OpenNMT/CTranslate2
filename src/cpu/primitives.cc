@@ -36,6 +36,31 @@ namespace ctranslate2 {
 
   static Allocator& allocator = get_allocator<Device::CPU>();
 
+  template <typename Function>
+  static void parallel_broadcast(dim_t rows, dim_t row_size, const Function& f) {
+    if (row_size == 0)
+      return;
+    const dim_t grain = std::max<dim_t>(1, cpu::GRAIN_SIZE / row_size);
+    if (rows <= grain) {
+      f(0, rows);
+      return;
+    }
+#ifdef _OPENMP
+    // Limit the actual OpenMP team as well as the number of chunks.
+    const dim_t workers = std::min<dim_t>(omp_get_max_threads(), ceil_divide(rows, grain));
+    if (workers == 1 || omp_in_parallel()) {
+      f(0, rows);
+      return;
+    }
+    const dim_t chunk = ceil_divide(rows, workers);
+#  pragma omp parallel for num_threads(workers) schedule(static)
+    for (dim_t begin = 0; begin < rows; begin += chunk)
+      f(begin, std::min(begin + chunk, rows));
+#else
+    cpu::parallel_for(0, rows, grain, f);
+#endif
+  }
+
   template<>
   template <typename T>
   T primitives<Device::CPU>::at(const T* x, dim_t index) {
@@ -150,8 +175,14 @@ namespace ctranslate2 {
   template <typename T>
   void primitives<Device::CPU>::add_batch_broadcast(const T* a, const T* b, T* c,
                                                     dim_t a_size, dim_t b_size) {
+    if (b_size == 0)
+      return;
+    if (a_size == 1) {
+      add(a[0], b, c, b_size);
+      return;
+    }
     const dim_t iter_size = b_size / a_size;
-    cpu::parallel_for(0, iter_size, 1, [&](dim_t begin, dim_t end) {
+    parallel_broadcast(iter_size, a_size, [&](dim_t begin, dim_t end) {
       for (dim_t i = begin; i < end; ++i) {
         const dim_t offset = i * a_size;
         add(a, b + offset, c + offset, a_size);
@@ -163,9 +194,11 @@ namespace ctranslate2 {
   template <typename T>
   void primitives<Device::CPU>::add_depth_broadcast(const T* a, const T* b, T* c,
                                                     dim_t a_size, dim_t b_size) {
+    if (b_size == 0)
+      return;
     const dim_t iter_size = a_size;
     const dim_t depth = b_size / a_size;
-    cpu::parallel_for(0, iter_size, 1, [&](dim_t begin, dim_t end) {
+    parallel_broadcast(iter_size, depth, [&](dim_t begin, dim_t end) {
       for (dim_t i = begin; i < end; ++i) {
         const dim_t offset = i * depth;
         add(a[i], b + offset, c + offset, depth);
@@ -201,6 +234,42 @@ namespace ctranslate2 {
       return vsSub(size, a, b, c);
 #endif
     CPU_ISA_DISPATCH((cpu::sub<ISA>(a, b, c, size)));
+  }
+
+  template<>
+  template <typename T>
+  void primitives<Device::CPU>::sub_batch_broadcast(const T* a, const T* b, T* c,
+                                                    dim_t a_size, dim_t b_size, bool reverse) {
+    if (b_size == 0)
+      return;
+    if (a_size == 1) {
+      CPU_ISA_DISPATCH((cpu::sub_depth_broadcast<ISA>(a, b, c, 1, b_size, reverse)));
+      return;
+    }
+    const dim_t iter_size = b_size / a_size;
+    parallel_broadcast(iter_size, a_size, [&](dim_t begin, dim_t end) {
+      for (dim_t i = begin; i < end; ++i) {
+        const dim_t offset = i * a_size;
+        if (reverse)
+          sub(b + offset, a, c + offset, a_size);
+        else
+          sub(a, b + offset, c + offset, a_size);
+      }
+    });
+  }
+
+  template<>
+  template <typename T>
+  void primitives<Device::CPU>::sub_depth_broadcast(const T* a, const T* b, T* c,
+                                                    dim_t a_size, dim_t b_size, bool reverse) {
+    if (b_size == 0)
+      return;
+    const dim_t depth = b_size / a_size;
+    parallel_broadcast(a_size, depth, [&](dim_t begin, dim_t end) {
+      const dim_t offset = begin * depth;
+      CPU_ISA_DISPATCH((cpu::sub_depth_broadcast<ISA>(a + begin, b + offset, c + offset,
+                                                      end - begin, depth, reverse)));
+    });
   }
 
   template<>
@@ -283,11 +352,32 @@ namespace ctranslate2 {
   template <typename T>
   void primitives<Device::CPU>::mul_batch_broadcast(const T* a, const T* b, T* c,
                                                     dim_t a_size, dim_t b_size) {
+    if (b_size == 0)
+      return;
+    if (a_size == 1) {
+      mul(a[0], b, c, b_size);
+      return;
+    }
     const dim_t iter_size = b_size / a_size;
-    cpu::parallel_for(0, iter_size, 1, [&](dim_t begin, dim_t end) {
+    parallel_broadcast(iter_size, a_size, [&](dim_t begin, dim_t end) {
       for (dim_t i = begin; i < end; ++i) {
         const dim_t offset = i * a_size;
         mul(a, b + offset, c + offset, a_size);
+      }
+    });
+  }
+
+  template<>
+  template <typename T>
+  void primitives<Device::CPU>::mul_depth_broadcast(const T* a, const T* b, T* c,
+                                                    dim_t a_size, dim_t b_size) {
+    if (b_size == 0)
+      return;
+    const dim_t depth = b_size / a_size;
+    parallel_broadcast(a_size, depth, [&](dim_t begin, dim_t end) {
+      for (dim_t i = begin; i < end; ++i) {
+        const dim_t offset = i * depth;
+        mul(a[i], b + offset, c + offset, depth);
       }
     });
   }
@@ -1255,12 +1345,18 @@ namespace ctranslate2 {
   primitives<Device::CPU>::add_block_broadcast(const T* a, const T* b, T* c, \
                                                dim_t block, dim_t a_size, dim_t b_size); \
   template void                                                         \
+  primitives<Device::CPU>::sub_batch_broadcast(const T*, const T*, T*, dim_t, dim_t, bool); \
+  template void                                                         \
+  primitives<Device::CPU>::sub_depth_broadcast(const T*, const T*, T*, dim_t, dim_t, bool); \
+  template void                                                         \
   primitives<Device::CPU>::min(T a, const T* x, T* y, dim_t size);      \
   template void                                                         \
   primitives<Device::CPU>::max(T a, const T* x, T* y, dim_t size);     \
   template void                                                         \
   primitives<Device::CPU>::mul_batch_broadcast(const T* a, const T* b, T* c, \
                                                dim_t a_size, dim_t b_size); \
+  template void                                                         \
+  primitives<Device::CPU>::mul_depth_broadcast(const T*, const T*, T*, dim_t, dim_t); \
   template void                                                         \
   primitives<Device::CPU>::penalize_previous_tokens(T*,                 \
                                                     const T*,           \

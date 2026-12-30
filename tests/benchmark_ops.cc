@@ -10,6 +10,70 @@
 
 using namespace ctranslate2;
 
+// Run each CPU thread count in a separate process: the non-OpenMP thread pool
+// is sized on first use.
+void benchmark_binary_broadcast(Device device, DataType dtype, size_t threads, size_t samples) {
+  if (!threads || !samples)
+    throw std::invalid_argument("Binary broadcast threads and samples must be positive");
+  if (!is_float_type(dtype))
+    throw std::invalid_argument("Binary broadcast benchmark requires a floating-point dtype");
+  set_num_threads(threads);
+
+  const ops::Add add;
+  const ops::Mul mul;
+  const ops::Sub sub;
+  const std::vector<std::pair<const char*, const ops::BinaryOp*>> operators{
+    {"add", &add}, {"mul", &mul}, {"sub", &sub}};
+
+  const auto print_shape = [](const Shape& shape) {
+    std::cout << '[';
+    for (size_t i = 0; i < shape.size(); ++i) {
+      if (i != 0)
+        std::cout << ',';
+      std::cout << shape[i];
+    }
+    std::cout << ']';
+  };
+  const auto run = [&](const char* mode, const StorageView& full, const StorageView& small) {
+    StorageView output(dtype, device);
+    for (const auto& entry : operators) {
+      const auto& op = *entry.second;
+      for (const bool small_first : {false, true}) {
+        if (small.is_scalar() && small_first)
+          continue;
+        const StorageView& a = small_first ? small : full;
+        const StorageView& b = small_first ? full : small;
+        const double ms = benchmark_call(entry.first, [&] { op(a, b, output); }, samples, device);
+        std::cout << "binary_broadcast op=" << entry.first << " device=" << device_to_str(device)
+                  << " dtype=" << dtype_name(dtype) << " threads=" << threads << " mode=" << mode
+                  << " small_first=" << small_first << " full=";
+        print_shape(full.shape());
+        std::cout << " small=";
+        print_shape(small.shape());
+        std::cout << std::fixed << std::setprecision(9) << " avg_ms=" << ms
+                  << " samples=" << samples << '\n';
+      }
+    }
+  };
+
+  const auto scalar = StorageView(-1.f).to(dtype);
+  for (const Shape& shape : std::vector<Shape>{{65536}, {256, 256}}) {
+    const auto full = StorageView(shape, 2.f, device).to(dtype);
+    const auto single = StorageView(Shape(shape.size(), 1), -1.f, device).to(dtype);
+    run("scalar", full, scalar);
+    run("singleton", full, single);
+  }
+
+  for (const Shape& shape : std::vector<Shape>{{2, 32}, {64, 65}, {256, 256},
+                                               {1024, 1024}, {2, 32769}}) {
+    const auto full = StorageView(shape, 2.f, device).to(dtype);
+    const auto batch = StorageView({shape[1]}, -1.f, device).to(dtype);
+    const auto depth = StorageView({shape[0], 1}, -1.f, device).to(dtype);
+    run("batch", full, batch);
+    run("depth", full, depth);
+  }
+}
+
 void benchmark_gather(Device device) {
   StorageView data({512, 512}, DataType::FLOAT32, device);
   std::vector<int32_t> input_v(250);
@@ -296,6 +360,7 @@ void benchmark_attention(Device device, DataType dtype, size_t samples = 100, si
 int main(int argc, char* argv[]) {
   if (argc < 3) {
     std::cerr << "usage: " << argv[0] << " op device [dtype] [attention_samples] [attention_rounds]" << std::endl;
+    std::cerr << "       " << argv[0] << " binary_broadcast device [float32|float16|bfloat16] [threads] [samples]" << std::endl;
     return 1;
   }
 
@@ -315,6 +380,9 @@ int main(int argc, char* argv[]) {
   if (op == "attention")
     benchmark_attention(device, dtype, argc > 4 ? std::stoul(argv[4]) : 100,
                          argc > 5 ? std::stoul(argv[5]) : 3);
+  else if (op == "binary_broadcast")
+    benchmark_binary_broadcast(device, dtype, argc > 4 ? std::stoul(argv[4]) : 1,
+                               argc > 5 ? std::stoul(argv[5]) : 1000);
   else if (op == "gather")
     benchmark_gather(device);
   else if (op == "transpose")
