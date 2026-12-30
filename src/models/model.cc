@@ -198,11 +198,14 @@ namespace ctranslate2 {
                                                      _saved_compute_type,
                                                      device,
                                                      device_index);
-      // T5Gemma2 residuals can overflow FP16. The merged attention flag is
-      // available before shared norm aliases are registered.
+      // The residuals of some models can overflow FP16. The converters mark these models
+      // in the config.
+      const bool requires_float32_activations =
+        config.contains("requires_float32_activations")
+        && config["requires_float32_activations"].get<bool>();
       const bool float32_activations = update_weight && device != Device::CPU
         && _effective_compute_type == ComputeType::FLOAT16
-        && get_flag_with_default("decoder/layer_0/self_attention/merged_encoder_attention", false);
+        && requires_float32_activations;
       if (float32_activations) {
         _effective_compute_type = ComputeType::FLOAT32;
         register_variable("float32_activations", StorageView(int8_t(1)));

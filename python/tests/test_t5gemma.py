@@ -2,6 +2,8 @@
 
 import copy
 
+from unittest import mock
+
 import numpy as np
 import pytest
 import test_utils
@@ -17,15 +19,13 @@ def _host(value):
 def _save_model(source, path, saved_dtype="float32"):
     from ctranslate2.converters.transformers import T5Gemma2Loader
 
-    spec = T5Gemma2Loader().get_model_spec(copy.deepcopy(source))
+    loader = T5Gemma2Loader()
+    spec = loader.get_model_spec(copy.deepcopy(source))
     vocab = [f"t{i}" for i in range(64)]
     spec.register_source_vocabulary(vocab)
     spec.register_target_vocabulary(vocab)
-    spec.config.bos_token = "t2"
-    spec.config.eos_token = "t1"
-    spec.config.unk_token = "t3"
-    spec.config.decoder_start_token = "t2"
-    spec.config.layer_norm_epsilon = 1e-6
+    tokenizer = mock.Mock(bos_token="t2", eos_token="t1", unk_token="t3")
+    loader.set_config(spec.config, source, tokenizer)
     spec.validate()
     spec.optimize(quantization=saved_dtype)
     spec.save(path)
