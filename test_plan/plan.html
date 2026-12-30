@@ -15,7 +15,7 @@ pre{overflow:auto;padding:1em;background:#f0f6f7}code{font-size:.9em}
 <main>
 <strong>CTRANSLATE2 / MoE · CUDA &amp; ROCm</strong>
 <h1>English → French translation</h1>
-<p><a href="#report">Benchmark results</a> · <a href="#phases">Prefill and decode</a> · <a href="#analysis">Performance analysis</a></p>
+<p><a href="#report">Benchmark results</a> · <a href="#phases">Prefill and decode</a> · <a href="#analysis">Performance analysis</a> · <a href="#cuda-performance-ideas">CUDA performance ideas</a></p>
 <div><table>
 <thead><tr><th>Model</th><th>CUDA · 16 GB</th><th>ROCm · 96 GB</th></tr></thead>
 <tbody>
@@ -84,6 +84,11 @@ python test_plan/benchmark_llama.py --compare cuda.json --output cuda-comparison
 </tbody></table></div>
 <p>Production CT2 emitted more tokens per second. llama.cpp finished the corpus in less time, emitted fewer tokens, and scored 1.21 BLEU higher. The engines matched on 301 of 400 trimmed translations. Both failed the completeness criterion. Paired CPU scoring still requires the original baseline JSON.</p>
 <p>CT2 timing uses host callbacks, and llama.cpp uses server timings excluding HTTP overhead. The preliminary CT2 run overlapped compilation and used a different FP16 conversion. The production CT2 VRAM peak includes a 103 MiB idle CUDA context. See the <a href="../tests/repros/cuda-moe/cuda12.8-moe-report.html">MoE correctness report</a> for kernel and decoder coverage.</p>
+<h3 id="cuda-performance-ideas">Performance ideas — CUDA</h3>
+<ul>
+<li><strong>Batch independent requests.</strong> On 24 WMT14 inputs on the T4, batch size 4 raised throughput from 88.62 to 106.50 output tokens/s (+20%). Median batch time rose from 0.51 to 1.50 s. Only 15 of 24 token sequences matched exactly, so check BLEU and truncation before adopting batching.</li>
+<li><strong>Vectorize batch-one expert weight loads.</strong> The FP16 <a href="../src/ops/moe_experts_gpu.cu">project_decode kernels</a> used 47.6% of GPU kernel time, or 4.49 ms per cached token, in a 32-token Nsight trace. Test aligned vector loads with FP32 accumulation and check output parity before measuring speedup.</li>
+</ul>
 <!-- results -->
 <h3>Franken-MoE · 400 English to French translations</h3>
 <p>AMD Radeon 8060S · 8 CPU threads · Transformers 5.27.1 · CT2 4.9.5 · llama.cpp 533fce6b4d61</p>
