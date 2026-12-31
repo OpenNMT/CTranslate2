@@ -12,10 +12,10 @@ In some cases, you might want to temporarily unload the model and load it back l
 
 ## Clearing cached CPU buffers
 
-The CPU allocator cache is shared across all models in a process and is
-disabled by default. To enable it, set
-`CT2_CPU_ALLOCATOR_CACHE_MB` before the first use of the CPU allocator
-(including a call to clear its cache).
+The CPU allocator cache is shared across all models in a process and retains
+up to 512 MiB of unused buffers by default. To configure or disable it
+(set to 0), set `CT2_CPU_ALLOCATOR_CACHE_MB` before the first use of the CPU
+allocator (including a call to clear its cache).
 
 Unloading a model does not clear this shared cache. To release unused buffers
 explicitly, call

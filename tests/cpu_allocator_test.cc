@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include <new>
 
 #include "gtest/gtest.h"
@@ -72,6 +73,15 @@ namespace {
     cache.clear_cache();
     EXPECT_EQ(base.free_calls, 3);
     EXPECT_EQ(base.clear_calls, 1);
+  }
+
+  TEST(CpuCachingAllocatorTest, DefaultProcessWideCacheIsEnabled) {
+    const char* cache_mb = std::getenv("CT2_CPU_ALLOCATOR_CACHE_MB");
+    if (cache_mb && *cache_mb)
+      GTEST_SKIP() << "CPU allocator cache size is explicitly configured";
+
+    auto& allocator = ctranslate2::get_allocator<ctranslate2::Device::CPU>();
+    EXPECT_NE(dynamic_cast<ctranslate2::cpu::CachingAllocator*>(&allocator), nullptr);
   }
 
   TEST(CpuCachingAllocatorTest, ExplicitProcessWideClearPreservesLiveAllocations) {
