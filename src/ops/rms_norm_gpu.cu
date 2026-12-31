@@ -10,6 +10,7 @@
 
 #include "cuda/helpers.h"
 #include "cuda/utils.h"
+#include "cuda/rounded_norm.h"
 
 namespace ctranslate2 {
   namespace ops {
@@ -99,7 +100,8 @@ namespace ctranslate2 {
       const dim_t depth = input.dim(-1);
       const dim_t batch_size = input.size() / depth;
       // Fewer rows cannot amortize the extra per-warp work at larger depths.
-      bool use_warp = depth <= 256 && batch_size >= 512;
+      const bool fast_rounded = !_round_before_scale || cuda::use_fast_rounded_norm();
+      bool use_warp = depth <= 256 && batch_size >= 512 && fast_rounded;
 #ifdef CT2_USE_HIP
       // Preserve the currently qualified ROCm dispatch while extending CUDA's
       // rounded Qwen3 path. Both kernels retain width-32 HIP shuffles.
@@ -116,7 +118,7 @@ namespace ctranslate2 {
 #ifndef CT2_USE_HIP
       // Qwen3's 1024-wide rounded rows give each of 128 threads eight values.
       // Four warps avoid the sixteen-warp reduction/barrier of the fallback.
-      if (_round_before_scale && depth == 1024) {
+      if (_round_before_scale && fast_rounded && depth == 1024) {
         rms_norm_kernel<128><<<batch_size, 128, 0, cuda::get_cuda_stream()>>>(
             cuda::device_cast(input.data<T>()), cuda::device_cast(gamma.data<T>()),
             cuda::device_cast(output.data<T>()), depth, _epsilon, _use_residual,

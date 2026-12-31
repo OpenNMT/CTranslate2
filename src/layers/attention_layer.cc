@@ -10,6 +10,7 @@
 #include "env.h"
 #if defined(CT2_WITH_CUDA) && !defined(CT2_USE_HIP)
 #  include "ops/qk_rms_rotary_gpu.h"
+#  include "cuda/rounded_norm.h"
 #endif
 
 namespace ctranslate2 {
@@ -332,7 +333,8 @@ namespace ctranslate2 {
 #if defined(CT2_WITH_CUDA) && !defined(CT2_USE_HIP)
       const auto* qscale = query_norm.rms_gamma();
       const auto* kscale = key_norm.rms_gamma();
-      if (!read_bool_from_env("CT2_CUDA_FUSED_QK_RMS_ROPE", true)
+      if (!cuda::use_fast_rounded_norm()
+          || !read_bool_from_env("CT2_CUDA_FUSED_QK_RMS_ROPE", true)
           || input.device() != Device::CUDA
           || (input.dtype() != DataType::FLOAT16 && input.dtype() != DataType::BFLOAT16)
           || !_transpose || _interleave || !_rotary_op.rounds_products()

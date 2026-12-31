@@ -37,7 +37,8 @@ namespace ctranslate2 {
 #if defined(CT2_WITH_CUDA) && !defined(CT2_USE_HIP)
       if (model.device() == Device::CUDA && !_tensor_parallel && !_moe && _ff1 && _ff1_noact
           && _activation_type == ops::ActivationType::Swish
-          && read_bool_from_env("CT2_CUDA_FUSED_GATED_MLP", true)) {
+          && read_bool_from_env("CT2_CUDA_FUSED_GATED_MLP",
+                                _layer_norm && _layer_norm->round_before_scale())) {
         const auto* gate = model.get_variable_if_exists(scope + "/linear_0/weight");
         const auto* up = model.get_variable_if_exists(scope + "/linear_0_noact/weight");
         if (gate && up && gate->rank() == 2 && gate->shape() == up->shape()

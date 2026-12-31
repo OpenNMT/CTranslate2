@@ -10,6 +10,7 @@
 #include "env.h"
 #ifdef CT2_WITH_CUDA
 #  include "cuda/utils.h"
+#  include "cuda/rounded_norm.h"
 #endif
 #ifdef CT2_WITH_MPS
 #  include "mps/utils.h"
@@ -36,11 +37,16 @@ namespace ctranslate2 {
 
     OmniVoiceReplica::~OmniVoiceReplica() = default;
 
+    static bool unquantized_half_compute(const Model& model) {
+      return model.effective_compute_type() == ComputeType::FLOAT16
+        || model.effective_compute_type() == ComputeType::BFLOAT16;
+    }
+
     static std::unique_ptr<Padder> make_cuda_padder(const Model& model,
                                                    const layers::AttentionLayer& attention,
                                                    const StorageView& lengths, dim_t time) {
 #if defined(CT2_WITH_CUDA) && defined(CT2_WITH_FLASH_ATTN) && !defined(CT2_USE_HIP)
-      if (model.device() == Device::CUDA && attention.head_size() == 128
+      if (model.device() == Device::CUDA && unquantized_half_compute(model) && attention.head_size() == 128
           && (attention.output_type() == DataType::FLOAT16 || attention.output_type() == DataType::BFLOAT16)
           && cuda::get_device_properties(model.device_index()).major >= 8
           && read_bool_from_env("CT2_OMNIVOICE_FUSED_ATTENTION", true)
@@ -317,6 +323,10 @@ namespace ctranslate2 {
 #ifdef CT2_WITH_CUDA
       // OmniVoice follows PyTorch's FP32 accumulation for FP16 projections.
       const cuda::UseTrueFp16GemmInScope accumulate_fp32(false);
+      // Dynamic quantization amplifies small reduction-order changes. Keep
+      // quantized/F32 transformer arithmetic and layouts at the original path.
+      const cuda::UseFastRoundedNormInScope rounded_norm(
+        cuda::use_fast_rounded_norm() && unquantized_half_compute(*_model));
 #endif
       StorageView input(dtype, device), output(dtype, device);
       ops::AudioEmbedding()(ids, mask, _text_embeddings, _audio_embeddings, input);
