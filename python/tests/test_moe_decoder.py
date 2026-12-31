@@ -116,7 +116,9 @@ def _check_tiny_decoder(
             num_experts_per_tok=(
                 1
                 if architecture.endswith("top1")
-                else 4 if architecture.endswith("all") else 2
+                else 4
+                if architecture.endswith("all")
+                else 2
             ),
             norm_topk_prob=True,
             use_sliding_window=architecture.endswith("window"),
