@@ -3,7 +3,7 @@
 set -e
 set -x
 
-pip install "cmake==3.24.*"
+pip install "cmake==3.24.3"
 
 if [ "$CIBW_ARCHS" == "aarch64" ]; then
 
