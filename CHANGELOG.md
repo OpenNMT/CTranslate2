@@ -1,9 +1,5 @@
 ## Unreleased
 
-### Fixes and improvements
-
-* Include third-party license notices in Python wheels (#2314) by [@jordimas](https://github.com/jordimas)
-
 ## [v4.9.5](https://github.com/OpenNMT/CTranslate2/releases/tag/v4.9.5) (2026-12-24)
 
 ### New features
