@@ -719,17 +719,10 @@ jobs:
         shell: bash
         run: |
           pip install ${{ matrix.wheel_pattern }}
-          python - <<'PYTHON'
-          import hashlib
-          from importlib.metadata import distribution
-          files = distribution("ctranslate2").files
-          notices = next(p for p in files if p.name == "THIRD_PARTY_NOTICES.txt").read_text()
-          assert "spdlog" in notices
-          for path in files:
-              if path.suffix == ".dll" and path.name != "ctranslate2.dll":
-                  digest = hashlib.sha256(path.read_binary()).hexdigest()
-                  assert f"{path.name} SHA-256 {digest}" in notices
-          PYTHON
+
+      - name: Check wheel notices
+        if: env.SKIP_BUILD != 'true'
+        run: python python/tools/check_wheel_notices.py
 
       - name: Test Python wheel
         if: env.SKIP_BUILD != 'true'
