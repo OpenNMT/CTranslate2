@@ -2,6 +2,9 @@ FROM nvidia/cuda:12.8.1-cudnn-devel-ubuntu22.04 AS builder
 
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
+        ca-certificates \
+        curl \
+        gnupg \
         python3-dev \
         python3-pip \
         wget \
@@ -12,14 +15,9 @@ RUN apt-get update && \
 WORKDIR /root
 
 ENV ONEAPI_VERSION=2025.3
-RUN wget -q https://apt.repos.intel.com/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB && \
-    apt-key add *.PUB && \
-    rm *.PUB && \
-    echo "deb https://apt.repos.intel.com/oneapi all main" > /etc/apt/sources.list.d/oneAPI.list && \
-    apt-get update && \
-    apt-get install -y --no-install-recommends \
-        intel-oneapi-mkl-devel-$ONEAPI_VERSION \
-        && \
+COPY python/tools/install_mkl.sh /tmp/install_mkl.sh
+RUN bash /tmp/install_mkl.sh "$ONEAPI_VERSION" && \
+    rm /tmp/install_mkl.sh && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 

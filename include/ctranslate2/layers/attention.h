@@ -104,7 +104,6 @@ namespace ctranslate2 {
       dim_t _maximum_relative_position;
       dim_t _relative_left_max_position;
       dim_t _relative_right_max_position;
-      const bool _absolute_window;
       const float _attn_logit_softcapping;
       const bool _prefer_tiled_attention;
       // The fused projection has a trailing per-head gate: out = sigmoid(gate) * attention.
@@ -116,6 +115,7 @@ namespace ctranslate2 {
       std::unique_ptr<const LayerNorm> _v_norm;  // Value normalization (no learnable scale)
       std::unique_ptr<const Dense> _memory_kv;  // Fused K+V projection of encoder memory (merged attention)
       const dim_t _bidirectional_window;
+      const bool _float16_cache;
     };
   }
 }

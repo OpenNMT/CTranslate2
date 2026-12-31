@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "mps/kernels.h"
+#include "ops/storage_view_overlap.h"
 #include "mps/moe.h"
 #include "ctranslate2/profiler.h"
 #include "mps/utils.h"
@@ -237,6 +238,7 @@ struct MeanArgs {
   uint get_sum;
 };
 
+
 struct NormArgs {
   ulong outer_size;
   ulong axis_size;
@@ -255,6 +257,7 @@ struct RotaryArgs {
   ulong depth;
   uint interleave;
   uint round_products;
+  uint interleaved_heads;
 };
 
 struct Im2Col1DArgs {
@@ -518,6 +521,8 @@ static inline float apply_unary(float x, uint op) {
     case 1: return log(x);
     case 2: return cos(x);
     case 3: return sin(x);
+    // fast::tanh can return NaN for large finite inputs under fast math.
+    // This helper also serves fused GEMM/bias activation epilogues.
     case 4: return precise::tanh(x);
     case 5: return max(x, 0.0f);
     case 6: return 0.5f * x * (1.0f + erf_approx(x * 0.7071067811865475f));
@@ -2811,6 +2816,10 @@ kernel void fused_attention_f16(
   }
 }
 
+inline float attention_value(ushort value, bool bf16) {
+  return bf16 ? as_type<float>(uint(value) << 16) : float(as_type<half>(value));
+}
+
 #define MEAN_KERNEL(NAME, TYPE, LOAD, STORE)                                           \
 kernel void NAME(device const TYPE* x [[buffer(0)]],                                   \
                  device TYPE* y [[buffer(1)]],                                         \
@@ -3059,7 +3068,7 @@ kernel void NAME(device const TYPE* input [[buffer(0)]],                        
   INDEX idx = INDEX(gid);                                                             \
   if (idx >= args.size) return;                                                        \
   INDEX i = idx % INDEX(args.depth);                                                  \
-  INDEX t = (idx / INDEX(args.depth)) % INDEX(args.max_time);                         \
+  INDEX t = (idx / INDEX(args.depth) / INDEX(args.interleaved_heads)) % INDEX(args.max_time); \
   if (i >= args.ndims) {                                                               \
     output[idx] = input[idx];                                                          \
     return;                                                                            \
@@ -3129,6 +3138,13 @@ IM2COL_KERNEL(im2col_conv1d_f16_u32, half, uint)
 IM2COL_KERNEL(im2col_conv1d_bf16_u32, ushort, uint)
 
 )METAL"
+// Shader fragments have declaration dependencies; preserve this order.
+// clang-format off
+#include "mps/kv_cache_metal.h"
+#include "mps/flash_attention_metal.h"
+#include "mps/flash_decode_metal.h"
+#include "mps/flash_prefill_metal.h"
+#include "mps/mixed_gemm_metal.h"
 #include "mps/moe_metal.h"
 #include "mps/moe_expert_metal.h"
 #include "mps/moe_prefill_metal.h"
@@ -3136,6 +3152,7 @@ IM2COL_KERNEL(im2col_conv1d_bf16_u32, ushort, uint)
 #include "omnivoice_metal.inc"
 #include "tiled_attention_metal.inc"
 ;
+      // clang-format on
 
       struct ElementwiseArgs {
         uint64_t size;
@@ -3222,6 +3239,7 @@ IM2COL_KERNEL(im2col_conv1d_bf16_u32, ushort, uint)
         uint32_t get_sum;
       };
 
+
       struct NormArgs {
         uint64_t outer_size;
         uint64_t axis_size;
@@ -3240,6 +3258,7 @@ IM2COL_KERNEL(im2col_conv1d_bf16_u32, ushort, uint)
         uint64_t depth;
         uint32_t interleave;
         uint32_t round_products;
+        uint32_t interleaved_heads;
       };
 
       struct Im2Col1DArgs {
@@ -4076,6 +4095,18 @@ IM2COL_KERNEL(im2col_conv1d_bf16_u32, ushort, uint)
             && (static_cast<size_t>(ldc) * element_size) % 16 == 0);
     }
 
+    static bool scaled_mps_output_layout_supported(dim_t m, dim_t n, dim_t k,
+                                                   dim_t ldc, size_t element_size,
+                                                   float alpha) {
+      // Preserve small-model rounding. Admit odd widths only for qualified
+      // FP16 Whisper/Qwen attention shapes, with C initialized before encoding.
+      const bool qualified_attention = element_size == sizeof(float16_t)
+        && ((m >= 1024 && n >= 1024 && k == 64 && alpha == .125f)
+            || (m >= 128 && n >= 128 && k == 128));
+      return ldc == n
+        && ((static_cast<size_t>(n) * element_size) % 16 == 0 || qualified_attention);
+    }
+
     static bool small_m5_gemm_layout_supported(const void* a,
                                                 dim_t lda,
                                                 const void* b,
@@ -4093,6 +4124,42 @@ IM2COL_KERNEL(im2col_conv1d_bf16_u32, ushort, uint)
         return value && value[0] != '\0' && value[0] != '0';
       }();
       return enabled;
+    }
+
+    static bool simdgroup_gemm_layout_supported(const void* a,
+                                                dim_t lda,
+                                                const void* b,
+                                                dim_t ldb,
+                                                dim_t m,
+                                                dim_t n,
+                                                dim_t k,
+                                                dim_t ldc) {
+      // The vector copies require 16-byte row alignment and the Metal kernel
+      // uses 32-bit element indices. Check spans as well as individual strides.
+      if (m < 64 || n <= 0 || k <= 0 || lda < k || ldb < k || ldc < n
+          || !fits_u32(m) || !fits_u32(n) || !fits_u32(k)
+          || !fits_u32(lda) || !fits_u32(ldb) || !fits_u32(ldc)
+          || lda % 8 != 0 || ldb % 8 != 0
+          || (reinterpret_cast<uintptr_t>(a) & 15u) != 0
+          || (reinterpret_cast<uintptr_t>(b) & 15u) != 0
+          || uint64_t(m - 1) * lda + k > UINT32_MAX
+          || uint64_t(n - 1) * ldb + k > UINT32_MAX
+          || uint64_t(m - 1) * ldc + n > UINT32_MAX)
+        return false;
+      static const bool supported = []() {
+        id<MTLDevice> device = (__bridge id<MTLDevice>)get_device();
+        return device && [device supportsFamily:MTLGPUFamilyApple7];
+      }();
+      return supported;
+    }
+
+    static bool needs_native_prefill_gemm(dim_t m, dim_t n, dim_t k, float beta) {
+      // Repeated real Qwen prefill on M1/macOS 27 produced NaNs inside
+      // MPSMatrixMultiplication with finite operands. Bypass that large dense
+      // projection path using the existing FP32-accumulating native kernel.
+      // Keep small projections and other GEMM configurations on their existing
+      // paths; this is a correctness workaround, not a driver root-cause claim.
+      return m >= 1024 && n >= 1024 && k >= 1024 && beta == 0.f;
     }
 
     static void simdgroup_gemm_nt_f16(dim_t m,
@@ -4790,9 +4857,7 @@ IM2COL_KERNEL(im2col_conv1d_bf16_u32, ushort, uint)
           || dtype != DataType::FLOAT16
           || transpose_a
           || !transpose_b
-          || m < 64
-          || !fits_u32(m) || !fits_u32(n) || !fits_u32(k)
-          || !fits_u32(lda) || !fits_u32(ldb) || !fits_u32(ldc))
+          || !simdgroup_gemm_layout_supported(a, lda, b, ldb, m, n, k, ldc))
         return false;
 
       log_gemm(dtype, transpose_a, transpose_b, m, n, k, lda, ldb, ldc,
@@ -4803,7 +4868,6 @@ IM2COL_KERNEL(im2col_conv1d_bf16_u32, ushort, uint)
       return true;
     }
 
-    #include "mps/precise_dense_kernels.inc"
     #include "mps/moe_kernels.inc"
 
     void gemm(DataType dtype,
@@ -4884,22 +4948,31 @@ IM2COL_KERNEL(im2col_conv1d_bf16_u32, ushort, uint)
         return;
       }
 
-      // CTranslate2 Dense weights use the output-major [N, K] layout. On
-      // Apple Silicon, MPSMatrixMultiplication leaves substantial throughput
-      // on the table for these medium-M FP16 projections (especially the
-      // vocabulary projection). Keep this opt-in while its shape thresholds
-      // are benchmarked across supported GPU generations.
-      if (simdgroup_gemm_enabled()
-          && dtype == DataType::FLOAT16
+      // CTranslate2 Dense weights use the output-major [N, K] layout. Large
+      // prefill projections need the native path for correctness. The wider
+      // medium-M tuning range remains opt-in and is not an automatic epilogue
+      // fusion: keep the established separate bias/activation boundaries.
+      if (dtype == DataType::FLOAT16
           && !transpose_a
           && transpose_b
-          && m >= 64
-          && fits_u32(m) && fits_u32(n) && fits_u32(k)
-          && fits_u32(lda) && fits_u32(ldb) && fits_u32(ldc)) {
+          && (needs_native_prefill_gemm(m, n, k, beta) || simdgroup_gemm_enabled())
+          && simdgroup_gemm_layout_supported(a, lda, b, ldb, m, n, k, ldc)) {
         log_gemm(dtype, transpose_a, transpose_b, m, n, k, lda, ldb, ldc,
                  1, 0, 0, 0, "simdgroup_nt_f16");
         simdgroup_gemm_nt_f16(m, n, k, alpha,
                               a, lda, b, ldb, beta, c, ldc);
+        return;
+      }
+
+      if (dtype == DataType::FLOAT16 && !transpose_a && transpose_b
+          && needs_native_prefill_gemm(m, n, k, beta)) {
+        // Unsupported SIMD-group hardware, alignment or index spans must not
+        // silently re-enter the affected MPSMatrix route. The scalar tiled
+        // Metal implementation supports these layouts without host copies.
+        log_gemm(dtype, transpose_a, transpose_b, m, n, k, lda, ldb, ldc,
+                 1, 0, 0, 0, "generic_prefill_fallback");
+        generic_gemm(dtype, transpose_a, transpose_b, m, n, k, alpha,
+                     a, lda, 0, b, ldb, 0, beta, c, ldc, 0, 1);
         return;
       }
 
@@ -4920,7 +4993,12 @@ IM2COL_KERNEL(im2col_conv1d_bf16_u32, ushort, uint)
       const dim_t b_rows = transpose_b ? n : k;
       const dim_t b_cols = transpose_b ? k : n;
 
-      if (!mps_matrix_shape_preferred(m, n, lda, ldb, ldc, element_size)
+      // Scaled MPSMatrix operations can read C even with beta zero.
+      // Clear admitted contiguous outputs; preserve the established generic
+      // path for padded outputs and small unaligned score matrices.
+      if ((beta == 0.f && alpha != 1.f
+           && !scaled_mps_output_layout_supported(m, n, k, ldc, element_size, alpha))
+          || !mps_matrix_shape_preferred(m, n, lda, ldb, ldc, element_size)
           || !mps_matrix_layout_supported(a_rows, a_cols, lda)
           || !mps_matrix_layout_supported(b_rows, b_cols, ldb)
           || !mps_matrix_layout_supported(m, n, ldc)) {
@@ -4933,6 +5011,11 @@ IM2COL_KERNEL(im2col_conv1d_bf16_u32, ushort, uint)
 
       log_gemm(dtype, transpose_a, transpose_b, m, n, k, lda, ldb, ldc,
                1, 0, 0, 0, "mps_matrix");
+
+      if (beta == 0.f && alpha != 1.f) {
+        const uint32_t zero_bits = 0;  // FP16 and FP32 share the all-zero encoding.
+        fill(dtype, &zero_bits, c, m * n);
+      }
 
       id<MTLDevice> device = (__bridge id<MTLDevice>)get_device();
       if (!device)
@@ -5117,8 +5200,11 @@ IM2COL_KERNEL(im2col_conv1d_bf16_u32, ushort, uint)
           (stridea > 0 && static_cast<size_t>(stridea) < a_elements)
           || (strideb > 0 && static_cast<size_t>(strideb) < b_elements)
           || static_cast<size_t>(stridec) < c_elements;
+      // Preserve the established scaled-output dispatch, as in gemm above.
       const bool unsupported_mps_layout =
-        !mps_matrix_shape_preferred(m, n, lda, ldb, ldc, element_size)
+        (beta == 0.f && alpha != 1.f
+           && !scaled_mps_output_layout_supported(m, n, k, ldc, element_size, alpha))
+        || !mps_matrix_shape_preferred(m, n, lda, ldb, ldc, element_size)
         || !mps_matrix_layout_supported(a_rows, a_cols, lda)
         || !mps_matrix_layout_supported(b_rows, b_cols, ldb)
         || !mps_matrix_layout_supported(m, n, ldc)
@@ -5138,6 +5224,11 @@ IM2COL_KERNEL(im2col_conv1d_bf16_u32, ushort, uint)
 
       log_gemm(dtype, transpose_a, transpose_b, m, n, k, lda, ldb, ldc,
                batch_size, stridea, strideb, stridec, "mps_matrix_batched");
+
+      if (beta == 0.f && alpha != 1.f) {
+        const uint32_t zero_bits = 0;
+        fill(dtype, &zero_bits, c, batch_size * m * n);
+      }
 
       id<MTLDevice> device = (__bridge id<MTLDevice>)get_device();
       if (!device)
@@ -6238,6 +6329,11 @@ IM2COL_KERNEL(im2col_conv1d_bf16_u32, ushort, uint)
       return true;
     }
 
+#include "mps/flash_attention_kernels.inc"
+#include "mps/precise_dense_kernels.inc"
+#include "mps/kv_cache_kernels.inc"
+#include "mps/mixed_gemm_kernels.inc"
+
     void mean(DataType dtype,
               const void* input,
               void* output,
@@ -6388,7 +6484,8 @@ IM2COL_KERNEL(im2col_conv1d_bf16_u32, ushort, uint)
                 dim_t ndims,
                 dim_t depth,
                 bool interleave,
-                bool round_products) {
+                bool round_products,
+                dim_t interleaved_heads) {
       StreamGuard stream_guard;
       const size_t element_size = dtype_size(dtype);
       const uint64_t size = static_cast<uint64_t>(batch_size * max_time * depth);
@@ -6397,8 +6494,10 @@ IM2COL_KERNEL(im2col_conv1d_bf16_u32, ushort, uint)
                             static_cast<uint64_t>(ndims),
                             static_cast<uint64_t>(depth),
                             interleave ? 1u : 0u,
-                            round_products ? 1u : 0u};
-      const bool narrow = size <= UINT32_MAX && fits_u32(depth) && fits_u32(max_time);
+                            round_products ? 1u : 0u,
+                            static_cast<uint32_t>(interleaved_heads)};
+      const bool narrow = size <= UINT32_MAX && fits_u32(depth) && fits_u32(max_time)
+                          && fits_u32(interleaved_heads);
       run_1d(kernel_name("rotary", dtype) + (narrow ? "_u32" : ""),
              size,
              {{input, static_cast<size_t>(size) * element_size},

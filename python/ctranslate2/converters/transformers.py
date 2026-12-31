@@ -2666,7 +2666,9 @@ class Gemma3Loader(ModelLoader):
         layer_types = getattr(text_config, "layer_types", None)
         if layer_types is None:
             sliding_window_pattern = getattr(
-                text_config, "_sliding_window_pattern", None
+                text_config,
+                "sliding_window_pattern",
+                getattr(text_config, "_sliding_window_pattern", None),
             )
             if sliding_window_pattern is not None:
                 layer_types = [
@@ -2783,6 +2785,10 @@ class Gemma3Loader(ModelLoader):
             config.eos_token = "<end_of_turn>"
         else:
             config.eos_token = tokenizer.eos_token
+
+        config.layer_norm_epsilon = getattr(
+            model.config, "text_config", model.config
+        ).rms_norm_eps
 
     def set_layer_norm(self, spec, layer_norm):
         spec.gamma = layer_norm.weight

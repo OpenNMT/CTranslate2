@@ -157,6 +157,8 @@ namespace ctranslate2 {
                                         const LayerNorm& layer_norm,
                                         StorageView& output) const;
       void select_weights(const StorageView* index, const StorageView* extra_bias = nullptr);
+      bool supports_float32_output() const;
+      void forward_float32(const StorageView& input, StorageView& output) const;
     private:
       bool _packed_weight;
       const StorageView& _weight;
@@ -192,10 +194,14 @@ namespace ctranslate2 {
                                      const StorageView& residual,
                                      StorageView& output) const;
     private:
+      const StorageView& gamma() const;
       const StorageView* _beta;
       const StorageView& _gamma;
+      StorageView _scaled_gamma;
       const bool _use_residual;
       const bool _round_before_scale;
+      bool _float32_math = false;
+      DataType _output_type;
       float _epsilon;
     };
 

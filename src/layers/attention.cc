@@ -11,6 +11,7 @@
 #include <numeric>
 #include <cstdint>
 #include <stdexcept>
+#include <limits>
 
 #include "dispatch.h"
 #include "cpu/parallel.h"
@@ -18,6 +19,10 @@
 
 #ifdef CT2_WITH_CUDA
 #  include "cuda/utils.h"
+#endif
+
+#ifdef CT2_WITH_MPS
+#  include "mps/kernels.h"
 #endif
 
 namespace ctranslate2 {
@@ -216,14 +221,74 @@ namespace ctranslate2 {
                                dim_t beam_size,
                                Alibi* alibi,
                                StorageView* position_bias,
-                               bool interleaved_queries,
-                               dim_t window, dim_t offset,
+                               bool interleaved_queries, dim_t window, dim_t offset,
                                float attn_logit_softcapping,
                                dim_t bidirectional_window,
                                bool allow_tiled_attention) {
       PROFILE("dot_product_attention");
 
-      if (!window && !attn_logit_softcapping && !bidirectional_window
+#ifdef CT2_WITH_MPS
+      // Windowed decoder attention also uses the native online-softmax kernels
+      // when the caller does not need scores or positional bias. The generic
+      // path below remains available for unsupported dtypes and head sizes.
+      if (queries.device() == Device::MPS && window > 0 && is_decoder
+          && queries.rank() == 4 && keys.rank() == 4
+          && keys.shape() == values.shape()
+          && keys.device() == Device::MPS && values.device() == Device::MPS
+          && keys.dtype() == queries.dtype() && values.dtype() == queries.dtype()
+          && output.device() == Device::MPS && output.dtype() == queries.dtype()
+          && keys.dim(0) == queries.dim(0) && keys.dim(3) == queries.dim(3)
+          && !interleaved_queries && !bidirectional_window
+          && !attn_logit_softcapping && !relative_position_keys
+          && !relative_asymmetric_position_keys && !relative_position_values
+          && !relative_attention_bias && !alibi && !attention
+          && (!position_bias || position_bias->empty())
+          && queries.dim(-1) <= 256
+          && (queries.dtype() == DataType::FLOAT16
+              || queries.dtype() == DataType::BFLOAT16)) {
+        const dim_t batch = queries.dim(0), heads = queries.dim(1);
+        const dim_t count = queries.dim(2), depth = queries.dim(3);
+        const dim_t length = keys.dim(2);
+        const int32_t* lengths = values_lengths && !values_lengths->empty()
+          ? values_lengths->data<int32_t>() : nullptr;
+        if (!lengths || values_lengths->size() == batch * heads * count) {
+          // Match the established compact-attention cutoff: short prefills do
+          // not amortize a 32-query tile and keep the existing generic path.
+          if (count >= 64) {
+            StorageView q(queries.dtype(), Device::MPS),
+              k(queries.dtype(), Device::MPS), v(queries.dtype(), Device::MPS),
+              result({batch, count, heads, depth}, queries.dtype(), Device::MPS);
+            transpose_op(queries, q);
+            transpose_op(keys, k);
+            transpose_op(values, v);
+            if (mps::flash_prefill(queries.dtype(), q.buffer(), k.buffer(),
+                                   v.buffer(), lengths, result.buffer(), batch,
+                                   heads, keys.dim(1), count, length, length,
+                                   depth, queries_scale, offset, window, true,
+                                   false)) {
+              transpose_op(result, output);
+              return;
+            }
+          } else if (count == 1) {
+            const dim_t splits = (length + 255) / 256;
+            StorageView workspace({batch * heads, splits, depth + 2},
+                                   DataType::FLOAT32, Device::MPS);
+            output.resize(queries.shape());
+            if (mps::flash_decode(queries.dtype(), queries.buffer(), keys.buffer(),
+                                  values.buffer(), lengths, output.buffer(),
+                                  workspace.data<float>(), workspace.size(),
+                                  batch, heads, keys.dim(1), length, length, depth,
+                                  queries_scale, offset, window, true, count,
+                                  false, false))
+              return;
+          }
+        }
+      }
+#endif
+
+      if (!window
+          && !bidirectional_window
+          && !attn_logit_softcapping
           && !relative_position_keys
           && !relative_asymmetric_position_keys
           && !relative_position_values
@@ -441,7 +506,6 @@ namespace ctranslate2 {
       , _relative_position_keys(model.get_variable_if_exists(scope + "/relative_position_keys"))
       , _relative_asymmetric_position_keys(model.get_variable_if_exists(scope + "/relative_asymmetric_position_keys"))
       , _relative_position_values(model.get_variable_if_exists(scope + "/relative_position_values"))
-      , _absolute_window(model.get_flag_with_default(scope + "/absolute_window", false))
       , _attn_logit_softcapping(model.get_attribute_with_default<float>(
                                  scope + "/attn_logit_softcapping", 0.f))
       , _prefer_tiled_attention(prefer_tiled_attention(model, _linear[0].output_type(), _d_head))
@@ -466,6 +530,7 @@ namespace ctranslate2 {
                   || model.get_variable_if_exists("decoder/layer_0/self_attention/memory_kv/weight_packed"))
             ? _sliding_window
             : 0)
+      , _float16_cache(model.use_float32_activations() && model.kv_cache_type() == "float16")
     {
       if (!std::isfinite(_attn_logit_softcapping) || _attn_logit_softcapping < 0
           || (_absolute_window && _sliding_window < 0))
@@ -721,12 +786,19 @@ namespace ctranslate2 {
         }
 
         if (cached_keys != nullptr) {
+          if (_float16_cache) {
+            keys_proj = keys_proj.to(DataType::FLOAT16);
+            values_proj = values_proj.to(DataType::FLOAT16);
+          }
           if (cached_keys->empty()) {
             *cached_keys = std::move(keys_proj);
             *cached_values = std::move(values_proj);
           } else {
             const ops::Concat concat_op(_cache_time_dim);
-            StorageView& tmp = fused_proj;  // Reuse storage.
+            // Move assignment swaps dtypes as well as buffers. A half cache
+            // cannot use the float projection as its concatenation scratch.
+            StorageView cache_scratch(keys_proj.dtype(), device);
+            StorageView& tmp = _float16_cache ? cache_scratch : fused_proj;
             tmp = std::move(*cached_keys);
             concat_op({&tmp, &keys_proj}, *cached_keys);
             tmp = std::move(*cached_values);
@@ -745,8 +817,13 @@ namespace ctranslate2 {
       }
 
       if (cached_keys) {
-        keys_proj.shallow_copy(*cached_keys);
-        values_proj.shallow_copy(*cached_values);
+        if (_float16_cache) {
+          keys_proj = cached_keys->to(dtype);
+          values_proj = cached_values->to(dtype);
+        } else {
+          keys_proj.shallow_copy(*cached_keys);
+          values_proj.shallow_copy(*cached_values);
+        }
       }
 
       StorageView& context = fused_proj;  // Reuse storage.
@@ -771,9 +848,10 @@ namespace ctranslate2 {
                             _alibi,
                             position_bias,
                             interleaved_beam_layout,
-                            _absolute_window ? _sliding_window : 0,
-                            offset, _attn_logit_softcapping,
-                            _bidirectional_window, _prefer_tiled_attention);
+                            _absolute_window && _self_attention && !_bidirectional_window
+                              ? _sliding_window : 0,
+                            offset, _attn_logit_softcapping, _bidirectional_window,
+                            _prefer_tiled_attention);
 
       if (!_absolute_window && prefilling && cached_keys && cached_keys->shape()[2] > _sliding_window) {
         // set only last sliding_window tokens to cached_keys and cached_values after computing attention
@@ -961,9 +1039,14 @@ namespace ctranslate2 {
         }
       }
 
-      // Live memory may contain packed token rows. The projected keys have
-      // their padding restored and always retain the encoder batch dimension.
-      const dim_t beam_size = queries_proj.dim(0) / memory_keys.dim(0);
+      // Padding removal flattens live memory to packed token rows. Only the
+      // restored key tensor (or its cache) has the encoder batch dimension.
+      const dim_t batch_size_no_beam = memory_keys.dim(0);
+      if (batch_size_no_beam == 0 ||
+          queries_proj.dim(0) % batch_size_no_beam != 0)
+        throw std::invalid_argument(
+            "Merged attention has incompatible query and memory batches");
+      const dim_t beam_size = queries_proj.dim(0) / batch_size_no_beam;
 
       StorageView merged_keys(dtype, device);
       StorageView merged_values(dtype, device);
