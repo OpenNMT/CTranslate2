@@ -18,6 +18,12 @@ namespace ctranslate2 {
     Padder(const StorageView& lengths,
            const dim_t max_time = -1,
            const dim_t pad_batch_to_multiple = 1);
+    // Build indices from host control lengths directly on the execution device.
+    Padder(const StorageView& lengths, dim_t max_time,
+           dim_t pad_batch_to_multiple, Device indices_device);
+    dim_t batch_size() const { return _batch_size; }
+    dim_t max_time() const { return _max_time; }
+    const StorageView& padding_indices() const { return _flat_to_padded; }
 
     // Merge batch and time dimensions and remove padding.
     void remove_padding(StorageView& x) const;

@@ -25,7 +25,8 @@ namespace ctranslate2 {
                                          dim_t rows,
                                          cuda::index_t depth,
                                          float epsilon,
-                                         bool use_residual) {
+                                         bool use_residual,
+                                         bool round_before_scale) {
       const dim_t row = dim_t(blockIdx.x) * 4 + threadIdx.x / 32;
       if (row >= rows)
         return;
@@ -48,14 +49,17 @@ namespace ctranslate2 {
 #endif
 
       for (cuda::index_t i = lane; i < depth; i += 32) {
+        float value = float(input[i]) * inverse_rms;
+        if (round_before_scale)
+          value = float(T(value));
         if (use_residual)
-          output[i] = float(input[i]) * inverse_rms * (1 + float(gamma[i]));
+          output[i] = value * (1 + float(gamma[i]));
         else
-          output[i] = float(input[i]) * inverse_rms * float(gamma[i]);
+          output[i] = value * float(gamma[i]);
       }
     }
 
-    template <typename T>
+    template <int NumThreads = num_threads, typename T>
     __global__ void rms_norm_kernel(const T* input,
                                     const T* gamma,
                                     T* output,
@@ -63,7 +67,7 @@ namespace ctranslate2 {
                                     float epsilon,
                                     bool use_residual,
                                     bool round_before_scale) {
-      typedef cub::BlockReduce<float, num_threads> BlockReduce;
+      typedef cub::BlockReduce<float, NumThreads> BlockReduce;
       __shared__ typename BlockReduce::TempStorage temp_storage;
       __shared__ float s_inv_rms;
 
@@ -95,14 +99,31 @@ namespace ctranslate2 {
       const dim_t depth = input.dim(-1);
       const dim_t batch_size = input.size() / depth;
       // Fewer rows cannot amortize the extra per-warp work at larger depths.
-      if (!_round_before_scale && depth <= 256 && batch_size >= 512) {
+      bool use_warp = depth <= 256 && batch_size >= 512;
+#ifdef CT2_USE_HIP
+      // Preserve the currently qualified ROCm dispatch while extending CUDA's
+      // rounded Qwen3 path. Both kernels retain width-32 HIP shuffles.
+      use_warp = use_warp && !_round_before_scale;
+#endif
+      if (use_warp) {
         rms_norm_warp_kernel<<<(batch_size + 3) / 4, 128, 0, cuda::get_cuda_stream()>>>(
           cuda::device_cast(input.data<T>()),
           cuda::device_cast(gamma.data<T>()),
           cuda::device_cast(output.data<T>()),
-          batch_size, depth, _epsilon, _use_residual);
+          batch_size, depth, _epsilon, _use_residual, _round_before_scale);
         return;
       }
+#ifndef CT2_USE_HIP
+      // Qwen3's 1024-wide rounded rows give each of 128 threads eight values.
+      // Four warps avoid the sixteen-warp reduction/barrier of the fallback.
+      if (_round_before_scale && depth == 1024) {
+        rms_norm_kernel<128><<<batch_size, 128, 0, cuda::get_cuda_stream()>>>(
+            cuda::device_cast(input.data<T>()), cuda::device_cast(gamma.data<T>()),
+            cuda::device_cast(output.data<T>()), depth, _epsilon, _use_residual,
+            _round_before_scale);
+        return;
+      }
+#endif
       rms_norm_kernel<<<batch_size, num_threads, 0, cuda::get_cuda_stream()>>>(
         cuda::device_cast(input.data<T>()),
         cuda::device_cast(gamma.data<T>()),

@@ -16,6 +16,8 @@ namespace ctranslate2 {
                       StorageView& output,
                       bool is_transpose=true) const;
 
+      bool rounds_products() const { return _round_products; }
+
     private:
       const dim_t _ndims;
       const bool _interleave;

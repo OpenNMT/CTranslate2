@@ -639,6 +639,7 @@ namespace ctranslate2 {
       bool interleaved_beam_layout = false;
 
       bool prefilling = (_sliding_window > 0 && values_lengths);
+      bool fused_qk_rotary = false;
 
       if (!_self_attention) {
 
@@ -659,7 +660,15 @@ namespace ctranslate2 {
                                 &interleaved_beam_layout);
       } else {
 
-        if (_num_heads_kv < _num_heads) {// MQA or GQA: queries stay in merged time/head format
+        if (_rotary_embeddings && _q_norm && _k_norm && !_v_norm
+            && !_merge_time_and_head_dims && !_output_gate)
+          fused_qk_rotary = _rotary_embeddings->try_apply_qkv_rms_norm(
+            fused_proj, _num_heads, _num_heads_kv, *_q_norm, *_k_norm,
+            queries_proj, keys_proj, values_proj, offset, queries_padder);
+
+        if (fused_qk_rotary) {
+          // The fused CUDA pass also splits/transposes QKV and repeats K/V heads.
+        } else if (_num_heads_kv < _num_heads) {// MQA or GQA: queries stay in merged time/head format
           if (queries_padder)
             queries_padder->add_padding(fused_proj);
 
@@ -690,7 +699,11 @@ namespace ctranslate2 {
             split_heads(keys_proj, _num_heads_kv);
             split_heads(values_proj, _num_heads_kv);
 
-            apply_qk_norm(queries_proj, keys_proj);
+            if (_rotary_embeddings && _q_norm && _k_norm)
+              fused_qk_rotary = _rotary_embeddings->try_apply_qk_rms_norm(
+                queries_proj, keys_proj, *_q_norm, *_k_norm, offset);
+            if (!fused_qk_rotary)
+              apply_qk_norm(queries_proj, keys_proj);
             apply_v_norm(values_proj);
 
             replicate_heads(keys_proj, _num_heads / _num_heads_kv);
@@ -701,11 +714,15 @@ namespace ctranslate2 {
           split_heads(fused_proj, 3 * _num_heads, queries_padder);
           ops::Split(1)(fused_proj, queries_proj, keys_proj, values_proj);
 
-          apply_qk_norm(queries_proj, keys_proj);
+          if (_rotary_embeddings && _q_norm && _k_norm)
+            fused_qk_rotary = _rotary_embeddings->try_apply_qk_rms_norm(
+              queries_proj, keys_proj, *_q_norm, *_k_norm, offset);
+          if (!fused_qk_rotary)
+            apply_qk_norm(queries_proj, keys_proj);
           apply_v_norm(values_proj);
         }
 
-        if (_rotary_embeddings) {
+        if (_rotary_embeddings && !fused_qk_rotary) {
           if (_merge_time_and_head_dims) {
             queries_proj.reshape({queries_proj.dim(0), -1, _d_model});
             split_heads(queries_proj, _num_heads);

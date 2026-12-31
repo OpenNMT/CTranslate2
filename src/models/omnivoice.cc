@@ -21,6 +21,8 @@ namespace ctranslate2 {
     struct OmniVoiceCudaGraph {
 #if defined(CT2_WITH_CUDA) && !defined(CT2_USE_HIP) && CUDART_VERSION >= 11040
       StorageView ids, mask, lengths, logits;
+      std::vector<int32_t> host_lengths;
+      std::unique_ptr<Padder> padder;
       cudaGraphExec_t executable = nullptr;
       int device_index = 0;
 
@@ -33,6 +35,20 @@ namespace ctranslate2 {
     };
 
     OmniVoiceReplica::~OmniVoiceReplica() = default;
+
+    static std::unique_ptr<Padder> make_cuda_padder(const Model& model,
+                                                   const layers::AttentionLayer& attention,
+                                                   const StorageView& lengths, dim_t time) {
+#if defined(CT2_WITH_CUDA) && defined(CT2_WITH_FLASH_ATTN) && !defined(CT2_USE_HIP)
+      if (model.device() == Device::CUDA && attention.head_size() == 128
+          && (attention.output_type() == DataType::FLOAT16 || attention.output_type() == DataType::BFLOAT16)
+          && cuda::get_device_properties(model.device_index()).major >= 8
+          && read_bool_from_env("CT2_OMNIVOICE_FUSED_ATTENTION", true)
+          && read_bool_from_env("CT2_CUDA_PACKED_SEQUENCE", true))
+        return std::make_unique<Padder>(lengths, time, 1, Device::CUDA);
+#endif
+      return nullptr;
+    }
 
     bool OmniVoiceModel::is_quantizable(const std::string& name) const {
       return Model::is_quantizable(name) && name.find("embeddings") == std::string::npos
@@ -132,7 +148,8 @@ namespace ctranslate2 {
       if (_cuda_graph && ids.dim(2) > _cuda_graph->ids.dim(2))
         _cuda_graph.reset();
 #endif
-      auto output = forward_device(ids.to(device), mask.to(device), lengths.to(device));
+      auto padder = make_cuda_padder(*_model, _layers.front()->get_self_attention(), lengths, ids.dim(2));
+      auto output = forward_device(ids.to(device), mask.to(device), lengths.to(device), padder.get());
       if (to_cpu)
         output = output.to(Device::CPU);
       synchronize_stream(device);
@@ -187,27 +204,32 @@ namespace ctranslate2 {
       auto device_ids = ids.to(device);
       auto device_mask = mask.to(device);
       auto device_lengths = all_lengths.to(device);
+      std::unique_ptr<Padder> padder;
 #if defined(CT2_WITH_CUDA) && !defined(CT2_USE_HIP) && CUDART_VERSION >= 11040
       const bool use_graph = device == Device::CUDA
         && read_bool_from_env("CT2_OMNIVOICE_CUDA_GRAPH", true)
         && cuda::uses_async_allocator();
       if (use_graph) {
-        if (!_cuda_graph || !_cuda_graph->executable || _cuda_graph->ids.shape() != device_ids.shape()) {
+        const auto host_lengths = all_lengths.to_vector<int32_t>();
+        if (!_cuda_graph || !_cuda_graph->executable || _cuda_graph->ids.shape() != device_ids.shape()
+            || _cuda_graph->host_lengths != host_lengths) {
           _cuda_graph = std::make_unique<OmniVoiceCudaGraph>();
           auto& graph = *_cuda_graph;
           graph.device_index = _model->device_index();
           graph.ids = device_ids;
           graph.mask = device_mask;
           graph.lengths = device_lengths;
+          graph.host_lengths = host_lengths;
+          graph.padder = make_cuda_padder(*_model, _layers.front()->get_self_attention(), all_lengths, time);
           // Initialize lazy RoPE and cuBLAS state before capture. The graph's
           // output is allocated outside capture and survives every replay.
-          graph.logits = forward_device(graph.ids, graph.mask, graph.lengths).to_float32();
+          graph.logits = forward_device(graph.ids, graph.mask, graph.lengths, graph.padder.get()).to_float32();
           const auto stream = cuda::get_cuda_stream();
           cudaGraph_t captured = nullptr;
           try {
             CUDA_CHECK(cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal));
             {
-              const auto output = forward_device(graph.ids, graph.mask, graph.lengths).to_float32();
+              const auto output = forward_device(graph.ids, graph.mask, graph.lengths, graph.padder.get()).to_float32();
               graph.logits.copy_from(output);
             }
             CUDA_CHECK(cudaStreamEndCapture(stream, &captured));
@@ -229,8 +251,9 @@ namespace ctranslate2 {
           _cuda_graph->lengths.copy_from(device_lengths);
         }
         device_ids.shallow_copy(_cuda_graph->ids);
-      }
+      } else
 #endif
+        padder = make_cuda_padder(*_model, _layers.front()->get_self_attention(), all_lengths, time);
       StorageView invalid_logits({1}, int32_t(0), device);
       std::vector<dim_t> remaining;
       for (const auto target : target_lengths) remaining.push_back(_books * target);
@@ -259,7 +282,7 @@ namespace ctranslate2 {
           logits.shallow_copy(_cuda_graph->logits);
         } else
 #endif
-          logits = forward_device(device_ids, device_mask, device_lengths).to_float32();
+          logits = forward_device(device_ids, device_mask, device_lengths, padder.get()).to_float32();
         ops::OmniVoiceUnmask(mask_id, options.guidance_scale, options.layer_penalty,
                             options.position_temperature, uint32_t(step))(
                               logits, metadata, device_ids, invalid_logits);
@@ -288,7 +311,7 @@ namespace ctranslate2 {
 
     StorageView OmniVoiceReplica::forward_device(const StorageView& ids,
                                                  const StorageView& mask,
-                                                 const StorageView& lengths) {
+                                                 const StorageView& lengths, const Padder* padder) {
       const auto device = _model->device();
       const auto dtype = _layers.front()->output_type();
 #ifdef CT2_WITH_CUDA
@@ -297,6 +320,8 @@ namespace ctranslate2 {
 #endif
       StorageView input(dtype, device), output(dtype, device);
       ops::AudioEmbedding()(ids, mask, _text_embeddings, _audio_embeddings, input);
+      if (padder)
+        padder->remove_padding(input);
       auto length_mask = layers::AttentionLayer::prepare_length_mask(
         lengths, _heads, ids.dim(2), false, _layers.front()->get_self_attention().multi_query());
       for (const auto& layer : _layers) {
@@ -305,11 +330,13 @@ namespace ctranslate2 {
         // recycled while its operations are still being encoded.
         const mps::ScopedBufferRelease releases(device == Device::MPS);
 #endif
-        (*layer)(input, &length_mask, output);
+        (*layer)(input, &length_mask, output, padder);
         input = std::move(output);
       }
       _norm(input, input);
       _audio_head(input, output);
+      if (padder)
+        padder->add_padding(output);
       output.reshape({ids.dim(0), ids.dim(2), _books, _vocab});
       ops::Transpose({0, 2, 1, 3})(output, input);
       return input;

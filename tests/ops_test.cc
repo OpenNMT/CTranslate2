@@ -12,6 +12,10 @@
 #include "ctranslate2/ops/audio_embedding.h"
 #include "ctranslate2/primitives.h"
 #include "ctranslate2/random.h"
+#ifdef CT2_WITH_CUDA
+#  include "ops/swiglu_gpu.h"
+#  include "ops/qk_rms_rotary_gpu.h"
+#endif
 #ifdef CT2_WITH_MPS
 #  include <atomic>
 #  include <chrono>
@@ -1704,6 +1708,133 @@ TEST_P(OpDeviceFPTest, RMSNorm) {
   expect_storage_eq(y.to_float32(), expected, error);
 }
 
+#ifdef CT2_WITH_CUDA
+TEST_P(OpDeviceFPTest, CUDAQKRMSRotaryRoundingAndTails) {
+  const Device device = GetParam().device;
+  const DataType dtype = GetParam().dtype;
+  if (device != Device::CUDA || dtype == DataType::FLOAT32)
+    GTEST_SKIP();
+  for (const Shape& shape : {Shape{2, 16, 33, 128}, Shape{1, 3, 513, 128}}) {
+    const dim_t time = shape[2];
+    Shape kshape{shape[0], shape[1] == 16 ? 8 : 1, time, 128};
+    std::vector<float> qvalues(shape[0] * shape[1] * time * 128);
+    std::vector<float> kvalues(kshape[0] * kshape[1] * time * 128);
+    std::vector<float> scale(128), sin_values(time * 128), cos_values(time * 128);
+    for (size_t i = 0; i < qvalues.size(); ++i)
+      qvalues[i] = float(int((i * 31) % 139) - 69) / 8.f;
+    for (size_t i = 0; i < kvalues.size(); ++i)
+      kvalues[i] = float(int((i * 17) % 137) - 68) / 16.f;
+    for (size_t i = 0; i < scale.size(); ++i)
+      scale[i] = .2f + float(i % 17) / 8.f;
+    for (size_t i = 0; i < sin_values.size(); ++i) {
+      sin_values[i] = std::sin(float(i) * .071f);
+      cos_values[i] = std::cos(float(i) * .071f);
+    }
+    auto q = StorageView(shape, qvalues).to(dtype).to(device);
+    auto k = StorageView(kshape, kvalues).to(dtype).to(device);
+    const auto gamma = StorageView({128}, scale).to(dtype).to(device);
+    const auto sin = StorageView({time, 128}, sin_values).to(dtype).to(device);
+    const auto cos = StorageView({time, 128}, cos_values).to(dtype).to(device);
+    StorageView nq(dtype, device), nk(dtype, device), rq(dtype, device), rk(dtype, device);
+    ops::RMSNorm(1e-6f, false, true)(gamma, q, nq);
+    ops::RMSNorm(.1f, false, true)(gamma, k, nk);
+    ops::Rotary(128, false, true)(nq, sin, cos, rq, true);
+    ops::Rotary(128, false, true)(nk, sin, cos, rk, true);
+    ops::qk_rms_rotary_gpu(q, k, gamma, gamma, sin, cos, 1e-6f, .1f);
+    expect_storage_eq(q.to_float32(), rq.to_float32(), 0);
+    expect_storage_eq(k.to_float32(), rk.to_float32(), 0);
+    const dim_t qheads = shape[1], kheads = kshape[1], repeats = qheads / kheads;
+    const dim_t channels = (qheads + 2 * kheads) * 128;
+    std::vector<float> packed_values(shape[0] * time * channels);
+    std::vector<float> expected_values(shape[0] * qheads * time * 128);
+    auto expected_k = rk.to_float32().to(Device::CPU);
+    std::vector<float> repeated_keys(expected_values.size());
+    for (dim_t batch = 0; batch < shape[0]; ++batch)
+      for (dim_t t = 0; t < time; ++t) {
+        float* token = packed_values.data() + (batch * time + t) * channels;
+        for (dim_t h = 0; h < qheads; ++h)
+          for (dim_t d = 0; d < 128; ++d)
+            token[h * 128 + d] = qvalues[((batch * qheads + h) * time + t) * 128 + d];
+        for (dim_t h = 0; h < kheads; ++h)
+          for (dim_t d = 0; d < 128; ++d) {
+            const dim_t i = ((batch * kheads + h) * time + t) * 128 + d;
+            token[(qheads + h) * 128 + d] = kvalues[i];
+            const float value = float(int(i % 37) - 18) / 8.f;
+            token[(qheads + kheads + h) * 128 + d] = value;
+            for (dim_t r = 0; r < repeats; ++r) {
+              const dim_t j = ((batch * qheads + h * repeats + r) * time + t) * 128 + d;
+              expected_values[j] = value;
+              repeated_keys[j] = expected_k.at<float>(i);
+            }
+          }
+      }
+    const auto packed = StorageView({shape[0], time, channels}, packed_values).to(dtype).to(device);
+    StorageView pq(dtype, device), pk(dtype, device), pv(dtype, device);
+    ops::qkv_rms_rotary_gpu(packed, qheads, kheads, gamma, gamma, sin, cos,
+                            1e-6f, .1f, pq, pk, pv);
+    expect_storage_eq(pq.to_float32(), rq.to_float32(), 0);
+    expect_storage_eq(pk.to_float32(), StorageView(shape, repeated_keys), 0);
+    expect_storage_eq(pv.to_float32(), StorageView(shape, expected_values), 0);
+    // Removing rows before the projections must give the same result as the
+    // ordinary Padder expansion, including repeated filler rows at the tail.
+    std::vector<int32_t> lengths(shape[0], int32_t(time));
+    lengths.back() -= 7;
+    Padder padder(StorageView({shape[0]}, lengths), time, 1, device);
+    StorageView compact(packed);
+    padder.remove_padding(compact);
+    StorageView expanded(compact);
+    padder.add_padding(expanded);
+    StorageView eq(dtype, device), ek(dtype, device), ev(dtype, device);
+    ops::qkv_rms_rotary_gpu(expanded, qheads, kheads, gamma, gamma, sin, cos,
+                            1e-6f, .1f, eq, ek, ev);
+    ops::qkv_rms_rotary_gpu(compact, qheads, kheads, gamma, gamma, sin, cos,
+                            1e-6f, .1f, pq, pk, pv, &padder.padding_indices(), shape[0], time);
+    expect_storage_eq(pq.to_float32(), eq.to_float32(), 0);
+    expect_storage_eq(pk.to_float32(), ek.to_float32(), 0);
+    expect_storage_eq(pv.to_float32(), ev.to_float32(), 0);
+    EXPECT_THROW(ops::qkv_rms_rotary_gpu(packed, qheads, kheads, gamma, gamma, sin, cos,
+                                        1e-6f, .1f, pq, pq, pv), std::invalid_argument);
+    EXPECT_THROW(ops::qkv_rms_rotary_gpu(packed, qheads, 0, gamma, gamma, sin, cos,
+                                        1e-6f, .1f, pq, pk, pv), std::invalid_argument);
+    EXPECT_THROW(ops::qk_rms_rotary_gpu(q, q, gamma, gamma, sin, cos, 1e-6f, .1f),
+                 std::invalid_argument);
+    EXPECT_THROW(ops::qk_rms_rotary_gpu(q, k, gamma, gamma, sin, cos, -1.f, .1f),
+                 std::invalid_argument);
+  }
+}
+
+TEST_P(OpDeviceFPTest, CUDASwiGLURoundingAndTails) {
+  const Device device = GetParam().device;
+  const DataType dtype = GetParam().dtype;
+  if (device != Device::CUDA)
+    GTEST_SKIP();
+  for (const Shape& shape : {Shape{0, 14}, Shape{1, 2}, Shape{5, 14},
+                           Shape{17, 62}, Shape{31, 6144}, Shape{65537, 2}}) {
+    SCOPED_TRACE(::testing::Message() << "shape=" << shape[0] << ',' << shape[1]);
+    std::vector<float> values(shape[0] * shape[1]);
+    for (size_t i = 0; i < values.size(); ++i)
+      values[i] = float(int((i * 31) % 139) - 69) / 8.f;
+    auto input = StorageView(shape, values).to(device).to(dtype);
+    StorageView output(dtype, device);
+    ops::swiglu_gpu(input, output);
+    EXPECT_EQ(output.shape(), (Shape{shape[0], shape[1] / 2}));
+    if (!input.empty()) {
+      StorageView gate(dtype, device), up(dtype, device), activated(dtype, device), expected(dtype, device);
+      ops::Split(-1, std::vector<dim_t>{shape[1] / 2, shape[1] / 2})(input, gate, up);
+      ops::Swish()(gate, activated);
+      ops::Mul()(activated, up, expected);
+      expect_storage_eq(output.to_float32(), expected.to_float32(), 0);
+      StorageView alias(dtype, device);
+      alias.shallow_copy(input);
+      EXPECT_THROW(ops::swiglu_gpu(input, alias), std::invalid_argument);
+    }
+  }
+  const auto odd = StorageView({2, 7}, std::vector<float>(14, 1.f)).to(device).to(dtype);
+  StorageView output(dtype, device);
+  EXPECT_THROW(ops::swiglu_gpu(odd, output), std::invalid_argument);
+}
+#endif
+
 TEST_P(OpDeviceFPTest, RMSNormRoundBeforeScale) {
   const Device device = GetParam().device;
   const DataType dtype = GetParam().dtype;
@@ -1714,7 +1845,9 @@ TEST_P(OpDeviceFPTest, RMSNormRoundBeforeScale) {
   const std::vector<float> scales{0.2, 2.1, 1.1, -0.6, 0.7};
   // The larger shape qualifies for CUDA's warp kernel, which must not bypass
   // the requested rounding before multiplying the learned scale.
-  for (const Shape& shape : {Shape{2, 5}, Shape{513, 128}}) {
+  for (const Shape& shape : {Shape{2, 5}, Shape{513, 127}, Shape{513, 128},
+                           Shape{513, 129}, Shape{513, 255}, Shape{513, 256},
+                           Shape{1, 1024}, Shape{146, 1024}, Shape{513, 1024}}) {
     const dim_t rows = shape[0], depth = shape[1];
     SCOPED_TRACE(::testing::Message() << "rows=" << rows << " depth=" << depth);
     std::vector<float> data(rows * depth), scale(depth);
@@ -1747,6 +1880,10 @@ TEST_P(OpDeviceFPTest, RMSNormRoundBeforeScale) {
       ops::RMSNorm(1e-6f, residual, /*round_before_scale=*/true)(
         gamma.to(device), x.to(device), output);
       expect_storage_eq(output.to_float32(), expected.to(dtype).to_float32(), 1e-6);
+      auto in_place = x.to(device);
+      ops::RMSNorm(1e-6f, residual, /*round_before_scale=*/true)(
+        gamma.to(device), in_place, in_place);
+      expect_storage_eq(in_place.to_float32(), expected.to(dtype).to_float32(), 1e-6);
     }
   }
 }
