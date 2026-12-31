@@ -15,11 +15,12 @@ cd OpenBLAS-${OPENBLAS_VERSION}
   cmake --build build --config Release --target install --parallel
 ) > /dev/null 2>&1
 cd ..
+mkdir build
+cp OpenBLAS-${OPENBLAS_VERSION}/LICENSE build/OpenBLAS-LICENSE
 rm -rf OpenBLAS-${OPENBLAS_VERSION} openblas.tar.gz
 
 NPROC=$(nproc)
 
-mkdir build
 cd build
 cmake -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=$CTRANSLATE2_ROOT -DWITH_MKL=OFF -DWITH_OPENBLAS=ON -DWITH_RUY=OFF -DOPENMP_RUNTIME=COMP -DOPENBLAS_INCLUDE_DIR="$OPENBLAS_ROOT/include/openblas" -DOPENBLAS_LIBRARY="$OPENBLAS_ROOT/lib/openblas.lib" -DBUILD_CLI=OFF ..
 cmake --build . --config Release --target install --parallel $NPROC --verbose

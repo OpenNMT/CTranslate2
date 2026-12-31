@@ -5,17 +5,31 @@ import hashlib
 from importlib.metadata import distribution
 
 
-def main():
-    files = distribution("ctranslate2").files
+def check_notices(files):
     notice = next((p for p in files if p.name == "THIRD_PARTY_NOTICES.txt"), None)
     if notice is None:
         raise SystemExit("Missing THIRD_PARTY_NOTICES.txt in the installed wheel")
 
     text = notice.read_text(encoding="utf-8")
-    if "spdlog" not in text:
-        raise SystemExit("Missing spdlog notice")
+    for marker in ("spdlog", "Wenzel Jakob", "Adapted PyTorch CPU", "oneDNN bfloat16"):
+        if marker not in text:
+            raise SystemExit(f"Missing {marker} notice")
+
+    runtimes = {
+        "libgomp": "GNU OpenMP",
+        "libomp": "LLVM OpenMP",
+        "libiomp5": "Intel OpenMP",
+    }
 
     for path in files:
+        if ".so" in path.suffixes or path.suffix == ".dylib":
+            # auditwheel adds a hash before .so, delocate keeps the dylib name.
+            for prefix, runtime in runtimes.items():
+                if (
+                    path.name.startswith((prefix + "-", prefix + "."))
+                    and runtime not in text
+                ):
+                    raise SystemExit(f"Missing {runtime} notice for {path.name}")
         if path.suffix == ".dll" and path.name != "ctranslate2.dll":
             digest = hashlib.sha256(path.read_binary()).hexdigest()
             if f"{path.name} SHA-256 {digest}" not in text:
@@ -23,4 +37,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    check_notices(distribution("ctranslate2").files)

@@ -5,11 +5,14 @@ set -x
 
 pip install "cmake==3.24.*"
 
+mkdir build-release
+
 if [ "$CIBW_ARCHS" == "aarch64" ]; then
 
     OPENBLAS_VERSION=0.3.34
     curl -L -O https://github.com/OpenMathLib/OpenBLAS/releases/download/v${OPENBLAS_VERSION}/OpenBLAS-${OPENBLAS_VERSION}.tar.gz
     tar xf *.tar.gz && rm *.tar.gz
+    cp OpenBLAS-*/LICENSE build-release/OpenBLAS-LICENSE
     cd OpenBLAS-*
     # NUM_THREADS: maximum value for intra_threads
     # NUM_PARALLEL: maximum value for inter_threads
@@ -41,11 +44,11 @@ else
 
     "$(dirname "$0")/install_mkl.sh" 2025.3
     "$(dirname "$0")/build_onednn.sh" 3.5.3
-    "$(dirname "$0")/build_openmpi.sh" 4.1.6
+    "$(dirname "$0")/build_openmpi.sh" 4.1.6 build-release/OpenMPI-LICENSE
     export LD_LIBRARY_PATH="/usr/local/lib/:$LD_LIBRARY_PATH"
 fi
 
-mkdir build-release && cd build-release
+cd build-release
 
 if [ "$CIBW_ARCHS" == "aarch64" ]; then
     cmake -DCMAKE_BUILD_TYPE=Release -DBUILD_CLI=OFF -DWITH_MKL=OFF -DOPENMP_RUNTIME=COMP -DCMAKE_PREFIX_PATH="/opt/OpenBLAS" -DWITH_OPENBLAS=ON -DWITH_RUY=ON ..
