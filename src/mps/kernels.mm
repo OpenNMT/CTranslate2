@@ -20,6 +20,8 @@
 #include <vector>
 
 #include "mps/kernels.h"
+#include "mps/awq.h"
+#include "ops/storage_view_overlap.h"
 #include "mps/moe.h"
 #include "ctranslate2/profiler.h"
 #include "mps/utils.h"
@@ -3129,6 +3131,7 @@ IM2COL_KERNEL(im2col_conv1d_f16_u32, half, uint)
 IM2COL_KERNEL(im2col_conv1d_bf16_u32, ushort, uint)
 
 )METAL"
+#include "mps/awq_metal.h"
 #include "mps/moe_metal.h"
 #include "mps/moe_expert_metal.h"
 #include "mps/moe_prefill_metal.h"
@@ -4804,6 +4807,7 @@ IM2COL_KERNEL(im2col_conv1d_bf16_u32, ushort, uint)
     }
 
     #include "mps/precise_dense_kernels.inc"
+    #include "mps/awq_kernels.inc"
     #include "mps/moe_kernels.inc"
 
     void gemm(DataType dtype,

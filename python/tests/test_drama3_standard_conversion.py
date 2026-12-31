@@ -181,6 +181,14 @@ class StandardConversionTest(ConversionFixture):
         converter = TransformersConverter(self.source)
         for quantization in ACCEPTED_MODEL_TYPES:
             with self.subTest(quantization=quantization):
+                if quantization == "int4_float16":
+                    with self.assertRaisesRegex(
+                        ValueError, "decoder-only Transformers"
+                    ):
+                        converter.convert(
+                            str(self.output), quantization=quantization, force=True
+                        )
+                    continue
                 converter.convert(
                     str(self.output), quantization=quantization, force=True
                 )

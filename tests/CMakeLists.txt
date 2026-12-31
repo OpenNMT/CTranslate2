@@ -74,11 +74,12 @@ if(NOT MSVC)
 endif()
 
 if(WITH_MPS)
-  target_sources(ctranslate2_test PRIVATE mps_error_test.cc mps_moe_test.cc)
+  target_sources(ctranslate2_test PRIVATE mps_error_test.cc mps_awq_test.cc mps_moe_test.cc)
 
   add_executable(benchmark_mps
     benchmark_mps.cc
     )
+  target_include_directories(benchmark_mps PRIVATE ../src)
   target_link_libraries(benchmark_mps
     ${PROJECT_NAME}
     )
