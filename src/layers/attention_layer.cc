@@ -7,6 +7,11 @@
 
 #include "dispatch.h"
 #include "cpu/parallel.h"
+#include "env.h"
+#if defined(CT2_WITH_CUDA) && !defined(CT2_USE_HIP)
+#  include "ops/qk_rms_rotary_gpu.h"
+#  include "cuda/rounded_norm.h"
+#endif
 
 namespace ctranslate2 {
   namespace layers {
@@ -268,6 +273,98 @@ namespace ctranslate2 {
       StorageView y(dtype, device);
       _rotary_op(x, sin, cos, y, _transpose);
       x = std::move(y);
+    }
+
+    bool RotaryEmbeddings::try_apply_qk_rms_norm(StorageView& queries, StorageView& keys,
+                                                const LayerNorm& query_norm,
+                                                const LayerNorm& key_norm,
+                                                dim_t offset) {
+#if defined(CT2_WITH_CUDA) && !defined(CT2_USE_HIP)
+      if (queries.rank() != 4 || keys.rank() != 4
+          || queries.dim(3) != 128 || keys.dim(3) != 128
+          || queries.dim(0) != keys.dim(0) || queries.dim(2) != keys.dim(2)
+          || queries.dim(2) <= 0 || queries.size() / 128 < 512 || keys.size() / 128 < 512
+          || keys.device() != queries.device() || keys.device_index() != queries.device_index()
+          || keys.dtype() != queries.dtype())
+        return false;
+      StorageView sin(queries.dtype(), queries.device()), cos(queries.dtype(), queries.device());
+      if (!prepare_qk_rms_tables(queries, queries.dim(2), query_norm, key_norm, offset, sin, cos))
+        return false;
+      ops::qk_rms_rotary_gpu(queries, keys, *query_norm.rms_gamma(), *key_norm.rms_gamma(), sin, cos,
+                            query_norm.epsilon(), key_norm.epsilon());
+      return true;
+#else
+      return false;
+#endif
+    }
+
+    bool RotaryEmbeddings::try_apply_qkv_rms_norm(const StorageView& packed,
+                                                 dim_t query_heads, dim_t key_heads,
+                                                 const LayerNorm& query_norm, const LayerNorm& key_norm,
+                                                 StorageView& queries, StorageView& keys, StorageView& values,
+                                                 dim_t offset, const Padder* padder) {
+#if defined(CT2_WITH_CUDA) && !defined(CT2_USE_HIP)
+      const StorageView* indices = padder && padder->padding_indices() ? &padder->padding_indices() : nullptr;
+      if (packed.rank() != (indices ? 2 : 3))
+        return false;
+      const dim_t batch = indices ? padder->batch_size() : packed.dim(0);
+      const dim_t time = indices ? padder->max_time() : packed.dim(1);
+      if (!read_bool_from_env("CT2_CUDA_FUSED_QKV_PREPARE", true)
+          || query_heads <= 0 || key_heads <= 0 || query_heads % key_heads != 0
+          || batch <= 0 || time <= 0
+          || packed.dim(-1) != (query_heads + 2 * key_heads) * 128
+          || batch * time * key_heads < 512)
+        return false;
+      StorageView sin(packed.dtype(), packed.device()), cos(packed.dtype(), packed.device());
+      if (!prepare_qk_rms_tables(packed, time, query_norm, key_norm, offset, sin, cos))
+        return false;
+      ops::qkv_rms_rotary_gpu(packed, query_heads, key_heads,
+                             *query_norm.rms_gamma(), *key_norm.rms_gamma(), sin, cos,
+                             query_norm.epsilon(), key_norm.epsilon(), queries, keys, values, indices, batch, time);
+      return true;
+#else
+      return false;
+#endif
+    }
+
+    bool RotaryEmbeddings::prepare_qk_rms_tables(const StorageView& input, dim_t time,
+                                                const LayerNorm& query_norm, const LayerNorm& key_norm,
+                                                dim_t offset, StorageView& sin, StorageView& cos) {
+#if defined(CT2_WITH_CUDA) && !defined(CT2_USE_HIP)
+      const auto* qscale = query_norm.rms_gamma();
+      const auto* kscale = key_norm.rms_gamma();
+      if (!cuda::use_fast_rounded_norm()
+          || !read_bool_from_env("CT2_CUDA_FUSED_QK_RMS_ROPE", true)
+          || input.device() != Device::CUDA
+          || (input.dtype() != DataType::FLOAT16 && input.dtype() != DataType::BFLOAT16)
+          || !_transpose || _interleave || !_rotary_op.rounds_products()
+          || (_dim != 0 && _dim != 128) || offset < 0
+          || !qscale || !kscale || !query_norm.round_before_scale() || !key_norm.round_before_scale()
+          || query_norm.uses_unit_offset_scale() || key_norm.uses_unit_offset_scale())
+        return false;
+      for (const auto* x : {qscale, kscale})
+        if (x->device() != input.device() || x->device_index() != input.device_index()
+            || x->dtype() != input.dtype())
+          return false;
+      if (qscale->size() != 128 || kscale->size() != 128)
+        return false;
+
+      if (!_sin || _sin.device() != input.device() || _sin.device_index() != input.device_index()
+          || _sin.dtype() != input.dtype() || offset + time > _sin.dim(0) || _sin.dim(1) != 128) {
+        _sin_half.reset();
+        _cos_half.reset();
+        const dim_t current = _sin ? _sin.dim(0) : 0;
+        initialize(std::max(offset + time, current + _num_initial_positions),
+                   128, input.device(), input.dtype());
+      }
+      TYPE_DISPATCH(input.dtype(), {
+        sin.view(_sin.index<T>({offset, 0}), {time, 128});
+        cos.view(_cos.index<T>({offset, 0}), {time, 128});
+      });
+      return true;
+#else
+      return false;
+#endif
     }
 
     void RotaryEmbeddings::initialize(const dim_t num_positions,

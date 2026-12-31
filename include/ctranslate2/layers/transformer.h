@@ -39,6 +39,7 @@ namespace ctranslate2 {
       const std::unique_ptr<const Dense> _ff1_noact;
       const std::unique_ptr<const Dense> _ff2;
       const bool _tensor_parallel;
+      StorageView _fused_ff1_weight;
     };
 
     class TransformerEncoderLayer : public Layer

@@ -191,6 +191,10 @@ namespace ctranslate2 {
                                      const StorageView& bias,
                                      const StorageView& residual,
                                      StorageView& output) const;
+      const StorageView* rms_gamma() const { return _beta ? nullptr : &_gamma; }
+      float epsilon() const { return _epsilon; }
+      bool round_before_scale() const { return _round_before_scale; }
+      bool uses_unit_offset_scale() const { return _use_residual; }
     private:
       const StorageView* _beta;
       const StorageView& _gamma;

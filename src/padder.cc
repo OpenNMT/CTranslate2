@@ -7,6 +7,11 @@ namespace ctranslate2 {
   Padder::Padder(const StorageView& lengths,
                  const dim_t max_time,
                  const dim_t pad_batch_to_multiple)
+      : Padder(lengths, max_time, pad_batch_to_multiple, lengths.device()) {
+    }
+
+    Padder::Padder(const StorageView& lengths, dim_t max_time,
+                   dim_t pad_batch_to_multiple, Device indices_device)
     : _batch_size(lengths.size()) {
     if (lengths.empty())
       throw std::invalid_argument("Padder requires non-empty lengths");
@@ -54,7 +59,7 @@ namespace ctranslate2 {
       ++flat_offset;
     }
 
-    const Device device = lengths.device();
+      const Device device = indices_device;
     _padded_to_flat = StorageView({flat_offset}, padded_to_flat, device);
     _flat_to_padded = StorageView({padded_offset}, flat_to_padded, device);
   }

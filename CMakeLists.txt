@@ -290,6 +290,8 @@ set(CUDA_SOURCES
   src/ops/dequantize_fp8_gpu.cu
   src/ops/moe_topk_gpu.cu
   src/ops/snake_gpu.cu
+  src/ops/swiglu_gpu.cu
+  src/ops/qk_rms_rotary_gpu.cu
   src/ops/lstm_cell_gpu.cu
   src/ops/pad_gpu.cu
   src/cuda/allocator.cc

@@ -44,6 +44,7 @@ namespace ctranslate2 {
       bool multi_query() const {
         return _multi_query;
       }
+      dim_t head_size() const { return _d_head; }
 
       static StorageView prepare_length_mask(const StorageView& lengths,
                                              const dim_t num_heads,
@@ -94,6 +95,13 @@ namespace ctranslate2 {
                        const bool round_products = false);
 
       void apply(StorageView& x, const dim_t offset = 0, bool fa2 = false);
+      bool try_apply_qk_rms_norm(StorageView& queries, StorageView& keys,
+                                const LayerNorm& query_norm, const LayerNorm& key_norm,
+                                dim_t offset = 0);
+      bool try_apply_qkv_rms_norm(const StorageView& packed, dim_t query_heads, dim_t key_heads,
+                                 const LayerNorm& query_norm, const LayerNorm& key_norm,
+                                 StorageView& queries, StorageView& keys, StorageView& values,
+                                 dim_t offset = 0, const Padder* padder = nullptr);
 
       StorageView& get_cos_half() {
         return *_cos_half;
@@ -108,6 +116,9 @@ namespace ctranslate2 {
       }
 
     private:
+      bool prepare_qk_rms_tables(const StorageView& input, dim_t time,
+                                 const LayerNorm& query_norm, const LayerNorm& key_norm,
+                                 dim_t offset, StorageView& sin, StorageView& cos);
       void initialize(const dim_t num_positions,
                       const dim_t dim,
                       const Device device,

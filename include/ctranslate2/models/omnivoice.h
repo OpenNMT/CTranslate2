@@ -51,7 +51,7 @@ namespace ctranslate2 {
       void validate_inputs(const StorageView& ids, const StorageView& audio_mask,
                            const StorageView& lengths) const;
       StorageView forward_device(const StorageView& ids, const StorageView& audio_mask,
-                                 const StorageView& lengths);
+                                 const StorageView& lengths, const Padder* padder = nullptr);
       const std::shared_ptr<const OmniVoiceModel> _model;
       const dim_t _books;
       const dim_t _vocab;

@@ -1,5 +1,10 @@
 #include "ctranslate2/layers/transformer.h"
 #include "ctranslate2/layers/moe.h"
+#include "env.h"
+
+#if defined(CT2_WITH_CUDA) && !defined(CT2_USE_HIP)
+#  include "ops/swiglu_gpu.h"
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -29,6 +34,27 @@ namespace ctranslate2 {
       , _ff1_noact(build_optional_layer<Dense>(model, scope + "/linear_0_noact"))
       , _ff2(_moe ? nullptr : std::make_unique<Dense>(model, scope + "/linear_1", nullptr, true))
       , _tensor_parallel(model.tensor_parallel()) {
+#if defined(CT2_WITH_CUDA) && !defined(CT2_USE_HIP)
+      if (model.device() == Device::CUDA && !_tensor_parallel && !_moe && _ff1 && _ff1_noact
+          && _activation_type == ops::ActivationType::Swish
+          && read_bool_from_env("CT2_CUDA_FUSED_GATED_MLP",
+                                _layer_norm && _layer_norm->round_before_scale())) {
+        const auto* gate = model.get_variable_if_exists(scope + "/linear_0/weight");
+        const auto* up = model.get_variable_if_exists(scope + "/linear_0_noact/weight");
+        if (gate && up && gate->rank() == 2 && gate->shape() == up->shape()
+            && (gate->dtype() == DataType::FLOAT16 || gate->dtype() == DataType::BFLOAT16)
+            && _ff1->output_type() == gate->dtype()
+            && gate->dtype() == up->dtype()
+            && !model.get_variable_if_exists(scope + "/linear_0/bias")
+            && !model.get_variable_if_exists(scope + "/linear_0_noact/bias")
+            && !model.get_variable_if_exists(scope + "/linear_0/weight_scale")
+            && !model.get_variable_if_exists(scope + "/linear_0_noact/weight_scale")) {
+          const auto setter = model.get_scoped_device_setter();
+          _fused_ff1_weight = StorageView(gate->dtype(), gate->device());
+          ops::Concat(0)({gate, up}, _fused_ff1_weight);
+        }
+      }
+#endif
     }
 
     void FeedForwardNetwork::operator()(const StorageView& input, StorageView& output) const {
@@ -52,11 +78,20 @@ namespace ctranslate2 {
           (*_layer_norm)(output, output);
         return;
       }
-      (*_ff1)(*x, inner);
-      if (_ff1_noact) {
-        StorageView linear(dtype, device);
-        (*_ff1_noact)(*x, linear);
-        ops::Mul()(linear, inner, inner);
+#if defined(CT2_WITH_CUDA) && !defined(CT2_USE_HIP)
+      if (!_fused_ff1_weight.empty() && x->dtype() == _fused_ff1_weight.dtype()) {
+        StorageView packed(dtype, device);
+        ops::Gemm(1.f, 0.f, false, true)(*x, _fused_ff1_weight, packed);
+        ops::swiglu_gpu(packed, inner);
+      } else
+#endif
+      {
+        (*_ff1)(*x, inner);
+        if (_ff1_noact) {
+          StorageView linear(dtype, device);
+          (*_ff1_noact)(*x, linear);
+          ops::Mul()(linear, inner, inner);
+        }
       }
 
       const bool fuse_post_norm = _layer_norm && !_pre_norm && !_tensor_parallel;

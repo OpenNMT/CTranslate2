@@ -39,6 +39,34 @@ namespace {
 
 }
 
+#ifdef CT2_WITH_CUDA
+TEST(Conv1DDilationTest, CUDATilesAndPointwiseMatchScalarReference) {
+  SKIP_IF_NO_DEVICE(Device::CUDA);
+  for (const DataType dtype : {DataType::FLOAT32, DataType::FLOAT16, DataType::BFLOAT16})
+    for (const dim_t length : {31, 32, 33, 65, 1025})
+      for (const dim_t groups : {1, 3})
+        for (const dim_t kernel : {1, 3})
+          for (const dim_t stride : {1, 2}) {
+            SCOPED_TRACE(::testing::Message() << dtype_name(dtype) << ' ' << length << ' '
+                                              << groups << ' ' << kernel << ' ' << stride);
+            StorageView input({2, 33, length}), weight({6, 33 / groups, kernel}), bias(Shape{6});
+            for (dim_t i = 0; i < input.size(); ++i)
+              input.data<float>()[i] = float(i * 7 % 9 - 4) / 32.f;
+            for (dim_t i = 0; i < weight.size(); ++i)
+              weight.data<float>()[i] = float(i * 11 % 9 - 4) / 32.f;
+            for (dim_t i = 0; i < bias.size(); ++i) bias.data<float>()[i] = float(i - 3) / 32.f;
+            const dim_t padding = kernel == 1 ? 0 : 3;
+            const auto expected = scalar_convolution(input, weight, &bias, stride, padding, 3, groups);
+            StorageView output(dtype, Device::CUDA);
+            ops::Conv1D(stride, padding, 3, groups)(input.to(dtype).to(Device::CUDA),
+              weight.to(dtype).to(Device::CUDA), bias.to(dtype).to(Device::CUDA), output);
+            expect_storage_eq(output.to_float32(), expected.to(dtype).to_float32(),
+                              dtype == DataType::FLOAT32 ? 1e-6f
+                              : (dtype == DataType::FLOAT16 ? .001f : .01f));
+          }
+}
+#endif
+
 TEST(Conv1DDilationTest, ScalarReferenceWithGroupsPaddingAndStride) {
   // Include depthwise and ordinary grouped cases, both bias paths, and
   // padding larger than the input for the largest dilation.

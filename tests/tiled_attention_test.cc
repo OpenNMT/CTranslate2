@@ -327,11 +327,13 @@ TEST_P(TiledAttentionDispatchTest, SharedHelperRetainsGenericFallbacks) {
       StorageView output(dtype, device), expected(dtype, device), scores(dtype, device);
       StorageView interleaved(dtype, device);
       ops::Transpose({0, 2, 1, 3})(q, interleaved);
-      if (device == Device::CPU)
+      if (device == Device::CPU) {
         EXPECT_FALSE(ops::FusedAttention(true)(q, k, v, nullptr, .125f, false, output));
+      }
       const char* disabled = std::getenv("CT2_MPS_DISABLE_TILED_ATTENTION");
-      if (device == Device::MPS && disabled && disabled[0] && disabled[0] != '0')
+      if (device == Device::MPS && disabled && disabled[0] && disabled[0] != '0') {
         EXPECT_FALSE(ops::FusedAttention(true)(q, k, v, nullptr, .125f, false, output));
+      }
       for (int feature : {0, 1, 2, 3, 4, 5}) {
         SCOPED_TRACE(::testing::Message() << dtype_name(dtype) << ' ' << depth << ' ' << feature);
         const auto run = [&](bool tiled, StorageView& result) {
@@ -347,8 +349,12 @@ TEST_P(TiledAttentionDispatchTest, SharedHelperRetainsGenericFallbacks) {
         if (feature == 1)
           scores = StorageView(scores.shape(), std::numeric_limits<float>::quiet_NaN(), device).to(dtype);
         run(true, output);
+        // Generic attention rounds its scores/probabilities to BF16, while
+        // tiled attention retains FP32 intermediates. Allow one BF16 ULP for
+        // these bounded inputs (2^-8 above 0.5), as observed in the baseline.
         expect_storage_eq(output.to_float32(), expected.to_float32(),
-                          dtype == DataType::FLOAT32 ? 1e-5f : .003f);
+                          dtype == DataType::FLOAT32 ? 1e-5f
+                          : (dtype == DataType::BFLOAT16 ? .005f : .003f));
         if (feature == 1)
           expect_storage_eq(scores.to_float32(), expected_scores.to_float32(), 0);
       }
