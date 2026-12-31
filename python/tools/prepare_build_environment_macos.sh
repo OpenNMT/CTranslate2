@@ -34,11 +34,17 @@ else
     ONEAPI_INSTALLER_URL=https://registrationcenter-download.intel.com/akdlm/IRC_NAS/cd013e6c-49c4-488b-8b86-25df6693a9b7/m_BaseKit_p_2023.2.0.49398.dmg
     wget --no-verbose --tries=3 --retry-on-host-error --retry-connrefused \
         --waitretry=30 --timeout=60 "$ONEAPI_INSTALLER_URL"
-    hdiutil attach -noverify -noautofsck $(basename $ONEAPI_INSTALLER_URL)
+    hdiutil attach -noautofsck $(basename $ONEAPI_INSTALLER_URL)
+    # Only run an installer signed with Intel's Developer ID.
+    codesign --verify --deep --strict --verbose=2 \
+        -R='anchor apple generic and certificate leaf[subject.OU] = "Z3L495V9L4"' \
+        /Volumes/$(basename $ONEAPI_INSTALLER_URL .dmg)/bootstrapper.app
     sudo /Volumes/$(basename $ONEAPI_INSTALLER_URL .dmg)/bootstrapper.app/Contents/MacOS/bootstrapper --silent --eula accept --components intel.oneapi.mac.mkl.devel
 
     ONEDNN_VERSION=3.5.3
+    ONEDNN_SHA256=ddbc26c75978c5e864050f699dbefbf5bff9c0b8d2af827845708e1376471f17
     wget -q https://github.com/oneapi-src/oneDNN/archive/refs/tags/v${ONEDNN_VERSION}.tar.gz
+    echo "$ONEDNN_SHA256  v${ONEDNN_VERSION}.tar.gz" | shasum -a 256 -c -
     tar xf *.tar.gz && rm *.tar.gz
     cd oneDNN-*
     cmake -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \

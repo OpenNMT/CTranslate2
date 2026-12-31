@@ -8,7 +8,9 @@ pip install "cmake==3.24.3"
 if [ "$CIBW_ARCHS" == "aarch64" ]; then
 
     OPENBLAS_VERSION=0.3.34
+    OPENBLAS_SHA256=cd7e129868320cc2d033afa920e31202dfe0b8066a5b66661900ccc0f197dfed
     curl -L -O https://github.com/OpenMathLib/OpenBLAS/releases/download/v${OPENBLAS_VERSION}/OpenBLAS-${OPENBLAS_VERSION}.tar.gz
+    echo "$OPENBLAS_SHA256  OpenBLAS-${OPENBLAS_VERSION}.tar.gz" | sha256sum -c -
     tar xf *.tar.gz && rm *.tar.gz
     cd OpenBLAS-*
     # NUM_THREADS: maximum value for intra_threads

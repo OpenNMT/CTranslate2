@@ -5,6 +5,7 @@ set -x
 
 CUDA_ROOT="C:/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.8"
 curl --netrc-optional -L -nv -o cuda.exe https://developer.download.nvidia.com/compute/cuda/12.8.1/local_installers/cuda_12.8.1_572.61_windows.exe
+"$(dirname "$0")/verify_signature.sh" cuda.exe "NVIDIA Corporation"
 ./cuda.exe -s nvcc_12.8 cudart_12.8 cublas_dev_12.8 curand_dev_12.8 \
     visual_studio_integration_12.8
 
@@ -12,6 +13,7 @@ rm cuda.exe
 
 CUDNN_ROOT="C:/Program Files/NVIDIA/CUDNN/v9.10"
 curl --netrc-optional -L -nv -o cudnn.exe https://developer.download.nvidia.com/compute/cudnn/9.10.2/local_installers/cudnn_9.10.2_windows.exe
+"$(dirname "$0")/verify_signature.sh" cudnn.exe "NVIDIA Corporation"
 ./cudnn.exe -s
 sleep 10
 # Remove 11.8 folders
@@ -34,6 +36,7 @@ rm cudnn.exe
 # See https://github.com/oneapi-src/oneapi-ci for installer URLs
 if [ ! -d "C:/Program Files (x86)/Intel/oneAPI" ]; then
     curl --netrc-optional -L -nv -o webimage.exe https://registrationcenter-download.intel.com/akdlm/IRC_NAS/1f18901e-877d-469d-a41a-a10f11b39336/intel-oneapi-base-toolkit-2025.3.0.372_offline.exe
+    "$(dirname "$0")/verify_signature.sh" webimage.exe "Intel Corporation"
     ./webimage.exe -s -x -f webimage_extracted --log extract.log
     rm -f webimage.exe || true
     ./webimage_extracted/bootstrapper.exe -s --action install --components="intel.oneapi.win.mkl.devel" --eula=accept -p=NEED_VS2017_INTEGRATION=0 -p=NEED_VS2019_INTEGRATION=0 --log-dir=.
@@ -41,8 +44,10 @@ fi
 
 NPROC=$(nproc)
 ONEDNN_VERSION=3.5.3
+ONEDNN_SHA256=ddbc26c75978c5e864050f699dbefbf5bff9c0b8d2af827845708e1376471f17
 if [ ! -d "C:/Program Files (x86)/oneDNN" ]; then
     curl --netrc-optional -L -O https://github.com/oneapi-src/oneDNN/archive/refs/tags/v${ONEDNN_VERSION}.tar.gz
+    echo "$ONEDNN_SHA256  v${ONEDNN_VERSION}.tar.gz" | sha256sum -c -
     tar xf *.tar.gz && rm *.tar.gz
     cd oneDNN-*
     cmake -DCMAKE_BUILD_TYPE=Release -DONEDNN_LIBRARY_TYPE=STATIC -DONEDNN_BUILD_EXAMPLES=OFF -DONEDNN_BUILD_TESTS=OFF -DONEDNN_ENABLE_WORKLOAD=INFERENCE -DONEDNN_ENABLE_PRIMITIVE="CONVOLUTION;REORDER" -DONEDNN_BUILD_GRAPH=OFF .

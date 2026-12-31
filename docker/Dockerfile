@@ -26,7 +26,9 @@ RUN wget -q https://apt.repos.intel.com/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PROD
 RUN python3 -m pip --no-cache-dir install cmake==3.24.3
 
 ENV ONEDNN_VERSION=3.5.3
+ENV ONEDNN_SHA256=ddbc26c75978c5e864050f699dbefbf5bff9c0b8d2af827845708e1376471f17
 RUN wget -q https://github.com/oneapi-src/oneDNN/archive/refs/tags/v${ONEDNN_VERSION}.tar.gz && \
+    echo "${ONEDNN_SHA256}  v${ONEDNN_VERSION}.tar.gz" | sha256sum -c - && \
     tar xf *.tar.gz && \
     rm *.tar.gz && \
     cd oneDNN-* && \
@@ -36,7 +38,9 @@ RUN wget -q https://github.com/oneapi-src/oneDNN/archive/refs/tags/v${ONEDNN_VER
     rm -r oneDNN-*
 
 ENV OPENMPI_VERSION=4.1.6
+ENV OPENMPI_SHA256=f740994485516deb63b5311af122c265179f5328a0d857a567b85db00b11e415
 RUN wget -q https://download.open-mpi.org/release/open-mpi/v4.1/openmpi-${OPENMPI_VERSION}.tar.bz2 && \
+    echo "${OPENMPI_SHA256}  openmpi-${OPENMPI_VERSION}.tar.bz2" | sha256sum -c - && \
     tar xf *.tar.bz2 && \
     rm *.tar.bz2 && \
     cd openmpi-* && \
