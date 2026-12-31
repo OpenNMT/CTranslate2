@@ -55,6 +55,7 @@ fi
 
 VERBOSE=1 make -j$(nproc) install
 cd ..
+python3 python/tools/generate_notices.py build-release
 rm -r build-release
 
 cp README.md python/

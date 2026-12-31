@@ -518,6 +518,11 @@ jobs:
             C:/Program Files (x86)/oneDNN
           key: windows-mkl-onednn-${{ hashFiles('python/tools/prepare_build_environment_windows.sh') }}
 
+      - name: Record source revisions for wheel notices
+        if: env.SKIP_BUILD != 'true'
+        shell: bash
+        run: git submodule status --recursive > python/submodules.txt
+
       - name: Build wheels
         if: env.SKIP_BUILD != 'true'
         uses: pypa/cibuildwheel@v4.2.1
@@ -583,6 +588,10 @@ jobs:
         with:
           path: ${{ runner.temp }}/onednn
           key: onednn-rocm-linux-${{ hashFiles('python/tools/prepare_build_environment_linux_rocm.sh', 'python/tools/build_onednn.sh') }}
+
+      - name: Record source revisions for wheel notices
+        shell: bash
+        run: git submodule status --recursive > python/submodules.txt
 
       - name: Build wheels
         uses: pypa/cibuildwheel@v4.2.1
@@ -710,6 +719,17 @@ jobs:
         shell: bash
         run: |
           pip install ${{ matrix.wheel_pattern }}
+          python - <<'PYTHON'
+          import hashlib
+          from importlib.metadata import distribution
+          files = distribution("ctranslate2").files
+          notices = next(p for p in files if p.name == "THIRD_PARTY_NOTICES.txt").read_text()
+          assert "spdlog" in notices
+          for path in files:
+              if path.suffix == ".dll" and path.name != "ctranslate2.dll":
+                  digest = hashlib.sha256(path.read_binary()).hexdigest()
+                  assert f"{path.name} SHA-256 {digest}" in notices
+          PYTHON
 
       - name: Test Python wheel
         if: env.SKIP_BUILD != 'true'
