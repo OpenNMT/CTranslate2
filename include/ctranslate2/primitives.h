@@ -95,6 +95,15 @@ namespace ctranslate2 {
     template <typename T>
     static void sub(const T* a, const T* b, T* c, dim_t size);
 
+    // The first buffer is broadcast. If reverse is true, compute b - a.
+    template <typename T>
+    static void sub_batch_broadcast(const T* a, const T* b, T* c,
+                                    dim_t a_size, dim_t b_size, bool reverse);
+
+    template <typename T>
+    static void sub_depth_broadcast(const T* a, const T* b, T* c,
+                                    dim_t a_size, dim_t b_size, bool reverse);
+
     template <typename T>
     static void max(T a, const T* x, T* y, dim_t size);
 
@@ -127,6 +136,9 @@ namespace ctranslate2 {
 
     template <typename T>
     static void mul_batch_broadcast(const T* a, const T* b, T* c, dim_t a_size, dim_t b_size);
+
+    template <typename T>
+    static void mul_depth_broadcast(const T* a, const T* b, T* c, dim_t a_size, dim_t b_size);
 
     template <typename T>
     static void mul_batch_broadcast(const T* x, T* y, dim_t x_size, dim_t y_size) {

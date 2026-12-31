@@ -163,6 +163,8 @@ namespace ctranslate2 {
   template <typename T>
   void primitives<Device::CUDA>::add_depth_broadcast(const T* a, const T* b, T* c,
                                                      dim_t a_size, dim_t b_size) {
+    if (b_size == 0)
+      return;
     cuda::binary_transform(a, b, c, b_size,
                            cuda::plus<cuda::device_type<T>>(),
                            cuda::repeat_vec_depth<cuda::index_t>(b_size / a_size));
@@ -181,6 +183,35 @@ namespace ctranslate2 {
   template <typename T>
   void primitives<Device::CUDA>::sub(const T* a, const T* b, T* c, dim_t size) {
     cuda::binary_transform(a, b, c, size, cuda::minus<cuda::device_type<T>>());
+  }
+
+  template <typename T>
+  struct broadcast_minus {
+    bool reverse;
+
+    __device__ T operator()(const T& a, const T& b) const {
+      return reverse ? cuda::minus<T>()(b, a) : cuda::minus<T>()(a, b);
+    }
+  };
+
+  template<>
+  template <typename T>
+  void primitives<Device::CUDA>::sub_batch_broadcast(const T* a, const T* b, T* c,
+                                                     dim_t a_size, dim_t b_size, bool reverse) {
+    cuda::binary_transform(a, b, c, b_size,
+                           broadcast_minus<cuda::device_type<T>>{reverse},
+                           cuda::repeat_vec<cuda::index_t>(a_size));
+  }
+
+  template<>
+  template <typename T>
+  void primitives<Device::CUDA>::sub_depth_broadcast(const T* a, const T* b, T* c,
+                                                     dim_t a_size, dim_t b_size, bool reverse) {
+    if (b_size == 0)
+      return;
+    cuda::binary_transform(a, b, c, b_size,
+                           broadcast_minus<cuda::device_type<T>>{reverse},
+                           cuda::repeat_vec_depth<cuda::index_t>(b_size / a_size));
   }
 
   template<>
@@ -229,6 +260,17 @@ namespace ctranslate2 {
     cuda::binary_transform(a, b, c, b_size,
                            cuda::multiplies<cuda::device_type<T>>(),
                            cuda::repeat_vec<cuda::index_t>(a_size));
+  }
+
+  template<>
+  template <typename T>
+  void primitives<Device::CUDA>::mul_depth_broadcast(const T* a, const T* b, T* c,
+                                                     dim_t a_size, dim_t b_size) {
+    if (b_size == 0)
+      return;
+    cuda::binary_transform(a, b, c, b_size,
+                           cuda::multiplies<cuda::device_type<T>>(),
+                           cuda::repeat_vec_depth<cuda::index_t>(b_size / a_size));
   }
 
   template<>
@@ -873,6 +915,10 @@ namespace ctranslate2 {
   template void                                                         \
   primitives<Device::CUDA>::sub(const T* a, const T* b, T* c, dim_t size); \
   template void                                                         \
+  primitives<Device::CUDA>::sub_batch_broadcast(const T*, const T*, T*, dim_t, dim_t, bool); \
+  template void                                                         \
+  primitives<Device::CUDA>::sub_depth_broadcast(const T*, const T*, T*, dim_t, dim_t, bool); \
+  template void                                                         \
   primitives<Device::CUDA>::min(T a, const T* x, T* y, dim_t size);      \
   template void                                                         \
   primitives<Device::CUDA>::min(const T* a, const T* b, T* c, dim_t size); \
@@ -887,6 +933,8 @@ namespace ctranslate2 {
   template void                                                         \
   primitives<Device::CUDA>::mul_batch_broadcast(const T* a, const T* b, \
                                                 T* c, dim_t a_size, dim_t b_size); \
+  template void                                                         \
+  primitives<Device::CUDA>::mul_depth_broadcast(const T*, const T*, T*, dim_t, dim_t); \
   template void                                                         \
   primitives<Device::CUDA>::penalize_previous_tokens(T*,                \
                                                      const T*,          \
