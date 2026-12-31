@@ -1,6 +1,7 @@
 """Check the third-party notices in an installed CTranslate2 wheel."""
 
 import hashlib
+import re
 
 from importlib.metadata import distribution
 
@@ -15,21 +16,26 @@ def check_notices(files):
         if marker not in text:
             raise SystemExit(f"Missing {marker} notice")
 
+    for component, marker in (
+        ("OpenBLAS", "The OpenBLAS Project"),
+        ("oneDNN", "XByak"),
+        ("avx512_mathfun.h", "Copyright (c) 2019, JishinMaster"),
+        ("Apple MLX", "TERMS AND CONDITIONS FOR USE"),
+    ):
+        if f"\n{component}" in text and marker not in text:
+            raise SystemExit(f"Missing {component} license text")
+
     runtimes = {
         "libgomp": "GNU OpenMP",
         "libomp": "LLVM OpenMP",
         "libiomp5": "Intel OpenMP",
     }
-
     for path in files:
         if ".so" in path.suffixes or path.suffix == ".dylib":
-            # auditwheel adds a hash before .so, delocate keeps the dylib name.
-            for prefix, runtime in runtimes.items():
-                if (
-                    path.name.startswith((prefix + "-", prefix + "."))
-                    and runtime not in text
-                ):
-                    raise SystemExit(f"Missing {runtime} notice for {path.name}")
+            # auditwheel may append a hash before the extension.
+            runtime = runtimes.get(re.split(r"[-.]", path.name)[0])
+            if runtime and runtime not in text:
+                raise SystemExit(f"Missing {runtime} notice for {path.name}")
         if path.suffix == ".dll" and path.name != "ctranslate2.dll":
             digest = hashlib.sha256(path.read_binary()).hexdigest()
             if f"{path.name} SHA-256 {digest}" not in text:

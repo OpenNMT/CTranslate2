@@ -1,4 +1,4 @@
-"""Run from the repository root with recursive submodules checked out."""
+"""Regression checks for cases not covered by the installed wheel jobs."""
 
 import sys
 import tempfile
@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from check_wheel_notices import check_notices
-from generate_notices import generate, kernel_notice, submodule_revisions
+from generate_notices import generate, kernel_notice, submodule_revision
 
 
 class WheelNoticesTest(unittest.TestCase):
@@ -16,115 +16,62 @@ class WheelNoticesTest(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.build = Path(temp.name)
-        cmake = self.build / "CMakeFiles/3.24"
-        cmake.mkdir(parents=True)
-        for file, key, value in (
-            ("System", "SYSTEM_PROCESSOR", "x86_64"),
-            ("CXXCompiler", "CXX_COMPILER_VERSION", "14"),
-            ("CUDACompiler", "CUDA_COMPILER_VERSION", "12.8"),
-        ):
-            (cmake / f"CMake{file}.cmake").write_text(f'set(CMAKE_{key} "{value}")')
-
-    def notices(self, **options):
-        (self.build / "CMakeCache.txt").write_text(
-            "".join(f"{key}:STRING={value}\n" for key, value in options.items())
-        )
-        return generate(self.build)
-
-    def test_cpu(self):
-        text = self.notices()
-        self.assertIn("Wenzel Jakob", text)
-        self.assertIn("From PyTorch:", text)
-        self.assertIn("oneDNN bfloat16", text)
-        self.assertIn("Copyright (c) 2019, JishinMaster", text)
-        self.assertNotIn("FlashAttention-2", text)
-        self.assertNotIn("Open MPI headers", text)
 
     def test_submodules(self):
-        status = "\n+abc third_party/spdlog (tag)\n def third_party/cpu_features\n"
-        with patch("generate_notices.Path.exists", return_value=True), patch(
-            "generate_notices.read", return_value=status
-        ):
-            self.assertEqual(submodule_revisions()["third_party/spdlog"], "abc")
+        status = "\n-123 unused\n+abc spdlog (tag)\n"
+        self.assertEqual(submodule_revision(status, "spdlog"), "abc")
         for prefix in ("-", "U"):
-            with patch(
-                "generate_notices.submodule_revisions",
-                return_value={"third_party/spdlog": prefix + "abc"},
-            ):
-                with self.assertRaisesRegex(ValueError, "spdlog"):
-                    self.notices()
-
-    def test_library_licenses(self):
-        include = self.build / "include"
-        dnnl = include / "oneapi/dnnl"
-        dnnl.mkdir(parents=True)
-        (dnnl / "dnnl_version.h").write_text(
-            "#define DNNL_VERSION_MAJOR 3\n#define DNNL_VERSION_MINOR 5\n"
-            "#define DNNL_VERSION_PATCH 3"
-        )
-        (include / "openblas_config.h").write_text(
-            '#define OPENBLAS_VERSION " OpenBLAS 0.3.34 "'
-        )
-        (self.build / "OpenBLAS-LICENSE").write_text("OpenBLAS license text")
-        docs = self.build / "share/doc/dnnl"
-        docs.mkdir(parents=True)
-        (docs / "LICENSE").write_text("oneDNN license text")
-        (docs / "THIRD-PARTY-PROGRAMS").write_text("Xbyak license text")
-        text = self.notices(
-            WITH_DNNL="ON",
-            DNNL_INCLUDE_DIR=include,
-            WITH_OPENBLAS="ON",
-            OPENBLAS_INCLUDE_DIR=include,
-            OPENBLAS_LIBRARY="libopenblas.a",
-        )
-        for name in ("OpenBLAS", "oneDNN", "Xbyak"):
-            self.assertIn(f"{name} license text", text)
-
-    def test_cuda(self):
-        (self.build / "OpenMPI-LICENSE").write_text("MPI license text")
-        text = self.notices(
-            WITH_CUDA="ON", WITH_FLASH_ATTN="ON", WITH_TENSOR_PARALLEL="ON"
-        )
-        for marker in ("MPI license text", "NVIDIA NCCL", "NVIDIA CUTLASS", "Tri Dao"):
-            self.assertIn(marker, text)
-
-    @patch.object(sys, "platform", "darwin")
-    def test_macos_target(self):
-        text = self.notices(
-            CMAKE_OSX_ARCHITECTURES="arm64",
-            WITH_MPS="ON",
-            OPENMP_RUNTIME="NONE",
-            WITH_RUY="ON",
-        )
-        self.assertIn("NEON mathfun", text)
-        self.assertIn("Apple MLX", text)
-        self.assertIn("TERMS AND CONDITIONS FOR USE", text)
-        self.assertNotIn("avx_mathfun", text)
-        self.assertNotIn("LLVM OpenMP", text)
-        self.assertIn("LLVM OpenMP headers", self.notices(OPENMP_RUNTIME="INTEL"))
+            with self.assertRaisesRegex(ValueError, "spdlog"):
+                submodule_revision(f"{prefix}abc spdlog", "spdlog")
 
     def test_kernel_comments(self):
         for op in ("topk", "layer_norm", "softmax"):
             source = Path(f"src/ops/{op}_gpu.cu").read_text()
-            expected = kernel_notice(op)
-            if op == "topk":
-                self.assertIn("MIT License", expected)
             with patch("generate_notices.read", return_value=source + "\n/*unused*/"):
-                self.assertEqual(kernel_notice(op), expected)
+                notice = kernel_notice(op)
+            self.assertNotIn("unused", notice)
+        self.assertIn("MIT License", kernel_notice("topk"))
+
+    @patch.object(sys, "platform", "darwin")
+    def test_cross_compile(self):
+        (self.build / "CMakeCache.txt").write_text(
+            "CMAKE_OSX_ARCHITECTURES:STRING=arm64\nWITH_MPS:BOOL=ON\nOPENMP_RUNTIME:STRING=NONE\n"
+        )
+        text = generate(self.build)
+        self.assertIn("NEON mathfun", text)
+        self.assertIn("Apple MLX", text)
+        self.assertNotIn("avx_mathfun", text)
+        self.assertNotIn("LLVM OpenMP", text)
+
+    @patch.object(sys, "platform", "win32")
+    def test_cuda(self):
+        cmake = self.build / "CMakeFiles/3.24"
+        cmake.mkdir(parents=True)
+        (cmake / "CMakeSystem.cmake").write_text('set(CMAKE_SYSTEM_PROCESSOR "x86_64")')
+        (cmake / "CMakeCUDACompiler.cmake").write_text(
+            'set(CMAKE_CUDA_COMPILER_VERSION "12.8")'
+        )
+        (self.build / "CMakeCache.txt").write_text(
+            "WITH_CUDA:BOOL=ON\nWITH_FLASH_ATTN:BOOL=ON\nWITH_TENSOR_PARALLEL:BOOL=ON\n"
+        )
+        (self.build / "OpenMPI-LICENSE").write_text("MPI license text")
+        text = generate(self.build)
+        for marker in ("MPI license text", "NVIDIA NCCL", "NVIDIA CUTLASS", "Tri Dao"):
+            self.assertIn(marker, text)
 
     def test_runtime_checks(self):
         notice = self.build / "THIRD_PARTY_NOTICES.txt"
-        text = self.notices().replace("GNU OpenMP", "")
+        text = "spdlog Wenzel Jakob Adapted PyTorch CPU oneDNN bfloat16"
         for library, runtime in (
-            ("ctranslate2.libs/libgomp-abcdef.so.1.0.0", "GNU OpenMP"),
-            ("ctranslate2.libs/libomp.so.5", "LLVM OpenMP"),
-            ("ctranslate2/.dylibs/libiomp5.dylib", "Intel OpenMP"),
+            ("libgomp-abcdef.so.1.0.0", "GNU OpenMP"),
+            ("libomp.so.5", "LLVM OpenMP"),
+            ("libiomp5.dylib", "Intel OpenMP"),
         ):
             files = [notice, Path(library)]
-            notice.write_text(text, encoding="utf-8")
+            notice.write_text(text)
             with self.assertRaisesRegex(SystemExit, runtime):
                 check_notices(files)
-            notice.write_text(text + runtime, encoding="utf-8")
+            notice.write_text(text + runtime)
             check_notices(files)
 
 
