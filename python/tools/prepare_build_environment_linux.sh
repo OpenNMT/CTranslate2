@@ -29,14 +29,15 @@ else
     sed -i s/mirror.centos.org/vault.centos.org/g /etc/yum.repos.d/*.repo
     sed -i s/^#.*baseurl=http/baseurl=http/g /etc/yum.repos.d/*.repo
     sed -i s/^mirrorlist=http/#mirrorlist=http/g /etc/yum.repos.d/*.repo
+    NCCL_VERSION=2.26.2
     dnf install --setopt=obsoletes=0 -y \
         cuda-nvcc-12-8-12.8.93-1 \
         cuda-cudart-devel-12-8-12.8.90-1 \
         libcurand-devel-12-8-10.3.9.90-1 \
         libcudnn9-devel-cuda-12-9.10.2.21-1 \
         libcublas-devel-12-8-12.8.4.1-1 \
-        libnccl-2.26.2-1+cuda12.8 \
-        libnccl-devel-2.26.2-1+cuda12.8
+        libnccl-${NCCL_VERSION}-1+cuda12.8 \
+        libnccl-devel-${NCCL_VERSION}-1+cuda12.8
     ln -s cuda-12.8 /usr/local/cuda
     # Native CUDA language support needs an explicit compiler when nvcc is not on PATH.
     export CUDACXX=/usr/local/cuda-12.8/bin/nvcc
@@ -58,7 +59,7 @@ fi
 
 VERBOSE=1 make -j$(nproc) install
 cd ..
-python3 python/tools/generate_notices.py build-release
+python3 python/tools/generate_notices.py build-release --nccl "${NCCL_VERSION:-}"
 rm -r build-release
 
 cp README.md python/

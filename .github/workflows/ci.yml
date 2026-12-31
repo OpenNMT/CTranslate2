@@ -542,7 +542,7 @@ jobs:
           # The separate wheel test matrix only runs on Apple Silicon.
           CIBW_TEST_COMMAND_MACOS: python {project}/python/tools/check_wheel_notices.py
           CIBW_BEFORE_ALL_WINDOWS: bash python/tools/${{ matrix.arch == 'ARM64' && 'prepare_build_environment_windows_arm64.sh' || 'prepare_build_environment_windows.sh' }}
-          CIBW_BEFORE_BUILD: pip install -r python/install_requirements.txt
+          CIBW_BEFORE_BUILD: pip install -r python/install_requirements.txt && python python/tools/generate_notices.py
           # Windows DLLs are already bundled by the preparation script.
           CIBW_REPAIR_WHEEL_COMMAND_WINDOWS: ""
           CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_28
@@ -611,7 +611,7 @@ jobs:
           CIBW_ENVIRONMENT_WINDOWS: CTRANSLATE2_ROOT='${{ github.workspace }}\install'
           CIBW_BEFORE_ALL_LINUX: python/tools/prepare_build_environment_linux_rocm.sh
           CIBW_BEFORE_ALL_WINDOWS: bash python/tools/prepare_build_environment_windows_rocm.sh
-          CIBW_BEFORE_BUILD: pip install -r python/install_requirements.txt
+          CIBW_BEFORE_BUILD: pip install -r python/install_requirements.txt && python python/tools/generate_notices.py
           # Windows DLLs are already bundled by the preparation script.
           CIBW_REPAIR_WHEEL_COMMAND_WINDOWS: ""
           CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_28

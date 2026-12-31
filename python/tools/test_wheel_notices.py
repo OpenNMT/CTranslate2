@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from check_wheel_notices import check_notices
-from generate_notices import generate, kernel_notice, submodule_revision
+from generate_notices import generate, kernel_notice, openmp_license, submodule_revision
 
 
 class WheelNoticesTest(unittest.TestCase):
@@ -44,7 +44,8 @@ class WheelNoticesTest(unittest.TestCase):
         self.assertNotIn("LLVM OpenMP", text)
 
     @patch.object(sys, "platform", "win32")
-    def test_cuda(self):
+    @patch("generate_notices.upstream", return_value="upstream license")
+    def test_cuda(self, upstream):
         cmake = self.build / "CMakeFiles/3.24"
         cmake.mkdir(parents=True)
         (cmake / "CMakeSystem.cmake").write_text('set(CMAKE_SYSTEM_PROCESSOR "x86_64")')
@@ -55,9 +56,23 @@ class WheelNoticesTest(unittest.TestCase):
             "WITH_CUDA:BOOL=ON\nWITH_FLASH_ATTN:BOOL=ON\nWITH_TENSOR_PARALLEL:BOOL=ON\n"
         )
         (self.build / "OpenMPI-LICENSE").write_text("MPI license text")
-        text = generate(self.build)
-        for marker in ("MPI license text", "NVIDIA NCCL", "NVIDIA CUTLASS", "Tri Dao"):
+        text = generate(self.build, nccl="2.26.2")
+        for marker in (
+            "MPI license text",
+            "NVIDIA NCCL 2.26.2",
+            "NVIDIA CUTLASS",
+            "Tri Dao",
+        ):
             self.assertIn(marker, text)
+
+    @patch("generate_notices.upstream", return_value="upstream license")
+    def test_openmp_license(self, upstream):
+        path = self.build / "LICENSE.TXT"
+        path.write_text("LLVM Exceptions")
+        self.assertEqual(openmp_license(path), "upstream license")
+        path.write_text("LLVM Exceptions, Copyright (c) 1997-2019 Intel Corporation")
+        self.assertEqual(openmp_license(path), path.read_text())
+        upstream.assert_called_once()
 
     def test_runtime_checks(self):
         notice = self.build / "THIRD_PARTY_NOTICES.txt"

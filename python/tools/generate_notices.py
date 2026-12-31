@@ -3,13 +3,33 @@
 import argparse
 import configparser
 import hashlib
+import os
 import re
 import subprocess
 import sys
 
 from pathlib import Path
 
-LICENSES = Path(__file__).parent / "licenses"
+NOTICES = Path("python/THIRD_PARTY_NOTICES.txt")
+
+
+def upstream(path):
+    url = "https://raw.githubusercontent.com/" + path
+    text = subprocess.check_output(
+        ["curl", "-fsSL", "--retry", "3", url], encoding="utf-8"
+    )
+    if "copyright" not in text.lower():
+        raise ValueError(f"Missing license text at {url}")
+    return text
+
+
+def openmp_license(path):
+    # The generic LLVM license lacks the OpenMP-specific Intel terms.
+    if path.is_file():
+        text = read(path)
+        if "LLVM Exceptions" in text and "1997-2019 Intel Corporation" in text:
+            return text
+    return upstream("llvm/llvm-project/llvmorg-21.1.0/openmp/LICENSE.TXT")
 
 
 def read(path):
@@ -47,7 +67,7 @@ def submodule_revision(status, path):
     raise ValueError(f"Missing, uninitialized or conflicted submodule: {path}")
 
 
-def generate(build, oneapi=None, rocm=None, cudnn=None, cudnn_root=None):
+def generate(build, oneapi=None, rocm=None, cudnn=None, cudnn_root=None, nccl=None):
     cache = dict(re.findall(r"^(\w+):\w+=(.*)$", read(build / "CMakeCache.txt"), re.M))
     entries = []
     notices = []
@@ -80,8 +100,9 @@ def generate(build, oneapi=None, rocm=None, cudnn=None, cudnn_root=None):
     fmt = Path("third_party/spdlog/include/spdlog/fmt/bundled")
     version = match(fmt / "core.h", r"FMT_VERSION (\d+)")
     add(f"fmt (FMT_VERSION {version})", read(fmt / "format.h").split("*/", 1)[0] + "*/")
+
     pybind = match("python/pyproject.toml", r"pybind11==([\d.]+)")
-    add(f"pybind11 {pybind} (BSD-3-Clause)", read(LICENSES / f"pybind11-{pybind}.txt"))
+    add(f"pybind11 {pybind} (BSD-3-Clause)", "@PYBIND11_LICENSE@")
 
     pool = "third_party/BS_thread_pool.hpp"
     json = "include/nlohmann/json.hpp"
@@ -189,12 +210,22 @@ def generate(build, oneapi=None, rocm=None, cudnn=None, cudnn_root=None):
         for name in ("avx_mathfun.h", "avx512_mathfun.h"):
             add(name, read("third_party/" + name).split("#include")[0])
 
-        add("SIMD_Utils (avx512_mathfun.h)", read(LICENSES / "simd_utils.txt"))
+        add(
+            "SIMD_Utils (avx512_mathfun.h)",
+            upstream(
+                "JishinMaster/simd_utils/b3f3e45d9fa6356fd1eb5071d361c92c864182f2/LICENSE"
+            ),
+        )
 
     if sys.platform == "darwin" and cache.get("OPENMP_RUNTIME") != "NONE":
-        add("LLVM OpenMP headers (Homebrew libomp)", read(LICENSES / "llvm-openmp.txt"))
+        prefix = Path(cache["OpenMP_omp_LIBRARY"]).parents[1]
+        add(
+            "LLVM OpenMP headers (Homebrew libomp)",
+            openmp_license(prefix / "LICENSE.TXT"),
+        )
     elif sys.platform == "linux" and rocm:
-        add(f"LLVM OpenMP (libomp.so, ROCm {rocm})", read(LICENSES / "llvm-openmp.txt"))
+        doc = Path(os.environ["ROCM_PATH"]) / "share/doc/rocm-llvm/LICENSE.TXT"
+        add(f"LLVM OpenMP (libomp.so, ROCm {rocm})", openmp_license(doc))
     elif sys.platform == "linux":
         version = cmake("CXXCompiler", "CMAKE_CXX_COMPILER_VERSION")
         add(
@@ -217,13 +248,22 @@ def generate(build, oneapi=None, rocm=None, cudnn=None, cudnn_root=None):
         )
         if cache.get("WITH_TENSOR_PARALLEL") == "ON":
             add("Open MPI headers", read(build / "OpenMPI-LICENSE"))
-            add("NVIDIA NCCL 2.26.2 headers", read(LICENSES / "nccl-2.26.2.txt"))
+            if not nccl:
+                raise ValueError("--nccl is required for tensor parallel builds")
+            license_file = Path("/usr/share/doc/libnccl-devel/LICENSE.txt")
+            # Minimal container images may skip RPM documentation.
+            add(
+                f"NVIDIA NCCL {nccl} headers",
+                read(license_file)
+                if license_file.is_file()
+                else upstream(f"NVIDIA/nccl/v{nccl}-1/LICENSE.txt"),
+            )
         if cache.get("WITH_FLASH_ATTN") == "ON":
             module("cutlass", "NVIDIA CUTLASS", "LICENSE.txt")
             add(
                 "FlashAttention-2 kernels",
                 "Copyright (c) 2023-2024, Tri Dao.",
-                read(LICENSES / "flash-attention.txt"),
+                upstream("Dao-AILab/flash-attention/v2.5.8/LICENSE"),
             )
     if cudnn:
         add(f"NVIDIA cuDNN {cudnn} (cudnn64_9.dll)", read(cudnn_root / "LICENSE"))
@@ -237,12 +277,30 @@ def generate(build, oneapi=None, rocm=None, cudnn=None, cudnn_root=None):
     return "\n\n".join(["Third-party components", summary, *notices]) + "\n"
 
 
+def finish_notices():
+    # cibuildwheel installs pybind11 per Python version, after the native build.
+    from importlib.metadata import distribution
+
+    pybind = distribution("pybind11")
+    license_file = next(p for p in pybind.files if p.name == "LICENSE")
+    text = read(NOTICES.with_suffix(".in"))
+    if f"pybind11 {pybind.version} " not in text:
+        raise ValueError("Installed pybind11 does not match pyproject.toml")
+    license_text = license_file.read_text(encoding="utf-8").rstrip()
+    text = text.replace("@PYBIND11_LICENSE@", license_text)
+    NOTICES.write_text(text, encoding="utf-8")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("build", type=Path)
+    parser.add_argument("build", type=Path, nargs="?")
     parser.add_argument("--oneapi")
     parser.add_argument("--rocm")
+    parser.add_argument("--nccl")
     parser.add_argument("--cudnn")
     parser.add_argument("--cudnn-root", type=Path)
-    text = generate(**vars(parser.parse_args()))
-    Path("python/THIRD_PARTY_NOTICES.txt").write_text(text, encoding="utf-8")
+    args = parser.parse_args()
+    if args.build:
+        NOTICES.with_suffix(".in").write_text(generate(**vars(args)), encoding="utf-8")
+    else:
+        finish_notices()
