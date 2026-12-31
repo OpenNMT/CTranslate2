@@ -22,6 +22,9 @@ concurrency:
     github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+permissions:
+  contents: read
+
 env:
   MKL_VERSION: 2025.3
   DNNL_VERSION: 3.5.3
@@ -869,6 +872,9 @@ jobs:
       - test-legacy-converters
       - check-python-style
     runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+      packages: write
     strategy:
       matrix:
         gpu: [cuda, rocm]
