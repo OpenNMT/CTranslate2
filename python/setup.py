@@ -51,7 +51,7 @@ _maybe_add_library_root("CTRANSLATE2")
 
 cflags = ["-std=c++17", "-fvisibility=hidden"]
 ldflags = []
-package_data = {}
+package_data = {"ctranslate2": ["py.typed", "*.pyi"]}
 if sys.platform == "darwin":
     # std::visit requires macOS 10.14
     cflags.append("-mmacosx-version-min=10.14")
@@ -60,7 +60,7 @@ if sys.platform == "darwin":
     ldflags.append("-Wl,-rpath,/usr/local/lib")
 elif sys.platform == "win32":
     cflags = ["/std:c++17", "/d2FH4-"]
-    package_data["ctranslate2"] = ["*.dll"]
+    package_data["ctranslate2"].append("*.dll")
 elif sys.platform == "linux":
     cflags.append("-fPIC")
     # Strip debug info; auditwheel only strips the bundled libs, not _ext.so.
