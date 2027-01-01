@@ -1,0 +1,5 @@
+-r install_requirements.txt
+setuptools==82.0.1; python_version < '3.10'
+setuptools==84.2.1; python_version >= '3.10'
+wheel==0.48.0
+packaging==26.3

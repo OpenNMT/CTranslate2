@@ -78,7 +78,7 @@ ENV LANG=en_US.UTF-8
 COPY README.md .
 
 RUN cd python && \
-    python3 -m pip --no-cache-dir install -r install_requirements.txt && \
+    python3 -m pip --no-cache-dir install -r ci_requirements.txt && \
     python3 setup.py bdist_wheel --dist-dir $CTRANSLATE2_ROOT
 
 FROM nvidia/cuda:12.8.1-base-ubuntu22.04
