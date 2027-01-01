@@ -67,7 +67,19 @@ def submodule_revision(status, path):
     raise ValueError(f"Missing, uninitialized or conflicted submodule: {path}")
 
 
-def generate(build, oneapi=None, rocm=None, cudnn=None, cudnn_root=None, nccl=None):
+def is_intel_manifest(path):
+    return re.fullmatch(r"redist[^.]*(\.txt)?", path.name, re.I) and path.is_file()
+
+
+def generate(
+    build,
+    oneapi=None,
+    rocm=None,
+    cudnn=None,
+    cudnn_root=None,
+    nccl=None,
+    oneapi_toolkit=None,
+):
     cache = dict(re.findall(r"^(\w+):\w+=(.*)$", read(build / "CMakeCache.txt"), re.M))
     entries = []
     notices = []
@@ -172,13 +184,33 @@ def generate(build, oneapi=None, rocm=None, cudnn=None, cudnn_root=None, nccl=No
             "https://www.intel.com/content/www/us/en/developer/articles/license/"
             "end-user-license-agreement.html",
         )
-        root = include.parents[2]
+        root = oneapi_toolkit.parent if oneapi_toolkit else include.parents[2]
+        manifests = []
         for component in components:
             for path in sorted((root / component / "latest").rglob("*")):
-                if path.is_file() and re.fullmatch(
+                if oneapi_toolkit and is_intel_manifest(path):
+                    manifests.append(path)
+                elif path.is_file() and re.fullmatch(
                     r"(license|redist[^.]*|third.party[^.]*)(\.txt)?", path.name, re.I
                 ):
                     notices.append(f"{path.relative_to(root)}\n{read(path)}")
+
+        if oneapi_toolkit:
+            # The Windows runtime comes from a versioned, shared toolkit tree.
+            for directory in (oneapi_toolkit, root / "licensing", root / "licenses"):
+                manifests.extend(
+                    p for p in directory.rglob("*") if is_intel_manifest(p)
+                )
+            manifests.extend(p for p in root.iterdir() if is_intel_manifest(p))
+            label = "Intel redistributable-file list"
+            if not manifests:
+                notices.append(
+                    f"{label}: no redist.txt, redist-rt.txt or similar file found "
+                    "in the searched oneAPI directories."
+                )
+            for path in sorted(manifests):
+                relative = path.relative_to(root).as_posix()
+                notices.append(f"{label}: {relative}\n{read(path)}")
 
     if cache.get("WITH_DNNL") == "ON":
         header = Path(cache["DNNL_INCLUDE_DIR"]) / "oneapi/dnnl/dnnl_version.h"
@@ -295,6 +327,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("build", type=Path, nargs="?")
     parser.add_argument("--oneapi")
+    parser.add_argument("--oneapi-toolkit", type=Path)
     parser.add_argument("--rocm")
     parser.add_argument("--nccl")
     parser.add_argument("--cudnn")

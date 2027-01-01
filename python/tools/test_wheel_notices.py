@@ -45,6 +45,47 @@ class WheelNoticesTest(unittest.TestCase):
 
     @patch.object(sys, "platform", "win32")
     @patch("generate_notices.upstream", return_value="upstream license")
+    def test_intel_manifests(self, upstream):
+        root = self.build / "oneAPI"
+        toolkit = root / "2025.3"
+        include = root / "mkl/latest/include"
+        include.mkdir(parents=True)
+        (include / "mkl_version.h").write_text("#define INTEL_MKL_VERSION 20250300")
+        (include.parent / "license.txt").write_text("MKL license")
+        (self.build / "CMakeCache.txt").write_text(
+            "WITH_MKL:BOOL=ON\nOPENMP_RUNTIME:STRING=INTEL\n"
+            f"MKL_INCLUDE_DIR:PATH={include}\n"
+        )
+        cmake = self.build / "CMakeFiles/3.24"
+        cmake.mkdir(parents=True)
+        (cmake / "CMakeSystem.cmake").write_text('set(CMAKE_SYSTEM_PROCESSOR "x86_64")')
+        old = root / "2024.2/redist.txt"
+        old.parent.mkdir()
+        old.write_text("old toolkit")
+        toolkit.mkdir()
+        (toolkit / "redist.dll").write_bytes(b"binary")
+        text = generate(self.build, oneapi="installer.exe", oneapi_toolkit=toolkit)
+        self.assertIn("no redist.txt", text)
+        self.assertIn("end-user-license-agreement.html", text)
+        self.assertIn("MKL license", text)
+        self.assertNotIn("old toolkit", text)
+
+        files = {
+            "2025.3/share/doc/REDIST-RT.TXT": "libiomp5md.dll",
+            "mkl/latest/redist.txt": "MKL files",
+            "licensing/redist-base.txt": "toolkit files",
+        }
+        for name, contents in files.items():
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(contents)
+        text = generate(self.build, oneapi="installer.exe", oneapi_toolkit=toolkit)
+        self.assertNotIn("no redist.txt", text)
+        for name, contents in files.items():
+            self.assertEqual(text.count(f"{name}\n{contents}"), 1)
+
+    @patch.object(sys, "platform", "win32")
+    @patch("generate_notices.upstream", return_value="upstream license")
     def test_cuda(self, upstream):
         cmake = self.build / "CMakeFiles/3.24"
         cmake.mkdir(parents=True)

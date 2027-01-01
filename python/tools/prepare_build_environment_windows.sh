@@ -61,8 +61,12 @@ cmake --build . --config Release --target install --parallel $NPROC --verbose
 cd ..
 cp README.md python/
 cp $CTRANSLATE2_ROOT/bin/ctranslate2.dll python/ctranslate2/
-cp "C:/Program Files (x86)/Intel/oneAPI/2025.3/bin/libiomp5md.dll" python/ctranslate2/
+ONEAPI_TOOLKIT="C:/Program Files (x86)/Intel/oneAPI/2025.3"
+cp "$ONEAPI_TOOLKIT/bin/libiomp5md.dll" python/ctranslate2/
 cp "$CUDA_ROOT/bin/cudnn64_9.dll" python/ctranslate2/
 
-python python/tools/generate_notices.py build --oneapi "$ONEAPI_INSTALLER_URL" --cudnn "$CUDNN_VERSION" --cudnn-root "$CUDNN_ROOT"
+python python/tools/generate_notices.py build \
+    --oneapi "$ONEAPI_INSTALLER_URL" --oneapi-toolkit "$ONEAPI_TOOLKIT" \
+    --cudnn "$CUDNN_VERSION" --cudnn-root "$CUDNN_ROOT"
+grep '^Intel redistributable-file list:' python/THIRD_PARTY_NOTICES.in
 rm -r build
