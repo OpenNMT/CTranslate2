@@ -10,6 +10,9 @@
 #include "ctranslate2/ops/quantize.h"
 #include "device_dispatch.h"
 #include "storage_view_overlap.h"
+#ifdef CT2_WITH_CUDA
+#  include "cuda/utils.h"
+#endif
 
 namespace ctranslate2 {
   namespace ops {
@@ -102,6 +105,10 @@ namespace ctranslate2 {
         gemm(qinput, weight, qoutput, shift_compensation[index]);
         Dequantize{activation}(qoutput, scale, *quantization.scales[index], false, true, y);
       };
+#ifdef CT2_WITH_CUDA
+      // As for routed experts: FP16 partial sums can overflow even when the result fits.
+      const cuda::UseTrueFp16GemmInScope accumulate_fp32(false);
+#endif
       StorageView gate(input.dtype(), input.device()), up(input.dtype(), input.device());
       project(0, input, gate, &swish);
       project(1, input, up);

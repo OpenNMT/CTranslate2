@@ -405,6 +405,71 @@ np.savez(sys.argv[2], ids=result.sequences_ids[0], logits=logits)
                 assert token in allowed
 
 
+@test_utils.require_cuda
+def test_cuda_shared_expert_float16_accumulates_in_float32(tmp_path):
+    torch = pytest.importorskip("torch")
+    transformers = pytest.importorskip("transformers", minversion="4.51.3")
+    from ctranslate2.converters.transformers import Qwen2MoeLoader
+
+    if "float16" not in ctranslate2.get_supported_compute_types("cuda"):
+        pytest.skip("float16 is not supported on this device")
+
+    hidden, width = 1024, 64
+    config = transformers.Qwen2MoeConfig(
+        vocab_size=16,
+        hidden_size=hidden,
+        intermediate_size=width,
+        moe_intermediate_size=width,
+        shared_expert_intermediate_size=width,
+        num_hidden_layers=1,
+        num_attention_heads=4,
+        num_key_value_heads=4,
+        head_dim=256,
+        num_experts=2,
+        num_experts_per_tok=1,
+        norm_topk_prob=True,
+        use_sliding_window=False,
+        bos_token_id=0,
+        eos_token_id=1,
+        pad_token_id=0,
+    )
+    config._attn_implementation = "eager"
+    source = transformers.Qwen2MoeForCausalLM(config).eval()
+    with torch.no_grad():
+        for parameter in source.parameters():
+            parameter.zero_()
+        for module in source.modules():
+            if "RMSNorm" in type(module).__name__:
+                module.weight.fill_(1)
+        # The MLP input is all ones. Each gate dot product is exactly 1, but its
+        # partial sum reaches 102400, above the float16 range.
+        source.model.embed_tokens.weight.fill_(1)
+        source.lm_head.weight[0, 0] = 1
+        source.lm_head.weight[1, -1] = 1
+        shared = source.model.layers[0].mlp.shared_expert
+        shared.gate_proj.weight[:, : hidden // 2] = 200
+        shared.gate_proj.weight[:, hidden // 2 :] = -200
+        shared.gate_proj.weight[:, -1] = -199
+        shared.up_proj.weight.fill_(1 / hidden)
+        shared.down_proj.weight[: hidden // 2] = 1 / width
+        expected = source(torch.tensor([[3]])).logits[0, -1].numpy()
+
+    spec = Qwen2MoeLoader().get_model_spec(source)
+    spec.register_vocabulary([f"t{i}" for i in range(config.vocab_size)])
+    spec.config.bos_token = "t0"
+    spec.config.eos_token = "t1"
+    spec.config.unk_token = "t2"
+    spec.config.layer_norm_epsilon = config.rms_norm_eps
+    spec.validate()
+    spec.optimize(quantization="float16")
+    spec.save(str(tmp_path))
+    generator = ctranslate2.Generator(
+        str(tmp_path), device="cuda", compute_type="float16"
+    )
+    logits = _host(generator.forward_batch([["t3"]]))[0, -1]
+    np.testing.assert_allclose(logits, expected, rtol=0, atol=0.003)
+
+
 def test_moe_spec_rejects_invalid_or_unsupported_routing():
     from ctranslate2.specs.transformer_spec import MoEFeedForwardSpec
 
