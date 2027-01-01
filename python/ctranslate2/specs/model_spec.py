@@ -170,7 +170,11 @@ class LayerSpec(FrozenAttr, metaclass=FrozenMeta):
         """Find duplicate variables in spec and create aliases."""
         # When a variable is duplicated, keep the version that comes first in
         # the alphabetical order and alias the others.
-        variables = self.variables(ordered=True)
+        variables = [
+            (name, value)
+            for name, value in self.variables(ordered=True)
+            if index_spec(self, _parent_scope(name)[0])._can_alias()
+        ]
         for name, value in reversed(variables):
             for other_name, other_value in variables:
                 if name == other_name:
@@ -187,6 +191,9 @@ class LayerSpec(FrozenAttr, metaclass=FrozenMeta):
                     spec = index_spec(self, scope)
                     setattr(spec, attr_name, other_name)
                     break
+
+    def _can_alias(self):
+        return True
 
     def _is_convertible(self, name, value):
         return value.dtype in ("float32", "float16", "bfloat16")

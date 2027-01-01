@@ -263,6 +263,23 @@ def test_moe_router_keeps_precision_during_optimization(quantization):
     assert expected.astype(np.float16)[:, 0].argmax() == 0
 
 
+def test_moe_router_does_not_alias_identical_int8_expert_weight():
+    ffn = transformer_spec.MoEFeedForwardSpec(2, 1)
+    matrix = np.array([[0.01, 0.1], [0.2, 1.0]], dtype=np.float32)
+    ffn.layer_norm.gamma = np.ones(2, dtype=np.float32)
+    ffn.router.weight = matrix.copy()
+    for expert in ffn.experts:
+        expert.linear_0.weight = matrix.copy()
+        expert.linear_0_noact.weight = matrix.copy()
+        expert.linear_1.weight = matrix.copy()
+    ffn.validate()
+    ffn.optimize("int8_float32")
+    variables = ffn.variables()
+    assert variables["experts_0/linear_0/weight"].dtype == "int8"
+    assert variables["router/weight"].dtype == "float32"
+    np.testing.assert_array_equal(variables["router/weight"].numpy(), matrix)
+
+
 def test_fuse_linear_no_bias():
     layers = []
     for _ in range(3):

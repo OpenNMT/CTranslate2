@@ -13,6 +13,12 @@ using namespace ctranslate2;
 const std::string& get_data_dir();
 std::string default_model_dir();
 
+float moe_reference_round(float value, DataType dtype);
+// Independent CPU reference with intermediate results rounded to the input dtype.
+StorageView reference_moe_experts(const StorageView& x, const StorageView& ids,
+                                  const StorageView& probabilities,
+                                  const std::vector<std::array<StorageView, 3>>& host);
+
 // Deterministic CPU FP32 inputs; callers round to the tested dtype before
 // constructing their independent double-precision reference.
 void fill_attention_inputs(StorageView& queries, StorageView& keys, StorageView& values,

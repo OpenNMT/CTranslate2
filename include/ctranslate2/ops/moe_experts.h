@@ -46,6 +46,7 @@ namespace ctranslate2 {
       std::vector<Expert> _experts;
       std::vector<std::array<const StorageView*, 3>> _weights;
       std::vector<MoeExpertQuantization> _quantization;
+      StorageView _cuda_expert_ptrs;
       dim_t _hidden = 0;
       DataType _dtype = DataType::FLOAT32;
     };

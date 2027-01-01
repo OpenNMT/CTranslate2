@@ -7,10 +7,10 @@ namespace ctranslate2 {
     void MoeTopK::compute<Device::MPS, float>(const StorageView& logits,
                                               StorageView& indices,
                                               StorageView& weights) const {
-      indices.resize({logits.dim(0), _k});
-      weights.resize(indices.shape());
+      const bool normalize_selected = _signed_k > 0;
+      const dim_t k = indices.dim(1);
       mps::moe_topk(logits.data<float>(), indices.data<int32_t>(),
-                    weights.data<float>(), logits.dim(0), logits.dim(1), _k, _normalize_selected);
+                    weights.data<float>(), logits.dim(0), logits.dim(1), k, normalize_selected);
     }
   } // namespace ops
 } // namespace ctranslate2

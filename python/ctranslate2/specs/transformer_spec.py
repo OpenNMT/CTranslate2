@@ -456,6 +456,9 @@ class MoERouterSpec(model_spec.LayerSpec):
         # Routers are never quantized as expert matrices.
         self.weight = None
 
+    def _can_alias(self):
+        return False
+
     def _is_convertible(self, name, value):
         return False
 

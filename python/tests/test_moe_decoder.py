@@ -10,6 +10,8 @@ import ctranslate2
 
 
 def _host(storage):
+    if storage.dtype == ctranslate2.DataType.bfloat16:
+        storage = storage.to(ctranslate2.DataType.float32)
     return np.array(storage.to_device(ctranslate2.Device.cpu), copy=True).astype(
         np.float32
     )
@@ -38,12 +40,30 @@ def _host(storage):
     "backend",
     [
         "cpu",
+        pytest.param("cuda_float32", marks=test_utils.require_cuda),
         pytest.param("mps", marks=test_utils.require_mps),
         pytest.param("mps_float32", marks=test_utils.require_mps),
     ],
 )
 def test_tiny_decoder_logits_greedy_and_cache(tmp_path, architecture, backend):
     _check_tiny_decoder(tmp_path, architecture, backend)
+
+
+@pytest.mark.parametrize(
+    "device,dtype",
+    [
+        ("cpu", "float32"),
+        pytest.param("cuda", "float16", marks=test_utils.require_cuda),
+        pytest.param("cuda", "bfloat16", marks=test_utils.require_cuda),
+        pytest.param("mps", "float16", marks=test_utils.require_mps),
+        pytest.param("mps", "bfloat16", marks=test_utils.require_mps),
+    ],
+)
+@pytest.mark.parametrize("topk", [2, 4])
+def test_qwen2_moe_prefill_and_cache(tmp_path, device, dtype, topk):
+    if dtype not in ctranslate2.get_supported_compute_types(device):
+        pytest.skip(f"{device} does not support {dtype}")
+    _check_tiny_decoder(tmp_path, "qwen2_moe", device, dtype=dtype, prefill_topk=topk)
 
 
 def _check_tiny_decoder(
@@ -53,6 +73,8 @@ def _check_tiny_decoder(
     matched_precision=False,
     awq_group_size=64,
     floating_projection=None,
+    dtype=None,
+    prefill_topk=None,
 ):
     torch = pytest.importorskip("torch")
     transformers = pytest.importorskip("transformers", minversion="4.51.3")
@@ -78,6 +100,8 @@ def _check_tiny_decoder(
         pad_token_id=0,
     )
     awq = backend.startswith("mps_awq")
+    if prefill_topk:
+        options.update(vocab_size=32)
     if awq:
         options.update(hidden_size=128, intermediate_size=256, head_dim=32)
     if architecture == "qwen3_moe_default_head_dim":
@@ -113,10 +137,10 @@ def _check_tiny_decoder(
     elif architecture.startswith("qwen2_moe"):
         config = transformers.Qwen2MoeConfig(
             **options,
-            moe_intermediate_size=options["intermediate_size"],
-            shared_expert_intermediate_size=256 if awq else 40,
+            moe_intermediate_size=32 if prefill_topk else options["intermediate_size"],
+            shared_expert_intermediate_size=48 if prefill_topk else 256 if awq else 40,
             num_experts=4,
-            num_experts_per_tok=2,
+            num_experts_per_tok=prefill_topk or 2,
             norm_topk_prob=architecture.endswith("normalized"),
             use_sliding_window=False,
         )
@@ -202,35 +226,17 @@ def _check_tiny_decoder(
                         else result
                     )
                 )
-    references = []
-    with torch.inference_mode():
-        for length in (7, 33, 65) if architecture.endswith("window") else (7, 33):
-            prompt = [3 + (i * 7) % 60 for i in range(length)]
-            full = (
-                reference_source(torch.tensor([prompt]), use_cache=False)
-                .logits[0]
-                .numpy()
-                .copy()
-            )
-            sequence, generated, cached = list(prompt), [], []
-            for _ in range(4):
-                logits = reference_source(
-                    torch.tensor([sequence]), use_cache=False
-                ).logits[0, -1]
-                cached.append(logits.numpy().copy())
-                token = int(logits.argmax())
-                generated.append(token)
-                sequence.append(token)
-            references.append((prompt, full, np.stack(cached), generated))
     spec = loader.get_model_spec(copy.deepcopy(source))
-    spec.register_vocabulary([f"t{i}" for i in range(64)])
+    spec.register_vocabulary([f"t{i}" for i in range(config.vocab_size)])
     spec.config.bos_token = "t0"
     spec.config.eos_token = "t1"
     spec.config.unk_token = "t2"
     spec.config.layer_norm_epsilon = config.rms_norm_eps
     spec.validate()
-    cpu = backend.startswith("cpu")
-    dtype = "float32" if cpu or backend == "mps_float32" else "float16"
+    device = backend.split("_")[0]
+    dtype = dtype or (
+        "float32" if device == "cpu" or backend.endswith("_float32") else "float16"
+    )
     spec.optimize(quantization=dtype)
     if awq:
         from awq_expert_reference import pack_experts
@@ -241,16 +247,63 @@ def _check_tiny_decoder(
     spec.save(tmp_path)
     generator = ctranslate2.Generator(
         str(tmp_path),
-        device="cpu" if cpu else "mps",
+        device=device,
         compute_type=dtype,
         flash_attention=backend.endswith("flash"),
         inter_threads=1,
         intra_threads=2,
     )
-    tolerance = 2e-5 if dtype == "float32" else 0.003
-    for prompt, full, cached, tokens in references:
+    tolerance = {"float32": 2e-5, "float16": 0.003, "bfloat16": 0.016}[dtype]
+    if prefill_topk:
+        prompts = [[3 + i % 28 for i in range(29)]]
+        steps, repeats = 3, 1
+    else:
+        lengths = (7, 33, 65) if architecture.endswith("window") else (7, 33)
+        prompts = [[3 + (i * 7) % 60 for i in range(length)] for length in lengths]
+        steps, repeats = 4, 2
+    for prompt in prompts:
+        with torch.inference_mode():
+            full = (
+                reference_source(torch.tensor([prompt]), use_cache=False)
+                .logits[0]
+                .numpy()
+            )
         actual = _host(generator.forward_batch([prompt]))[0]
         np.testing.assert_allclose(actual, full, atol=tolerance, rtol=0)
+        for repeat in range(repeats):
+            result = generator.generate_batch(
+                [[f"t{i}" for i in prompt]],
+                include_prompt_in_result=False,
+                beam_size=1,
+                sampling_topk=1,
+                max_length=steps,
+                min_length=steps,
+                end_token=[],
+                return_logits_vocab=True,
+            )[0]
+            ids = result.sequences_ids[0]
+            assert len(ids) == len(result.logits[0]) == steps
+            if repeat == 0:
+                # Low-precision rounding can change a greedy choice. Compare
+                # cached logits against the actual prefix returned by the decoder.
+                cached = [full[-1]]
+                with torch.inference_mode():
+                    for i in range(1, steps):
+                        logits = reference_source(
+                            torch.tensor([prompt + ids[:i]]), use_cache=False
+                        ).logits[0, -1]
+                        cached.append(logits.numpy())
+                cached = np.stack(cached)
+            if not prefill_topk:
+                assert ids == cached.argmax(axis=-1).tolist()
+            # Includes the result-copy handoff after final hypothesis sorting.
+            # Small GPU copies exposed stale/zero snapshots before that fix.
+            actual_cached = np.stack(
+                [_host(step).reshape(-1) for step in result.logits[0]]
+            )
+            np.testing.assert_allclose(actual_cached, cached, atol=tolerance, rtol=0)
+        if prefill_topk:
+            return
         log_probs = actual - np.logaddexp.reduce(actual, axis=-1, keepdims=True)
         scored = generator.score_batch([[f"t{i}" for i in prompt]], max_input_length=0)[
             0
@@ -262,28 +315,10 @@ def _check_tiny_decoder(
             atol=0.003 if dtype == "float16" else 0.002,
             rtol=0,
         )
-        for _ in range(2):
-            result = generator.generate_batch(
-                [[f"t{i}" for i in prompt]],
-                include_prompt_in_result=False,
-                beam_size=1,
-                sampling_topk=1,
-                max_length=4,
-                min_length=4,
-                end_token=[],
-                return_logits_vocab=True,
-            )[0]
-            assert result.sequences_ids[0] == tokens
-            # Includes the result-copy handoff after final hypothesis sorting.
-            # Small GPU copies exposed stale/zero snapshots before that fix.
-            actual_cached = np.stack(
-                [_host(step).reshape(-1) for step in result.logits[0]]
-            )
-            np.testing.assert_allclose(actual_cached, cached, atol=tolerance, rtol=0)
 
     # Different prompt lengths and multiple hypotheses exercise the sparse FFN
     # after cache expansion/reordering, including shrinking active beam batches.
-    prompts = [[f"t{i}" for i in prompt] for prompt, *_ in references]
+    prompts = [[f"t{i}" for i in prompt] for prompt in prompts]
     options = dict(
         include_prompt_in_result=False,
         beam_size=4,
@@ -368,6 +403,71 @@ np.savez(sys.argv[2], ids=result.sequences_ids[0], logits=logits)
                 probabilities /= probabilities.sum()
                 allowed = order[(np.cumsum(probabilities) - probabilities) < 0.7]
                 assert token in allowed
+
+
+@test_utils.require_cuda
+def test_cuda_shared_expert_float16_accumulates_in_float32(tmp_path):
+    torch = pytest.importorskip("torch")
+    transformers = pytest.importorskip("transformers", minversion="4.51.3")
+    from ctranslate2.converters.transformers import Qwen2MoeLoader
+
+    if "float16" not in ctranslate2.get_supported_compute_types("cuda"):
+        pytest.skip("float16 is not supported on this device")
+
+    hidden, width = 1024, 64
+    config = transformers.Qwen2MoeConfig(
+        vocab_size=16,
+        hidden_size=hidden,
+        intermediate_size=width,
+        moe_intermediate_size=width,
+        shared_expert_intermediate_size=width,
+        num_hidden_layers=1,
+        num_attention_heads=4,
+        num_key_value_heads=4,
+        head_dim=256,
+        num_experts=2,
+        num_experts_per_tok=1,
+        norm_topk_prob=True,
+        use_sliding_window=False,
+        bos_token_id=0,
+        eos_token_id=1,
+        pad_token_id=0,
+    )
+    config._attn_implementation = "eager"
+    source = transformers.Qwen2MoeForCausalLM(config).eval()
+    with torch.no_grad():
+        for parameter in source.parameters():
+            parameter.zero_()
+        for module in source.modules():
+            if "RMSNorm" in type(module).__name__:
+                module.weight.fill_(1)
+        # The MLP input is all ones. Each gate dot product is exactly 1, but its
+        # partial sum reaches 102400, above the float16 range.
+        source.model.embed_tokens.weight.fill_(1)
+        source.lm_head.weight[0, 0] = 1
+        source.lm_head.weight[1, -1] = 1
+        shared = source.model.layers[0].mlp.shared_expert
+        shared.gate_proj.weight[:, : hidden // 2] = 200
+        shared.gate_proj.weight[:, hidden // 2 :] = -200
+        shared.gate_proj.weight[:, -1] = -199
+        shared.up_proj.weight.fill_(1 / hidden)
+        shared.down_proj.weight[: hidden // 2] = 1 / width
+        expected = source(torch.tensor([[3]])).logits[0, -1].numpy()
+
+    spec = Qwen2MoeLoader().get_model_spec(source)
+    spec.register_vocabulary([f"t{i}" for i in range(config.vocab_size)])
+    spec.config.bos_token = "t0"
+    spec.config.eos_token = "t1"
+    spec.config.unk_token = "t2"
+    spec.config.layer_norm_epsilon = config.rms_norm_eps
+    spec.validate()
+    spec.optimize(quantization="float16")
+    spec.save(str(tmp_path))
+    generator = ctranslate2.Generator(
+        str(tmp_path), device="cuda", compute_type="float16"
+    )
+    logits = _host(generator.forward_batch([["t3"]]))[0, -1]
+    np.testing.assert_allclose(logits, expected, rtol=0, atol=0.003)
 
 
 def test_moe_spec_rejects_invalid_or_unsupported_routing():

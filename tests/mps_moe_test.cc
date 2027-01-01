@@ -57,16 +57,6 @@ TEST(MPSBackendTest, MoeRoutingPrefillShapesUnevenLoadsAndRowOrder) {
     }
 }
 
-namespace {
-  float moe_reference_round(float value, DataType dtype) {
-    if (dtype == DataType::FLOAT16)
-      return float(float16_t(value));
-    if (dtype == DataType::BFLOAT16)
-      return float(bfloat16_t(value));
-    return value;
-  }
-} // namespace
-
 TEST(MPSBackendTest, MoeRouterProjectionMatchesIndependentReference) {
   for (auto dtype : {DataType::FLOAT32, DataType::FLOAT16, DataType::BFLOAT16})
     for (auto shape : {Shape{7, 17, 13}, Shape{7, 4, 32}, Shape{33, 4, 1024}}) {
@@ -187,48 +177,13 @@ TEST(MPSBackendTest, MoeCompleteExpertExecutionMatchesIndependentReference) {
                   e < 2 ? float((r + e) % 3) : -100.f - float(e);
           StorageView ids(DataType::INT32), probabilities;
           ops::MoeTopK{topk}(logits, ids, probabilities);
-          const auto xv = x.to_float32().to_vector<float>();
-          std::vector<float> reference(rows * hidden, 0);
-          for (dim_t e = 0; e < experts; ++e) {
-            const auto gate = host[e][0].to_float32().to_vector<float>();
-            const auto up = host[e][1].to_float32().to_vector<float>();
-            const auto down = host[e][2].to_float32().to_vector<float>();
-            for (dim_t r = 0; r < rows; ++r)
-              for (dim_t slot = 0; slot < topk; ++slot) {
-                if (ids.data<int32_t>()[r * topk + slot] != e)
-                  continue;
-                std::vector<float> inner(intermediate);
-                for (dim_t f = 0; f < intermediate; ++f) {
-                  double g = 0, u = 0;
-                  for (dim_t d = 0; d < hidden; ++d) {
-                    g += double(xv[r * hidden + d]) * gate[f * hidden + d];
-                    u += double(xv[r * hidden + d]) * up[f * hidden + d];
-                  }
-                  const float rounded_gate = moe_reference_round(float(g), dtype);
-                  const float activated =
-                      moe_reference_round(rounded_gate / (1.f + std::exp(-rounded_gate)), dtype);
-                  inner[f] =
-                      moe_reference_round(activated * moe_reference_round(float(u), dtype), dtype);
-                }
-                const float probability =
-                    moe_reference_round(probabilities.data<float>()[r * topk + slot], dtype);
-                for (dim_t d = 0; d < hidden; ++d) {
-                  double sum = 0;
-                  for (dim_t f = 0; f < intermediate; ++f)
-                    sum += double(inner[f]) * down[d * intermediate + f];
-                  const float contribution = moe_reference_round(
-                      moe_reference_round(float(sum), dtype) * probability, dtype);
-                  reference[r * hidden + d] =
-                      moe_reference_round(reference[r * hidden + d] + contribution, dtype);
-                }
-              }
-          }
+          const auto reference = reference_moe_experts(x, ids, probabilities, host);
           auto xgpu = x.to(Device::MPS), igpu = ids.to(Device::MPS),
                pgpu = probabilities.to(Device::MPS);
           for (bool force_gemv : {false, true}) {
             StorageView actual(dtype, Device::MPS);
             mps::moe_forward(xgpu, igpu, pgpu, weights, actual, force_gemv);
-            expect_storage_eq(actual.to_float32(), StorageView({rows, hidden}, reference),
+            expect_storage_eq(actual.to_float32(), reference,
                               dtype == DataType::FLOAT32   ? 2e-6f
                               : dtype == DataType::FLOAT16 ? .002f
                                                            : .02f);

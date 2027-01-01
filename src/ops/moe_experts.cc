@@ -1,6 +1,7 @@
 #include "ctranslate2/ops/moe_experts.h"
 
 #include <climits>
+#include <cstring>
 #include <utility>
 
 #include "ctranslate2/ops/dequantize.h"
@@ -9,6 +10,9 @@
 #include "ctranslate2/ops/quantize.h"
 #include "device_dispatch.h"
 #include "storage_view_overlap.h"
+#ifdef CT2_WITH_CUDA
+#  include "cuda/utils.h"
+#endif
 
 namespace ctranslate2 {
   namespace ops {
@@ -36,6 +40,8 @@ namespace ctranslate2 {
         if (!zero) {
           const bool integer = weight.dtype() == DataType::INT8 || weight.dtype() == DataType::INT16;
           if (integer) {
+            if (weight.device() == Device::CUDA)
+              throw std::invalid_argument("CUDA decoder MoE requires FP32, FP16, or BF16 expert weights");
             if (dtype != DataType::FLOAT32 || weight.device() != Device::CPU
                 || !scale || scale->dtype() != DataType::FLOAT32
                 || (!scale->is_scalar() && scale->size() != weight.dim(0))
@@ -99,6 +105,10 @@ namespace ctranslate2 {
         gemm(qinput, weight, qoutput, shift_compensation[index]);
         Dequantize{activation}(qoutput, scale, *quantization.scales[index], false, true, y);
       };
+#ifdef CT2_WITH_CUDA
+      // As for routed experts: FP16 partial sums can overflow even when the result fits.
+      const cuda::UseTrueFp16GemmInScope accumulate_fp32(false);
+#endif
       StorageView gate(input.dtype(), input.device()), up(input.dtype(), input.device());
       project(0, input, gate, &swish);
       project(1, input, up);
@@ -122,8 +132,13 @@ namespace ctranslate2 {
                           : first.weights[0]->dim(1);
       const dim_t intermediate = first.validate(_dtype, _hidden);
       const auto device = first.weights[0]->device();
-      if (device != Device::CPU && device != Device::MPS)
-        throw std::invalid_argument("Decoder MoE currently supports CPU and MPS devices");
+#if defined(CT2_WITH_CUDA)
+      const bool use_cuda = device == Device::CUDA;
+#else
+      const bool use_cuda = false;
+#endif
+      if (!use_cuda && device != Device::CPU && device != Device::MPS)
+        throw std::invalid_argument("Unsupported decoder MoE device");
       for (const auto& expert : _experts) {
         if (expert.validate(_dtype, _hidden) != intermediate)
           throw std::invalid_argument("Decoder MoE expert widths differ");
@@ -131,6 +146,9 @@ namespace ctranslate2 {
           if (!expert.weights[i] || expert.weights[i]->device() != device
               || expert.weights[i]->device_index() != first.weights[0]->device_index())
             throw std::invalid_argument("MoE expert weights must be on the same device");
+          if (use_cuda && (expert.packed[i] || expert.quantization.zeros[i]
+                           || !is_float_type(_dtype)))
+            throw std::invalid_argument("CUDA decoder MoE requires FP32, FP16, or BF16 expert weights");
           for (const auto* parameter : {expert.quantization.scales[i],
                                         expert.quantization.zeros[i], expert.shift_compensation[i]})
             if (parameter && (parameter->device() != device
@@ -144,6 +162,19 @@ namespace ctranslate2 {
         }
         _weights.push_back(expert.weights);
         _quantization.push_back(expert.quantization);
+      }
+      if (use_cuda) {
+        // Workers read this immutable table on their own streams.
+        std::vector<const void*> pointers;
+        pointers.reserve(3 * _experts.size());
+        for (const auto& expert : _experts)
+          for (const auto* weight : expert.weights)
+            pointers.push_back(weight->buffer());
+        StorageView host({dim_t(pointers.size() * sizeof(const void*))}, DataType::INT8);
+        std::memcpy(host.buffer(), pointers.data(), host.size());
+        const ScopedDeviceSetter setter(device, first.weights[0]->device_index());
+        _cuda_expert_ptrs = StorageView(DataType::INT8, device);
+        _cuda_expert_ptrs.copy_from(host, /*synchronous=*/true);
       }
     }
 
@@ -226,24 +257,26 @@ namespace ctranslate2 {
       DEVICE_DISPATCH(shared.device(), compute<D>(shared, gate, output));
     }
 
+#if !defined(CT2_WITH_CUDA)
     template <>
     void MoeExperts::compute<Device::CUDA>(const StorageView&, const StorageView&,
                                            const StorageView&, StorageView&) const {
-      throw std::invalid_argument("Decoder MoE currently supports CPU and MPS devices");
+      throw std::invalid_argument("Unsupported decoder MoE device");
     }
     template <>
     void MoeExperts::compute_shared<Device::CUDA>(const StorageView&, StorageView&) const {
-      throw std::invalid_argument("Decoder MoE currently supports CPU and MPS devices");
+      throw std::invalid_argument("Unsupported decoder MoE device");
     }
     template <>
     void MoeRouter::compute<Device::CUDA>(const StorageView&, const StorageView&,
                                           StorageView&) const {
-      throw std::invalid_argument("Decoder MoE currently supports CPU and MPS devices");
+      throw std::invalid_argument("Unsupported decoder MoE device");
     }
     template <>
     void MoeAddShared::compute<Device::CUDA>(const StorageView&, const StorageView&,
                                              StorageView&) const {
-      throw std::invalid_argument("Decoder MoE currently supports CPU and MPS devices");
+      throw std::invalid_argument("Unsupported decoder MoE device");
     }
+#endif
   }
 }
