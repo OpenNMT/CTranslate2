@@ -5,11 +5,14 @@ set -x
 
 pip install "cmake==3.24.*"
 
+mkdir build-release
+
 if [ "$CIBW_ARCHS" == "aarch64" ]; then
 
     OPENBLAS_VERSION=0.3.34
     curl -L -O https://github.com/OpenMathLib/OpenBLAS/releases/download/v${OPENBLAS_VERSION}/OpenBLAS-${OPENBLAS_VERSION}.tar.gz
     tar xf *.tar.gz && rm *.tar.gz
+    cp OpenBLAS-*/LICENSE build-release/OpenBLAS-LICENSE
     cd OpenBLAS-*
     # NUM_THREADS: maximum value for intra_threads
     # NUM_PARALLEL: maximum value for inter_threads
@@ -26,14 +29,15 @@ else
     sed -i s/mirror.centos.org/vault.centos.org/g /etc/yum.repos.d/*.repo
     sed -i s/^#.*baseurl=http/baseurl=http/g /etc/yum.repos.d/*.repo
     sed -i s/^mirrorlist=http/#mirrorlist=http/g /etc/yum.repos.d/*.repo
+    NCCL_VERSION=2.26.2
     dnf install --setopt=obsoletes=0 -y \
         cuda-nvcc-12-8-12.8.93-1 \
         cuda-cudart-devel-12-8-12.8.90-1 \
         libcurand-devel-12-8-10.3.9.90-1 \
         libcudnn9-devel-cuda-12-9.10.2.21-1 \
         libcublas-devel-12-8-12.8.4.1-1 \
-        libnccl-2.26.2-1+cuda12.8 \
-        libnccl-devel-2.26.2-1+cuda12.8
+        libnccl-${NCCL_VERSION}-1+cuda12.8 \
+        libnccl-devel-${NCCL_VERSION}-1+cuda12.8
     ln -s cuda-12.8 /usr/local/cuda
     # Native CUDA language support needs an explicit compiler when nvcc is not on PATH.
     export CUDACXX=/usr/local/cuda-12.8/bin/nvcc
@@ -41,11 +45,11 @@ else
 
     "$(dirname "$0")/install_mkl.sh" 2025.3
     "$(dirname "$0")/build_onednn.sh" 3.5.3
-    "$(dirname "$0")/build_openmpi.sh" 4.1.6
+    "$(dirname "$0")/build_openmpi.sh" 4.1.6 build-release/OpenMPI-LICENSE
     export LD_LIBRARY_PATH="/usr/local/lib/:$LD_LIBRARY_PATH"
 fi
 
-mkdir build-release && cd build-release
+cd build-release
 
 if [ "$CIBW_ARCHS" == "aarch64" ]; then
     cmake -DCMAKE_BUILD_TYPE=Release -DBUILD_CLI=OFF -DWITH_MKL=OFF -DOPENMP_RUNTIME=COMP -DCMAKE_PREFIX_PATH="/opt/OpenBLAS" -DWITH_OPENBLAS=ON -DWITH_RUY=ON ..
@@ -55,6 +59,7 @@ fi
 
 VERBOSE=1 make -j$(nproc) install
 cd ..
+python3 python/tools/generate_notices.py build-release --nccl "${NCCL_VERSION:-}"
 rm -r build-release
 
 cp README.md python/

@@ -75,6 +75,7 @@ cmake -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
 
 sudo VERBOSE=1 make -j$(sysctl -n hw.physicalcpu_max) install
 cd ..
+python3 python/tools/generate_notices.py build-release --oneapi "${ONEAPI_INSTALLER_URL:-}"
 rm -r build-release
 
 cp README.md python/

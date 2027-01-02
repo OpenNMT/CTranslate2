@@ -9,6 +9,9 @@ python/ctranslate2/_ext*.so
 CMake*.json
 .idea
 python/build/
+python/submodules.txt
+python/THIRD_PARTY_NOTICES.in
+python/THIRD_PARTY_NOTICES.txt
 python/ctranslate2.egg-info/
 python/dist/
 .cache

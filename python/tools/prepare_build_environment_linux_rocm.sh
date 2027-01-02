@@ -58,6 +58,7 @@ cmake -DCMAKE_C_COMPILER=amdclang -DCMAKE_CXX_COMPILER=amdclang++ -DCMAKE_BUILD_
 
 VERBOSE=1 make -j$(nproc) install
 cd ..
+python3 python/tools/generate_notices.py build-release --rocm "$(rpm -q --qf "%{VERSION}" rocm-core)"
 rm -r build-release
 
 cp README.md python/
