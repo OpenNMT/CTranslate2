@@ -28,7 +28,11 @@ namespace ctranslate2 {
       return std::max(min_copy_bytes / copy_bytes, dim_t(1));
     }
 
-#ifndef _OPENMP
+#ifdef _OPENMP
+    inline size_t get_num_threads() {
+      return omp_get_max_threads();
+    }
+#else
     void set_num_threads(size_t num_threads);
     size_t get_num_threads();
 

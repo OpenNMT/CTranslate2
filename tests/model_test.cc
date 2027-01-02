@@ -384,6 +384,16 @@ TEST(ModelTest, DecoderIterativeSequence) {
 
   for (const auto& pair : state_by_step) {
     const auto& key = pair.first;
-    expect_storage_eq(state_sequence[key], state_by_step[key], 1e-5);
+    if (key.rfind("self_", 0) == 0) {
+      // The self-attention caches can include free space after the decoded steps.
+      const ops::Slide decoded_steps(2, 0, target_ids.dim(1));
+      StorageView cache_sequence;
+      StorageView cache_by_step;
+      decoded_steps(state_sequence[key], cache_sequence);
+      decoded_steps(state_by_step[key], cache_by_step);
+      expect_storage_eq(cache_sequence, cache_by_step, 1e-5);
+    } else {
+      expect_storage_eq(state_sequence[key], state_by_step[key], 1e-5);
+    }
   }
 }
