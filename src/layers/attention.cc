@@ -196,6 +196,103 @@ namespace ctranslate2 {
       return converted;
     }
 
+    // Appends x to the time dimension (the second to last) of a cache that holds length steps. The
+    // dimension of the cache includes free space, so that most calls only copy x.
+    static void append_to_cpu_cache(StorageView& cache, const StorageView& x, const dim_t length) {
+      const dim_t depth = x.dim(-1);
+      const dim_t new_steps = x.dim(-2);
+      const dim_t new_length = length + new_steps;
+      dim_t capacity = cache.dim(-2);
+      if (length > capacity)
+        throw std::invalid_argument("The attention cache holds " + std::to_string(capacity)
+                                    + " steps but " + std::to_string(length) + " are expected");
+
+      const dim_t num_blocks = x.size() / (new_steps * depth);
+      const auto copy_steps = [&](const StorageView& src, dim_t src_stride, dim_t dst_offset, dim_t steps) {
+        const auto* src_data = src.data<float>();
+        auto* dst_data = cache.data<float>() + dst_offset * depth;
+        const dim_t grain_size = cpu::get_minimum_batch_copies_per_thread<float>(steps * depth);
+        cpu::parallel_for(0, num_blocks, grain_size, [&](dim_t begin, dim_t end) {
+          for (dim_t i = begin; i < end; ++i)
+            primitives<Device::CPU>::copy(src_data + i * src_stride * depth,
+                                          dst_data + i * capacity * depth,
+                                          steps * depth);
+        });
+      };
+
+      if (new_length > capacity) {
+        const dim_t previous_capacity = capacity;
+        capacity = new_length + std::max(new_length / 8, dim_t(8));
+        const StorageView previous = std::move(cache);
+        Shape shape = x.shape();
+        shape[shape.size() - 2] = capacity;
+        cache = StorageView(std::move(shape), x.dtype(), x.device());
+        copy_steps(previous, previous_capacity, 0, length);
+      }
+
+      copy_steps(x, new_steps, length, new_steps);
+    }
+
+    // Multiplies a by the first length steps of the keys (transposed) or values on the CPU. With
+    // grouped-query attention, each matrix in b is used by several consecutive matrices in a.
+    static void matmul_cpu_cache(const StorageView& a,
+                                 const StorageView& b,
+                                 const dim_t length,
+                                 const bool transpose_b,
+                                 const float alpha,
+                                 StorageView& c) {
+      PROFILE("MatMul");
+      const dim_t m = a.dim(-2);
+      const dim_t k = a.dim(-1);
+      const dim_t depth = b.dim(-1);
+      const dim_t n = transpose_b ? length : depth;
+      const dim_t stride_b = b.dim(-2) * depth;
+      const dim_t num_groups = b.size() / stride_b;
+      const dim_t group_size = a.size() / (m * k * num_groups);
+
+      Shape output_shape = a.shape();
+      output_shape.back() = n;
+      c.resize(std::move(output_shape));
+
+      const auto* a_data = a.data<float>();
+      const auto* b_data = b.data<float>();
+      auto* c_data = c.data<float>();
+
+      // The matrices in a that share a matrix in b are multiplied as one matrix, unless this would
+      // leave some threads without work.
+      const dim_t num_threads = cpu::get_num_threads();
+      const dim_t num_parts = std::min(group_size, (num_threads + num_groups - 1) / num_groups);
+      if (num_parts == 1) {
+        const dim_t rows = group_size * m;
+        primitives<Device::CPU>::gemm_batch_strided(false, transpose_b,
+                                                    rows, n, k,
+                                                    alpha,
+                                                    a_data, k, rows * k,
+                                                    b_data, depth, stride_b,
+                                                    0.f,
+                                                    c_data, n, rows * n,
+                                                    num_groups);
+        return;
+      }
+
+      cpu::parallel_for(0, num_groups * num_parts, 1, [&](dim_t begin, dim_t end) {
+        for (dim_t i = begin; i < end; ++i) {
+          const dim_t group = i / num_parts;
+          const dim_t part = i % num_parts;
+          const dim_t first = group * group_size + group_size * part / num_parts;
+          const dim_t last = group * group_size + group_size * (part + 1) / num_parts;
+          primitives<Device::CPU>::gemm(/*a_is_packed=*/false, /*b_is_packed=*/false,
+                                        false, transpose_b,
+                                        (last - first) * m, n, k,
+                                        alpha,
+                                        a_data + first * m * k, k,
+                                        b_data + group * stride_b, depth,
+                                        0.f,
+                                        c_data + first * m * n, n);
+        }
+      });
+    }
+
     void dot_product_attention(const StorageView& queries,
                                const StorageView& keys,
                                const StorageView& values,
@@ -220,8 +317,16 @@ namespace ctranslate2 {
                                dim_t window, dim_t offset,
                                float attn_logit_softcapping,
                                dim_t bidirectional_window,
-                               bool allow_tiled_attention) {
+                               bool allow_tiled_attention,
+                               dim_t key_length) {
       PROFILE("dot_product_attention");
+
+      // Cached keys and values can include free space after the first key_length steps.
+      if (key_length < 0)
+        key_length = keys.dim(-2);
+      const bool use_cpu_cache = (keys.device() == Device::CPU
+                                  && (key_length != keys.dim(-2)
+                                      || (keys.rank() == 4 && keys.dim(1) != queries.dim(1))));
 
       if (!window && !attn_logit_softcapping && !bidirectional_window
           && !relative_position_keys
@@ -267,7 +372,7 @@ namespace ctranslate2 {
                               alibi,
                               position_bias,
                               false, window, offset, attn_logit_softcapping,
-                              bidirectional_window, allow_tiled_attention);
+                              bidirectional_window, allow_tiled_attention, key_length);
         transpose_op(standard_output, output);
         return;
       }
@@ -275,7 +380,6 @@ namespace ctranslate2 {
       std::unique_ptr<const StorageView> relative_positions;
       if (relative_position_keys || relative_position_values || relative_asymmetric_position_keys) {
         const dim_t query_length = queries.dim(2);
-        const dim_t key_length = keys.dim(2);
         if (relative_asymmetric_position_keys)
           relative_positions = std::make_unique<StorageView>(
             make_asymmetric_relative_positions(query_length,
@@ -303,7 +407,10 @@ namespace ctranslate2 {
         const ops::MatMul keys_matmul(/*trans_a=*/false, /*trans_b=*/true, queries_scale);
         StorageView converted_queries, converted_keys, converted_rel_keys, converted_asym_keys;
         const StorageView& score_queries = as_dtype(queries, scores.dtype(), converted_queries);
-        keys_matmul(score_queries, as_dtype(keys, scores.dtype(), converted_keys), scores);
+        if (use_cpu_cache)
+          matmul_cpu_cache(score_queries, keys, key_length, /*transpose_b=*/true, queries_scale, scores);
+        else
+          keys_matmul(score_queries, as_dtype(keys, scores.dtype(), converted_keys), scores);
         if (relative_position_keys)
           add_relative_representations(score_queries,
                                        *relative_positions,
@@ -332,7 +439,6 @@ namespace ctranslate2 {
 
         if (position_bias->empty()) {
           const dim_t query_length = queries.dim(2);
-          const dim_t key_length = keys.dim(2);
           *position_bias = compute_relative_bias(*relative_attention_bias,
                                                  query_length,
                                                  key_length,
@@ -396,7 +502,10 @@ namespace ctranslate2 {
         attn = attn.to(values.dtype());
 
       const ops::MatMul values_matmul;
-      values_matmul(attn, values, output);
+      if (use_cpu_cache)
+        matmul_cpu_cache(attn, values, key_length, /*transpose_b=*/false, 1, output);
+      else
+        values_matmul(attn, values, output);
       if (relative_position_values)
         add_relative_representations(attn,
                                      *relative_positions,
@@ -636,6 +745,7 @@ namespace ctranslate2 {
       _linear[0](*q, fused_proj);
 
       dim_t beam_size = 1;
+      dim_t key_length = -1;
       bool interleaved_beam_layout = false;
 
       bool prefilling = (_sliding_window > 0 && values_lengths);
@@ -693,8 +803,11 @@ namespace ctranslate2 {
             apply_qk_norm(queries_proj, keys_proj);
             apply_v_norm(values_proj);
 
-            replicate_heads(keys_proj, _num_heads / _num_heads_kv);
-            replicate_heads(values_proj, _num_heads / _num_heads_kv);
+            // On the CPU, several query heads use the same keys and values.
+            if (device != Device::CPU) {
+              replicate_heads(keys_proj, _num_heads / _num_heads_kv);
+              replicate_heads(values_proj, _num_heads / _num_heads_kv);
+            }
           }
 
         } else {
@@ -724,6 +837,10 @@ namespace ctranslate2 {
           if (cached_keys->empty()) {
             *cached_keys = std::move(keys_proj);
             *cached_values = std::move(values_proj);
+          } else if (device == Device::CPU && offset > 0 && (_absolute_window || _sliding_window == 0)) {
+            key_length = offset + keys_proj.dim(_cache_time_dim);
+            append_to_cpu_cache(*cached_keys, keys_proj, offset);
+            append_to_cpu_cache(*cached_values, values_proj, offset);
           } else {
             const ops::Concat concat_op(_cache_time_dim);
             StorageView& tmp = fused_proj;  // Reuse storage.
@@ -773,7 +890,8 @@ namespace ctranslate2 {
                             interleaved_beam_layout,
                             _absolute_window ? _sliding_window : 0,
                             offset, _attn_logit_softcapping,
-                            _bidirectional_window, _prefer_tiled_attention);
+                            _bidirectional_window, _prefer_tiled_attention,
+                            key_length);
 
       if (!_absolute_window && prefilling && cached_keys && cached_keys->shape()[2] > _sliding_window) {
         // set only last sliding_window tokens to cached_keys and cached_values after computing attention
