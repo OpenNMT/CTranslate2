@@ -2,7 +2,22 @@
 
 #include <limits>
 
-#if defined(__AVX512F__)
+#if defined(CT2_TARGET_ISA_GENERIC)
+#  define TARGET_ISA CpuIsa::GENERIC
+#  include "cpu/vec.h"
+#elif defined(CT2_TARGET_ISA_AVX512)
+#  define TARGET_ISA CpuIsa::AVX512
+#  include "cpu/vec_avx512.h"
+#elif defined(CT2_TARGET_ISA_AVX2)
+#  define TARGET_ISA CpuIsa::AVX2
+#  include "cpu/vec_avx.h"
+#elif defined(CT2_TARGET_ISA_AVX)
+#  define TARGET_ISA CpuIsa::AVX
+#  include "cpu/vec_avx.h"
+#elif defined(CT2_TARGET_ISA_NEON) || defined(USE_NEON)
+#  define TARGET_ISA CpuIsa::NEON
+#  include "cpu/vec_neon.h"
+#elif defined(__AVX512F__)
 #  define TARGET_ISA CpuIsa::AVX512
 #  include "cpu/vec_avx512.h"
 #elif defined(__AVX2__)
@@ -11,7 +26,7 @@
 #elif defined(__AVX__)
 #  define TARGET_ISA CpuIsa::AVX
 #  include "cpu/vec_avx.h"
-#elif (defined(__ARM_NEON) && !defined(CT2_WITH_CPU_DISPATCH)) || defined(USE_NEON)
+#elif defined(__ARM_NEON) && !defined(CT2_WITH_CPU_DISPATCH)
 #  define TARGET_ISA CpuIsa::NEON
 #  include "cpu/vec_neon.h"
 #else
