@@ -23,7 +23,7 @@ RUN wget -q https://apt.repos.intel.com/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PROD
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 
-RUN python3 -m pip --no-cache-dir install cmake==3.24.3
+RUN python3 -m pip --no-cache-dir install cmake==3.24.*
 
 ENV ONEDNN_VERSION=3.5.3
 ENV ONEDNN_SHA256=ddbc26c75978c5e864050f699dbefbf5bff9c0b8d2af827845708e1376471f17
@@ -78,7 +78,7 @@ ENV LANG=en_US.UTF-8
 COPY README.md .
 
 RUN cd python && \
-    python3 -m pip --no-cache-dir install -r ci_requirements.txt && \
+    python3 -m pip --no-cache-dir install -r install_requirements.txt && \
     python3 setup.py bdist_wheel --dist-dir $CTRANSLATE2_ROOT
 
 FROM nvidia/cuda:12.8.1-base-ubuntu22.04

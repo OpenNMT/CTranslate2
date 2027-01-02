@@ -460,9 +460,9 @@ jobs:
           CTRANSLATE2_ROOT: ${{ github.workspace }}/install-mps
           CMAKE_BUILD_PARALLEL_LEVEL: 5
         run: |
-          python -m pip install -r python/ci_requirements.txt pytest
+          python -m pip install -r python/install_requirements.txt pytest
           python -m pip install 'transformers==5.24.0' 'torch==2.12' sentencepiece
-          python -m pip install --no-build-isolation ./python
+          python -m pip install ./python
 
       - name: Test Python CPU selection and explicit MPS inference
         if: ${{ !cancelled() && steps.build_python.outcome == 'success' }}
@@ -538,8 +538,7 @@ jobs:
           CIBW_BEFORE_ALL_LINUX: python/tools/prepare_build_environment_linux.sh
           CIBW_BEFORE_ALL_MACOS: python/tools/prepare_build_environment_macos.sh
           CIBW_BEFORE_ALL_WINDOWS: bash python/tools/${{ matrix.arch == 'ARM64' && 'prepare_build_environment_windows_arm64.sh' || 'prepare_build_environment_windows.sh' }}
-          CIBW_BUILD_FRONTEND: "pip; args: --no-build-isolation"
-          CIBW_BEFORE_BUILD: pip install -r python/ci_requirements.txt
+          CIBW_BEFORE_BUILD: pip install -r python/install_requirements.txt
           # Windows DLLs are already bundled by the preparation script.
           CIBW_REPAIR_WHEEL_COMMAND_WINDOWS: ""
           CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_28
@@ -604,8 +603,7 @@ jobs:
           CIBW_ENVIRONMENT_WINDOWS: CTRANSLATE2_ROOT='${{ github.workspace }}\install'
           CIBW_BEFORE_ALL_LINUX: python/tools/prepare_build_environment_linux_rocm.sh
           CIBW_BEFORE_ALL_WINDOWS: bash python/tools/prepare_build_environment_windows_rocm.sh
-          CIBW_BUILD_FRONTEND: "pip; args: --no-build-isolation"
-          CIBW_BEFORE_BUILD: pip install -r python/ci_requirements.txt
+          CIBW_BEFORE_BUILD: pip install -r python/install_requirements.txt
           # Windows DLLs are already bundled by the preparation script.
           CIBW_REPAIR_WHEEL_COMMAND_WINDOWS: ""
           CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_28
