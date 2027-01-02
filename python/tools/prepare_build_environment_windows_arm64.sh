@@ -5,9 +5,11 @@ set -x
 set -o pipefail
 
 OPENBLAS_VERSION=0.3.34
+OPENBLAS_SHA256=cd7e129868320cc2d033afa920e31202dfe0b8066a5b66661900ccc0f197dfed
 OPENBLAS_ROOT="$PWD/openblas-install"
 
-curl --netrc-optional -L -o openblas.tar.gz https://github.com/OpenMathLib/OpenBLAS/releases/download/v${OPENBLAS_VERSION}/OpenBLAS-${OPENBLAS_VERSION}.tar.gz
+curl --netrc-optional -fL -o openblas.tar.gz https://github.com/OpenMathLib/OpenBLAS/releases/download/v${OPENBLAS_VERSION}/OpenBLAS-${OPENBLAS_VERSION}.tar.gz
+echo "$OPENBLAS_SHA256  openblas.tar.gz" | sha256sum -c -
 tar xzf openblas.tar.gz
 cd OpenBLAS-${OPENBLAS_VERSION}
 (

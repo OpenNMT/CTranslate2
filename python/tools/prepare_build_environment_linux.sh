@@ -8,15 +8,17 @@ pip install "cmake==3.24.*"
 if [ "$CIBW_ARCHS" == "aarch64" ]; then
 
     OPENBLAS_VERSION=0.3.34
-    curl -L -O https://github.com/OpenMathLib/OpenBLAS/releases/download/v${OPENBLAS_VERSION}/OpenBLAS-${OPENBLAS_VERSION}.tar.gz
-    tar xf *.tar.gz && rm *.tar.gz
-    cd OpenBLAS-*
+    OPENBLAS_SHA256=cd7e129868320cc2d033afa920e31202dfe0b8066a5b66661900ccc0f197dfed
+    curl -fL -O https://github.com/OpenMathLib/OpenBLAS/releases/download/v${OPENBLAS_VERSION}/OpenBLAS-${OPENBLAS_VERSION}.tar.gz
+    echo "$OPENBLAS_SHA256  OpenBLAS-${OPENBLAS_VERSION}.tar.gz" | sha256sum -c -
+    tar xf "OpenBLAS-${OPENBLAS_VERSION}.tar.gz" && rm "OpenBLAS-${OPENBLAS_VERSION}.tar.gz"
+    cd "OpenBLAS-${OPENBLAS_VERSION}"
     # NUM_THREADS: maximum value for intra_threads
     # NUM_PARALLEL: maximum value for inter_threads
     make -j$(nproc) TARGET=ARMV8 NO_SHARED=1 BUILD_SINGLE=1 NO_LAPACK=1 ONLY_CBLAS=1 USE_OPENMP=1
     make -j$(nproc) install NO_SHARED=1
     cd ..
-    rm -r OpenBLAS-*
+    rm -r "OpenBLAS-${OPENBLAS_VERSION}"
 
 else
     dnf install -y dnf-plugins-core
