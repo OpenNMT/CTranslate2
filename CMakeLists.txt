@@ -335,9 +335,16 @@ macro(ct2_compile_kernels_for_isa isa flag)
     src/cpu/kernels.cc
     ${CMAKE_CURRENT_BINARY_DIR}/kernels_${isa}.cc
     COPYONLY)
-  set_source_files_properties(
-    ${CMAKE_CURRENT_BINARY_DIR}/kernels_${isa}.cc
-    PROPERTIES COMPILE_FLAGS ${flag})
+  string(TOUPPER "${isa}" _ct2_isa_upper)
+  set_property(
+    SOURCE ${CMAKE_CURRENT_BINARY_DIR}/kernels_${isa}.cc
+    APPEND PROPERTY COMPILE_DEFINITIONS "CT2_TARGET_ISA_${_ct2_isa_upper}")
+  if(NOT "${flag}" STREQUAL "")
+    set_source_files_properties(
+      ${CMAKE_CURRENT_BINARY_DIR}/kernels_${isa}.cc
+      PROPERTIES COMPILE_FLAGS "${flag}")
+  endif()
+  unset(_ct2_isa_upper)
   list(APPEND SOURCES ${CMAKE_CURRENT_BINARY_DIR}/kernels_${isa}.cc)
 endmacro()
 
@@ -371,6 +378,9 @@ endif()
 if(ENABLE_CPU_DISPATCH)
   message(STATUS "Compiling for multiple CPU ISA and enabling runtime dispatch")
   add_definitions(-DCT2_WITH_CPU_DISPATCH)
+  set_property(
+    SOURCE src/cpu/kernels.cc
+    APPEND PROPERTY COMPILE_DEFINITIONS "CT2_TARGET_ISA_GENERIC")
   if(CT2_BUILD_ARCH STREQUAL "x86_64")
     if(MSVC)
       ct2_compile_kernels_for_isa(avx "/arch:AVX")
@@ -382,7 +392,7 @@ if(ENABLE_CPU_DISPATCH)
       ct2_compile_kernels_for_isa(avx512 "-mavx512f -mavx512cd -mavx512vl -mavx512bw -mavx512dq")
     endif()
   elseif(CT2_BUILD_ARCH STREQUAL "arm64")
-    ct2_compile_kernels_for_isa(neon "-DUSE_NEON")
+    ct2_compile_kernels_for_isa(neon "")
   endif()
 endif()
 
